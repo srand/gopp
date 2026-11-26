@@ -159,4 +159,22 @@ inline void touch(std::string_view name) {
     ASSERT_FALSE(f->Close());
 }
 
+// Go's t.Setenv: sets an environment variable until the end of the test.
+class Setenv {
+public:
+    Setenv(const std::string& key, const std::string& value) : key_(key) {
+        std::tie(old_, had_) = os::LookupEnv(key);
+        EXPECT_FALSE(os::Setenv(key, value));
+    }
+    ~Setenv() {
+        if (had_) os::Setenv(key_, old_);
+        else os::Unsetenv(key_);
+    }
+
+private:
+    std::string key_;
+    string old_;
+    bool had_ = false;
+};
+
 }  // namespace os_test

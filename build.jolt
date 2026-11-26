@@ -371,6 +371,9 @@ class Examples(Alias):
     ]
 
 
+# Tests embed the files of tests/testdata (#embed), which ninja tracks but
+# the task's hash must too.
+@influence.files("tests/testdata")
 class Tests(GoppProject, cxx.Executable):
     """ Unit tests of the library. """
     name = "gopp/tests"

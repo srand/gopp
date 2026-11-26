@@ -1,6 +1,8 @@
 // Module gopp: all of go++. Written by generate.py.
 export module gopp;
 
+export import gopp.archive.tar;
+export import gopp.archive.zip;
 export import gopp.base;
 export import gopp.bufio;
 export import gopp.bytes;
