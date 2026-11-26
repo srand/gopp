@@ -1,4 +1,5 @@
-// Ported from Go 1.27.3's testing/iotest/reader.go (TestReader).
+// Ported from Go 1.27.3's testing/iotest: reader.go (TestReader) and
+// writer.go (TruncateWriter).
 #include <gopp/fmt.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/testing/iotest.hpp>
@@ -142,5 +143,30 @@ error TestReader(io::Reader& r, std::span<const byte> content) {
     }
     return nullptr;
 }
+
+namespace {
+
+struct truncateWriter final : io::Writer {
+    truncateWriter(ptr<io::Writer> w, int64 n) : w_(std::move(w)), n_(n) {}
+
+    std::pair<isize, error> Write(std::span<const byte> p) override {
+        if (n_ <= 0) return {isize(p.size()), nullptr};
+        // real write
+        auto q = p;
+        if (int64(q.size()) > n_) q = q.first(std::size_t(n_));
+        auto [n, err] = w_->Write(q);
+        n_ -= int64(n);
+        if (!err) n = isize(p.size());
+        return {n, err};
+    }
+
+private:
+    ptr<io::Writer> w_;
+    int64 n_;
+};
+
+}  // namespace
+
+ptr<io::Writer> TruncateWriter(ptr<io::Writer> w, int64 n) { return make_ptr<truncateWriter>(std::move(w), n); }
 
 }  // namespace gopp::iotest
