@@ -5,8 +5,6 @@
 // memory.
 #pragma once
 
-#include <boost/context/stack_context.hpp>
-
 #include <cstddef>
 
 namespace gopp::runtime {
@@ -15,12 +13,9 @@ std::size_t stackSize() noexcept;
 
 struct G;
 
-// Records the stack's bounds in gp, for tracebacks.
-struct stackAllocator {
-    G* gp = nullptr;
-
-    boost::context::stack_context allocate();
-    void deallocate(boost::context::stack_context& sctx) noexcept;
-};
+// Go's stackalloc and stackfree: gives gp a stack of stackSize() bytes,
+// [gp->stackLo, gp->stackHi), and takes it back once the fiber has exited.
+void stackalloc(G* gp);
+void stackfree(G* gp) noexcept;
 
 }  // namespace gopp::runtime

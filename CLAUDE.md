@@ -2,11 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 framework, on a Go-style runtime: stackful fibers (Boost.Context) scheduled M:N with work stealing, an epoll netpoller, and io_uring for file system calls. It keeps Go's names and semantics. Linux x86-64 only for now. It needs GCC 16 for static reflection (`-freflection`, P2996), which `encoding/json`, `encoding/binary`, `text/template` and `slog` rely on. Clang won't work.
+go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 framework, on a Go-style runtime: stackful fibers (with their own context switch in assembly) scheduled M:N with work stealing, an epoll netpoller, and io_uring for file system calls. It keeps Go's names and semantics. Linux x86-64 only for now. It needs GCC 16 for static reflection (`-freflection`, P2996), which `encoding/json`, `encoding/binary`, `text/template` and `slog` rely on. Clang won't work.
 
 ## Build and test
 
-Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, Boost.Context, liburing, OpenSSL, zlib, SQLite, libpq, googletest), so the host compiler doesn't matter. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
+Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, googletest), so the host compiler doesn't matter. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
 
 ```sh
 jolt build gopp                          # the library (libgopp.a + include/gopp/)
@@ -30,6 +30,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
 - `src/<package>/` holds the implementations, plus internal headers (for example `src/net/http/internal.hpp`, `src/runtime/runtime.hpp`). The library's include path has both `include` and `src`.
 - `src/runtime/` is the core everything else parks on:
   - `proc.cpp`: the scheduler, after Go's `proc.go` (Ms, Ps, Gs, work stealing, sysmon, preemption)
+  - `context.cpp`: the fiber context switch, in assembly for x86-64 and AArch64 (Go's `gogo`/`mcall`)
   - `chan.cpp`: channels and `select`
   - `netpoll.cpp`: epoll, which also reaps the io_uring rings
   - `uring.cpp`: per-thread io_uring for file calls

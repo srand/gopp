@@ -48,7 +48,7 @@ std::size_t stackSize() noexcept {
     return size;
 }
 
-boost::context::stack_context stackAllocator::allocate() {
+void stackalloc(G* gp) {
     std::size_t size = stackSize();
     void* base = nullptr;  // lowest usable address
 
@@ -72,18 +72,13 @@ boost::context::stack_context stackAllocator::allocate() {
         base = static_cast<char*>(mem) + guard;
     }
 
-    boost::context::stack_context sctx;
-    sctx.size = size;
-    sctx.sp = static_cast<char*>(base) + size;
-    if (gp) {
-        gp->stackLo = reinterpret_cast<uintptr_t>(base);
-        gp->stackHi = reinterpret_cast<uintptr_t>(sctx.sp);
-    }
-    return sctx;
+    gp->stackLo = reinterpret_cast<uintptr_t>(base);
+    gp->stackHi = gp->stackLo + size;
 }
 
-void stackAllocator::deallocate(boost::context::stack_context& sctx) noexcept {
-    void* base = static_cast<char*>(sctx.sp) - sctx.size;
+void stackfree(G* gp) noexcept {
+    void* base = reinterpret_cast<void*>(gp->stackLo);
+    gp->stackLo = gp->stackHi = 0;
     stackCache& c = tlsCache;
     if (c.n < cacheMax) {
         c.stacks[c.n++] = base;

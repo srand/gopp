@@ -1,5 +1,6 @@
 // The scheduler, after Go's runtime/proc.Go.
 #include "runtime.hpp"
+#include "context.hpp"
 #include "stack.hpp"
 
 #include <gopp/base.hpp>
@@ -776,9 +777,9 @@ G* gfget(P* pp) noexcept {
     return gp;
 }
 
-// Not inlined: tracebacks stop at its frame (gentry_pc).
-[[gnu::noinline]] boost::context::fiber gentry(G* gp, boost::context::fiber&& caller) {
-    gp->caller = std::move(caller);
+// The fiber's first frame: tracebacks stop at it (gentryPc).
+[[gnu::noinline, noreturn]] void gentry(void* arg) {
+    G* gp = static_cast<G*>(arg);
     // The switch here held nopreempt (see mcall); newproc set it to 1.
     std::atomic_signal_fence(std::memory_order_seq_cst);
     gp->nopreempt--;
@@ -790,7 +791,9 @@ G* gfget(P* pp) noexcept {
     // execute frees the G to its M's P: get one back if it was taken.
     if (!getm()->p) exitsyscall();
     gp->action = gaction::exit;
-    return std::move(gp->caller);
+    void* dead;
+    switchContext(&dead, gp->caller);  // execute frees the stack
+    fatal("gentry: resumed an exited fiber");
 }
 
 // Switches to gp until it parks, yields or exits. Runs on the M's own stack.
@@ -802,7 +805,7 @@ void execute(M* m, G* gp) noexcept {
         gp->status.store(gstatus::running, std::memory_order_relaxed);
         m->p->schedtick.store(m->p->schedtick.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 
-        gp->ctx = std::move(gp->ctx).resume();
+        switchContext(&gp->caller, gp->ctx);
 
         m->curg = nullptr;
         // The P is used below, and nopreempt, still held from the switch,
@@ -825,6 +828,7 @@ void execute(M* m, G* gp) noexcept {
         case gaction::exit:
             gp->status.store(gstatus::dead, std::memory_order_relaxed);
             sched.ngoroutines.fetch_sub(1, std::memory_order_relaxed);
+            stackfree(gp);
             gfput(m->p, gp);
             return;
         case gaction::exitsyscall: {
@@ -887,7 +891,7 @@ void mcall(G* gp, gaction action) noexcept {
     gp->action = action;
     // Where a traceback of the switched-out fiber starts.
     gp->schedFp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
-    gp->caller = std::move(gp->caller).resume();
+    switchContext(&gp->ctx, gp->caller);
     std::atomic_signal_fence(std::memory_order_seq_cst);
     gp->nopreempt--;
 }
@@ -1179,8 +1183,8 @@ uintptr_t gentryPc() noexcept { return reinterpret_cast<uintptr_t>(&gentry); }
     gp->gopc = gopc;
     gp->parentGoid = m && m->curg ? m->curg->goid : 0;
     gp->wait = waitreason::none;
-    gp->ctx = boost::context::fiber(std::allocator_arg, stackAllocator{gp},
-                                    [gp](boost::context::fiber&& caller) { return gentry(gp, std::move(caller)); });
+    stackalloc(gp);
+    gp->ctx = makeContext(reinterpret_cast<void*>(gp->stackHi), gentry, gp);
     gp->status.store(gstatus::runnable, std::memory_order_relaxed);
     sched.ngoroutines.fetch_add(1, std::memory_order_relaxed);
     if (fresh) allgadd(gp);

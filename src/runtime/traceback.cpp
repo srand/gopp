@@ -21,6 +21,7 @@
 // running on another thread, and a thread the runtime didn't start, are
 // sent SIGURG with a request: the handler collects its own stack for the
 // reporting thread, and stays in the handler until the process exits.
+#include "context.hpp"
 #include "runtime.hpp"
 
 #include <cxxabi.h>
@@ -41,6 +42,7 @@
 #include <cstring>
 #include <exception>
 #include <string_view>
+#include <type_traits>
 #include <typeinfo>
 
 // libbacktrace as GCC 16 bundles it in libstdc++exp.a for std::stacktrace,
@@ -455,15 +457,13 @@ bool isThrowFrame(std::string_view sym, uintptr_t start) noexcept {
 bool hidden(std::string_view func, std::string_view file, std::string_view sym, int level) noexcept {
     if (level >= 2) return false;
     if (inNamespace(func, "4gopp5panic")) return false;  // Go shows panic's frame
-    if (inNamespace(func, "4gopp7runtime") || inNamespace(func, "5boost7context") || inNamespace(func, "4gopp2go"))
-        return true;
+    if (inNamespace(func, "4gopp7runtime") || inNamespace(func, "4gopp2go")) return true;
     for (std::string_view s : startFrames)
         if (func == s) return true;
     for (std::string_view s : plumbingSyms)
         if (func.starts_with(s)) return true;
     if (!file.empty()) {
         if (runtimeDir[0] && file.starts_with(runtimeDir) && inNamespace(sym, "4gopp")) return true;
-        if (file.find("/boost/context/") != std::string_view::npos) return true;
         for (std::string_view s : plumbingFiles)
             if (file.ends_with(s)) return true;
     }
@@ -911,32 +911,19 @@ void crashEnter(skipTo kind, uintptr_t key, void* uc) noexcept {
     }
 }
 
-// A stack for the report, so that it doesn't depend on what is left of
-// the crashing one.
-struct crashStack {
-    void* base;
-    std::size_t size;
-
-    boost::context::stack_context allocate() noexcept {
-        boost::context::stack_context s;
-        s.size = size;
-        s.sp = static_cast<char*>(base) + size;
-        return s;
-    }
-    void deallocate(boost::context::stack_context&) noexcept {}
-};
-
+// Runs report on a stack of its own, so that it doesn't depend on what is
+// left of the crashing one.
 template <typename F>
 [[noreturn]] void onCrashStack(F&& report) noexcept {
     constexpr std::size_t size = 1 << 20;
     void* p = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
     if (p != MAP_FAILED) {
-        boost::context::fiber f(std::allocator_arg, crashStack{p, size},
-                                [&report](boost::context::fiber&& c) {
-                                    report();
-                                    return std::move(c);
-                                });
-        std::move(f).resume();
+        auto run = [](void* arg) {
+            (*static_cast<std::remove_reference_t<F>*>(arg))();
+            ::_exit(2);
+        };
+        void* crashing;
+        switchContext(&crashing, makeContext(static_cast<char*>(p) + size, run, &report));
     } else {
         report();
     }

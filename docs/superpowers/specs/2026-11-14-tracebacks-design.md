@@ -85,8 +85,8 @@ noexcept frame before calling `std::terminate`. On other threads, an
 uncaught exception reaches `std::terminate` from `__cxa_throw` without
 unwinding, and go++'s terminate handler reports it the same way.
 
-**Hidden frames** (all but `system`): `gopp::runtime` and
-`boost::context` functions, the invoke plumbing of libstdc++ (frames in
+**Hidden frames** (all but `system`): `gopp::runtime`
+functions, the invoke plumbing of libstdc++ (frames in
 `bits/invoke.h`, `bits/funcwrap.h`, `bits/mofunc_impl.h`,
 `bits/std_function.h`, `bits/std_thread.h`, `<tuple>`), `gopp::go`'s
 lambda, the libc start and thread start frames, and the frames of the

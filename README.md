@@ -170,8 +170,8 @@ test names and tables. The SQLite driver runs 59 tests ported from
 ## Get started
 
 go++ builds with [Jolt](https://github.com/srand/jolt), which builds every
-dependency on first use: GCC 16, Boost.Context, liburing, OpenSSL,
-SQLite and googletest. Your host compiler doesn't matter.
+dependency on first use: GCC 16, liburing, OpenSSL, SQLite
+and googletest. Your host compiler doesn't matter.
 
 ```sh
 jolt build examples/hello          # the hello-world server (-cert/-key for HTTPS and HTTP/2, -h2c); Ctrl-C shuts it down gracefully

@@ -9,8 +9,6 @@
 
 #include <gopp/runtime.hpp>
 
-#include <boost/context/fiber.hpp>
-
 #include <signal.h>
 #include <sys/types.h>
 
@@ -105,8 +103,10 @@ enum class gaction : uint8_t { none, park, yield, exit, exitsyscall };
 using unlockFn = bool (*)(struct G* gp, void* arg);
 
 struct G {
-    boost::context::fiber ctx;     // the suspended fiber, while not running
-    boost::context::fiber caller;  // the M's scheduler context, while running
+    // Saved contexts (context.hpp): the fiber's while it is switched out,
+    // and while it runs, that of the M's scheduler loop that resumed it.
+    void* ctx = nullptr;
+    void* caller = nullptr;
     std::move_only_function<void()> fn;
 
     std::atomic<gstatus> status{gstatus::idle};
