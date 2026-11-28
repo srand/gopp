@@ -1,5 +1,6 @@
-// Ported from Go 1.27.3's crypto/tls/handshake_server_test.go: the tests of
-// Config.GetCertificate, with Go's test names.
+// Ported from Go 1.27.3's crypto/tls/handshake_server_test.go (the tests
+// of Config.GetCertificate) and handshake_client_test.go
+// (TestVerifyPeerCertificate), with Go's test names.
 //
 // Adapted: Go's tests replay recorded handshakes with openssl s_client, or
 // write a hand-made clientHelloMsg; these handshake with go++'s client
@@ -7,7 +8,10 @@
 // server presented is checked by trusting only that certificate. Go's
 // snitest.com certificate is replaced by one made for these tests. Left
 // out: TestHandshakeServerGetCertificateExtensions, which checks the raw
-// extension list go++'s ClientHelloInfo doesn't have.
+// extension list go++'s ClientHelloInfo doesn't have, and the cases of
+// TestVerifyPeerCertificate for a server verifying client certificates and
+// for VerifyConnection, which go++ doesn't have; it runs once, not for
+// each TLS version.
 #include "net/http/testcert.hpp"
 
 #include <gopp/chan.hpp>
@@ -18,7 +22,9 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <map>
+#include <string>
 
 using namespace gopp;
 
@@ -171,4 +177,72 @@ TEST(GoTls, HandshakeServerEmptyCertificates) {
     // always return a “no certificates” error.
     serverConfig.GetCertificate = nullptr;
     testClientHelloFailure(serverConfig, "", "no certificates");
+}
+
+// TestVerifyPeerCertificate, the cases of a client verifying the server.
+TEST(GoTls, VerifyPeerCertificate) {
+    error sentinelErr = errors::New("TestVerifyPeerCertificate");
+    auto verifyPeerCertificateCallback = [](bool* called, const std::vector<slice<byte>>& rawCerts,
+                                            const std::vector<std::vector<slice<byte>>>& validatedChains) -> error {
+        if (auto l = rawCerts.size(); l != 1) return errors::New(string("got len(rawCerts) = " + std::to_string(l) + ", wanted 1"));
+        if (validatedChains.empty()) return errors::New("got len(validatedChains) = 0, wanted non-zero");
+        *called = true;
+        return nullptr;
+    };
+
+    struct test {
+        std::function<void(tls::Config&, bool*)> configureClient;
+        std::function<void(error clientErr, bool clientCalled)> validate;
+    };
+    std::vector<test> tests = {
+        {
+            [&](tls::Config& config, bool* called) {
+                config.InsecureSkipVerify = false;
+                config.VerifyPeerCertificate = [=](const auto& rawCerts, const auto& validatedChains) {
+                    return verifyPeerCertificateCallback(called, rawCerts, validatedChains);
+                };
+            },
+            [](error clientErr, bool clientCalled) {
+                EXPECT_FALSE(clientErr) << "client handshake failed: " << clientErr;
+                EXPECT_TRUE(clientCalled) << "client did not call callback";
+            },
+        },
+        {
+            [&](tls::Config& config, bool*) {
+                config.VerifyPeerCertificate = [=](const auto&, const auto&) { return sentinelErr; };
+            },
+            [&](error clientErr, bool) {
+                EXPECT_TRUE(errors::Is(clientErr, sentinelErr)) << "#1: got client error " << clientErr << ", wanted " << sentinelErr;
+            },
+        },
+        {
+            [&](tls::Config& config, bool* called) {
+                config.InsecureSkipVerify = true;
+                config.VerifyPeerCertificate = [=](const std::vector<slice<byte>>& rawCerts,
+                                                   const std::vector<std::vector<slice<byte>>>& validatedChains) -> error {
+                    if (auto l = rawCerts.size(); l != 1) return errors::New(string("got len(rawCerts) = " + std::to_string(l) + ", wanted 1"));
+                    // With InsecureSkipVerify set, this callback should still
+                    // be called but validatedChains must be empty.
+                    if (auto l = validatedChains.size(); l != 0) {
+                        return errors::New(string("got len(validatedChains) = " + std::to_string(l) + ", wanted zero"));
+                    }
+                    *called = true;
+                    return nullptr;
+                };
+            },
+            [](error clientErr, bool clientCalled) {
+                EXPECT_FALSE(clientErr) << "client handshake failed: " << clientErr;
+                EXPECT_TRUE(clientCalled) << "client did not call callback";
+            },
+        },
+    };
+
+    for (std::size_t i = 0; i < tests.size(); i++) {
+        SCOPED_TRACE("test #" + std::to_string(i));
+        bool clientCalled = false;
+        tls::Config config = trusting(testcert::localhostCert, "example.com");
+        tests[i].configureClient(config, &clientCalled);
+        auto r = handshake(testConfig(), config);
+        tests[i].validate(r.client, clientCalled);
+    }
 }

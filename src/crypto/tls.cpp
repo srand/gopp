@@ -140,6 +140,8 @@ int alpnSelect(SSL*, const unsigned char** out, unsigned char* outlen, const uns
 struct handshakeHooks {
     std::function<std::pair<std::optional<Certificate>, gopp::error>(const ClientHelloInfo&)> getCertificate;
     bool hasCertificates = false;
+    std::function<gopp::error(const std::vector<slice<byte>>&, const std::vector<std::vector<slice<byte>>>&)> verifyPeerCertificate;
+    bool insecureSkipVerify = false;
     ptr<net::Conn> conn;
     bool helloSeen = false;  // OpenSSL calls back again for a ClientHello after a HelloRetryRequest
     gopp::error err;         // the error a callback failed the handshake with
@@ -260,6 +262,40 @@ int clientHelloCallback(SSL* ssl, int* alert, void*) {
     return SSL_CLIENT_HELLO_SUCCESS;
 }
 
+// The DER of each certificate of a chain.
+std::vector<slice<byte>> derOf(STACK_OF(X509) * chain) {
+    std::vector<slice<byte>> out;
+    for (int i = 0; chain && i < sk_X509_num(chain); i++) {
+        X509* x = sk_X509_value(chain, i);
+        int n = i2d_X509(x, nullptr);
+        if (n <= 0) continue;
+        auto der = slice<byte>::make(static_cast<std::size_t>(n));
+        unsigned char* p = reinterpret_cast<unsigned char*>(der.data());
+        i2d_X509(x, &p);
+        out.push_back(std::move(der));
+    }
+    return out;
+}
+
+// A client's verification of the server's certificates: OpenSSL's, unless
+// InsecureSkipVerify, then VerifyPeerCertificate, as Go's
+// verifyServerCertificate does.
+int certVerifyCallback(X509_STORE_CTX* store, void*) {
+    SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    handshakeHooks* h = ssl ? hooksOf(ssl) : nullptr;
+    if (!h) return X509_verify_cert(store) == 1 ? 1 : 0;
+    if (!h->insecureSkipVerify && X509_verify_cert(store) != 1) return 0;
+    if (!h->verifyPeerCertificate) return 1;
+    std::vector<std::vector<slice<byte>>> verified;
+    if (!h->insecureSkipVerify) verified.push_back(derOf(X509_STORE_CTX_get0_chain(store)));
+    if (gopp::error err = h->verifyPeerCertificate(derOf(X509_STORE_CTX_get0_untrusted(store)), verified)) {
+        h->err = err;
+        X509_STORE_CTX_set_error(store, X509_V_ERR_APPLICATION_VERIFICATION);
+        return 0;
+    }
+    return 1;
+}
+
 }  // namespace
 
 namespace detail {
@@ -298,8 +334,11 @@ struct context {
             }
         }
         if (isClient) {
-            if (!cfg.InsecureSkipVerify) {
+            if (!cfg.InsecureSkipVerify || cfg.VerifyPeerCertificate) {
                 SSL_CTX_set_verify(c, SSL_VERIFY_PEER, nullptr);
+                SSL_CTX_set_cert_verify_callback(c, certVerifyCallback, nullptr);
+            }
+            if (!cfg.InsecureSkipVerify) {
                 if (cfg.RootCAs) {
                     X509_STORE* store = SSL_CTX_get_cert_store(c);
                     for (const string& pem : cfg.RootCAs->Pems()) {
@@ -432,6 +471,8 @@ Conn::Conn(ptr<net::Conn> conn, const Config& config, bool isClient) : conn_(std
     impl_->ssl = SSL_new(ctx);
     impl_->hooks.getCertificate = config.GetCertificate;
     impl_->hooks.hasCertificates = !config.Certificates.empty();
+    impl_->hooks.verifyPeerCertificate = config.VerifyPeerCertificate;
+    impl_->hooks.insecureSkipVerify = config.InsecureSkipVerify;
     impl_->hooks.conn = conn_;
     SSL_set_app_data(impl_->ssl, &impl_->hooks);
     impl_->rbio = BIO_new(BIO_s_mem());

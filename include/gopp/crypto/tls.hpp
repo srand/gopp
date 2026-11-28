@@ -18,6 +18,7 @@
 #include <gopp/errors.hpp>
 #include <gopp/net.hpp>
 #include <gopp/ptr.hpp>
+#include <gopp/slice.hpp>
 #include <gopp/string.hpp>
 
 #include <functional>
@@ -95,6 +96,14 @@ struct Config {
     string ServerName{};
     // Skip verifying the server's certificate chain and host name.
     bool InsecureSkipVerify = false;
+    // VerifyPeerCertificate, if set, is called by a client after the normal
+    // verification of the server's certificates, with the certificates the
+    // server sent (DER, the leaf first) and the verified chains. With
+    // InsecureSkipVerify, it is called without verification and with no
+    // verified chains. An error fails the handshake with it. go++ gives the
+    // verified chains as DER too, since it has no x509.Certificate.
+    std::function<error(const std::vector<slice<byte>>& rawCerts, const std::vector<std::vector<slice<byte>>>& verifiedChains)>
+        VerifyPeerCertificate{};
     // Trusted roots; the system's if nil.
     ptr<x509::CertPool> RootCAs{};
     uint16 MinVersion = VersionTLS12;
