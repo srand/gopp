@@ -1,0 +1,46 @@
+// A test service for x/grpc's tests: one method of each kind, after
+// grpc-go's interop TestService (interop/grpc_testing/test.proto).
+syntax = "proto3";
+
+package gopp.testsvc;
+
+option go_package = "example.com/testsvc";
+
+message SimpleRequest {
+  string name = 1;
+  // Fails the call with this code and message, when set.
+  int32 fail_code = 2;
+  string fail_message = 3;
+  // Waits this long first, or until the call is canceled.
+  int32 sleep_ms = 4;
+  // For StreamingOutputCall: how many responses; for UnaryCall: the size
+  // of the payload.
+  int32 response_count = 5;
+  bytes payload = 6;
+}
+
+message SimpleResponse {
+  string greeting = 1;
+  bytes payload = 2;
+  // The incoming metadata value of "x-echo", and the method.
+  string echo = 3;
+  string method = 4;
+}
+
+message StreamingRequest {
+  int32 value = 1;
+}
+
+message StreamingResponse {
+  int32 value = 1;
+}
+
+service TestService {
+  rpc UnaryCall(SimpleRequest) returns (SimpleResponse);
+  // response_count responses, valued 0 to response_count - 1.
+  rpc StreamingOutputCall(SimpleRequest) returns (stream StreamingResponse);
+  // The sum of the requests' values.
+  rpc StreamingInputCall(stream StreamingRequest) returns (StreamingResponse);
+  // Each request's value doubled.
+  rpc FullDuplexCall(stream StreamingRequest) returns (stream StreamingResponse);
+}

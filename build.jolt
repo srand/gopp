@@ -143,6 +143,61 @@ class GoppJose(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppProtobuf(GoppProject, cxx.Library):
+    """
+    Protocol buffers (<gopp/protowire.hpp>, <gopp/proto.hpp>), after
+    google.golang.org/protobuf: the wire format, and the API that the
+    messages protoc-gen-gopp generates implement. A library of its own,
+    like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/protobuf"
+    requires = ["gopp"]
+    incpaths = ["x/protobuf/include", "x/protobuf/src"]
+    sources = [
+        "x/protobuf/include/gopp/*.hpp",
+        "x/protobuf/src/*.hpp",
+        "x/protobuf/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/protobuf/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class ProtocGenGopp(GoppProject, cxx.Executable):
+    """ protoc-gen-gopp: generates go++ messages and gRPC stubs from .proto files. """
+    name = "gopp/x/protobuf/protoc-gen-gopp"
+    binary = "protoc-gen-gopp"
+    requires = ["gopp", "gopp/x/protobuf"]
+    sources = ["x/protobuf/cmd/protoc-gen-gopp/*.cpp"]
+
+
+class GoppGrpc(GoppProject, cxx.Library):
+    """
+    gRPC servers and clients (<gopp/grpc.hpp>), after google.golang.org/grpc,
+    on net/http's HTTP/2, for the services protoc-gen-gopp generates. A
+    library of its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/grpc"
+    requires = ["gopp", "gopp/x/protobuf"]
+    incpaths = ["x/grpc/include", "x/grpc/src"]
+    sources = [
+        "x/grpc/include/gopp/*.hpp",
+        "x/grpc/include/gopp/grpc/*.hpp",
+        "x/grpc/src/*.hpp",
+        "x/grpc/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/grpc/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+            artifact.collect("gopp/grpc/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppOAuth2(GoppProject, cxx.Library):
     """
     An OAuth 2.0 client (<gopp/oauth2.hpp>) with PKCE and the device flow,
@@ -381,11 +436,16 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/postgres:coverage={coverage},leaks={leaks}",
                 "gopp/x/jose:coverage={coverage},leaks={leaks}",
                 "gopp/x/oauth2:coverage={coverage},leaks={leaks}",
-                "gopp/x/oidc:coverage={coverage},leaks={leaks}", "google/test/main"]
+                "gopp/x/oidc:coverage={coverage},leaks={leaks}",
+                "gopp/x/protobuf:coverage={coverage},leaks={leaks}",
+                "gopp/x/grpc:coverage={coverage},leaks={leaks}", "google/test/main"]
     # Tests ported from Go's in-package tests use the internal headers.
-    incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src"]
+    incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src", "x/protobuf/src",
+                "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata"]
     sources = ["tests/*.cpp", "tests/*.hpp", "src/**/*.hpp", "drivers/sqlite3/src/*.hpp", "drivers/libpq/src/*.hpp", "x/jose/src/*.hpp",
-               "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp"]
+               "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp", "x/protobuf/src/*.hpp",
+               "x/protobuf/testdata/*.hpp", "x/protobuf/testdata/*.cpp", "x/grpc/src/*.hpp",
+               "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp"]
 
 
 @googletest.filter()
