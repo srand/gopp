@@ -1116,7 +1116,7 @@ TEST(GoNetDial, DialTCPDefaultKeepAlive) {
 
 TEST(GoNetDial, TCPListenAfterClose) {
     // Regression test for go.dev/issue/50216: after a Listener is closed,
-    // a goroutine blocked in Accept must return.
+    // a fiber blocked in Accept must return.
     auto ln = newLocalListener("tcp");
     ln->Close();
     for (int i = 0; i < 10; i++) {

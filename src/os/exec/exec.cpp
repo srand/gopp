@@ -339,7 +339,7 @@ std::pair<ptr<os::File>, error> Cmd::childStdin() {
     if (err) return {nullptr, err};
     childIoFiles_.push_back(pr);
     parentIoPipes_.push_back(pw);
-    goroutine_.push_back([pw, stdin = Stdin]() -> error {
+    fibers_.push_back([pw, stdin = Stdin]() -> error {
         auto [_, err] = io::Copy(*pw, *stdin);
         if (skipStdinCopyError(err)) err = nullptr;
         if (error err1 = pw->Close(); !err) err = err1;
@@ -369,7 +369,7 @@ std::pair<ptr<os::File>, error> Cmd::writerDescriptor(const ptr<io::Writer>& w) 
     if (err) return {nullptr, err};
     childIoFiles_.push_back(pw);
     parentIoPipes_.push_back(pr);
-    goroutine_.push_back([w, pr]() -> error {
+    fibers_.push_back([w, pr]() -> error {
         auto [_, err] = io::Copy(*w, *pr);
         pr->Close();  // in case io::Copy stopped at a write error
         return err;
@@ -396,7 +396,7 @@ error Cmd::Start() {
             if (!started) {
                 closeDescriptors(c->parentIoPipes_);
                 c->parentIoPipes_.clear();
-                c->goroutine_.clear();
+                c->fibers_.clear();
             }
         }
     } cleanup{this, started};
@@ -437,8 +437,8 @@ error Cmd::Start() {
     Process = p;
     started = true;
 
-    if (!goroutine_.empty()) {
-        // The copying fibers; the first error goes to goroutineErr_ when
+    if (!fibers_.empty()) {
+        // The copying fibers; the first error goes to fiberErr_ when
         // the last one is done.
         struct status {
             sync::Mutex mu;
@@ -446,22 +446,22 @@ error Cmd::Start() {
             error firstErr;
         };
         auto st = std::make_shared<status>();
-        st->running = static_cast<int>(goroutine_.size());
-        auto goroutineErr = make_chan<error>(1);
-        goroutineErr_ = goroutineErr;
-        for (auto& fn : goroutine_) {
-            go([fn = std::move(fn), st, goroutineErr] {
+        st->running = static_cast<int>(fibers_.size());
+        auto fiberErr = make_chan<error>(1);
+        fiberErr_ = fiberErr;
+        for (auto& fn : fibers_) {
+            go([fn = std::move(fn), st, fiberErr] {
                 error err = fn();
                 std::unique_lock l(st->mu);
                 if (!st->firstErr) st->firstErr = err;
                 if (--st->running == 0) {
                     error first = st->firstErr;
                     l.unlock();
-                    goroutineErr.send(first);
+                    fiberErr.send(first);
                 }
             });
         }
-        goroutine_.clear();
+        fibers_.clear();
     }
 
     if ((Cancel || WaitDelay.ns != 0) && ctx_ && ctx_->Done()) {
@@ -509,10 +509,10 @@ void Cmd::watchCtx(chan<ctxResult> resultc) {
         err = make_ptr<wrappedError>(string("exec: killing Cmd"), killErr);
     }
 
-    if (goroutineErr_) {
+    if (fiberErr_) {
         error gerr;
         bool got = false;
-        select(recv(goroutineErr_, [&](error e) {
+        select(recv(fiberErr_, [&](error e) {
                    gerr = std::move(e);
                    got = true;
                }),
@@ -523,11 +523,11 @@ void Cmd::watchCtx(chan<ctxResult> resultc) {
             // Close the pipes, so that the copying stops even if a process
             // that inherited them still runs.
             closeDescriptors(parentIoPipes_);
-            goroutineErr_.recv();
+            fiberErr_.recv();
             if (!err) err = ErrWaitDelay;
         }
         // Wait has nothing more to wait for.
-        goroutineErr_ = nullptr;
+        fiberErr_ = nullptr;
     }
     resultc.send(ctxResult{err, nullptr});
 }
@@ -547,7 +547,7 @@ error Cmd::Wait() {
         if (!err && watch.err) err = watch.err;
     }
 
-    if (error goroutineErr = awaitGoroutines(timer); !err) err = goroutineErr;
+    if (error fiberErr = awaitFibers(timer); !err) err = fiberErr;
     closeDescriptors(parentIoPipes_);
     parentIoPipes_.clear();
     return err;
@@ -555,22 +555,22 @@ error Cmd::Wait() {
 
 // Go's awaitGoroutines: waits for the copying fibers, but no longer than
 // WaitDelay after the timer started.
-error Cmd::awaitGoroutines(ptr<time::Timer> timer) {
+error Cmd::awaitFibers(ptr<time::Timer> timer) {
     struct cleanup {
         Cmd* c;
         ptr<time::Timer>& timer;
         ~cleanup() {
             if (timer) timer->Stop();
-            c->goroutineErr_ = nullptr;
+            c->fiberErr_ = nullptr;
         }
     } cleanup{this, timer};
 
-    if (!goroutineErr_) return nullptr;  // no fibers to wait for
+    if (!fiberErr_) return nullptr;  // no fibers to wait for
     if (!timer) {
-        if (WaitDelay.ns == 0) return goroutineErr_.recv();
+        if (WaitDelay.ns == 0) return fiberErr_.recv();
         error err;
         bool got = false;
-        select(recv(goroutineErr_, [&](error e) {
+        select(recv(fiberErr_, [&](error e) {
                    err = std::move(e);
                    got = true;
                }),
@@ -582,10 +582,10 @@ error Cmd::awaitGoroutines(ptr<time::Timer> timer) {
     }
     error err;
     bool expired = false;
-    select(recv(timer->C, [&] { expired = true; }), recv(goroutineErr_, [&](error e) { err = std::move(e); }));
+    select(recv(timer->C, [&] { expired = true; }), recv(fiberErr_, [&](error e) { err = std::move(e); }));
     if (expired) {
         closeDescriptors(parentIoPipes_);
-        goroutineErr_.recv();
+        fiberErr_.recv();
         return ErrWaitDelay;
     }
     return err;

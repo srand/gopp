@@ -203,7 +203,7 @@ TEST_P(GoNetHttpGzip, TransportGzipConcurrentCloseAndRead) {
     }
     auto [res, err] = c.Get(ts.URL);
     ASSERT_FALSE(err) << err;
-    // Read from the response body in a goroutine while it is empty. This
+    // Read from the response body in a fiber while it is empty. This
     // will block indefinitely.
     auto readErrCh = make_chan<error>(1);
     auto body = res->Body;

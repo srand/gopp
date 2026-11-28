@@ -273,7 +273,7 @@ class Modules(Example):
 
 
 class Prime(Example):
-    """ Concurrent prime sieve built from goroutines and channels. """
+    """ Concurrent prime sieve built from fibers and channels. """
     name = "examples/prime"
     sources = ["examples/prime/*.cpp"]
 
@@ -358,7 +358,7 @@ class Sandbox(Example):
 
 
 class Panic(Example):
-    """ Crashes on purpose, to show the panic and the goroutines' stacks. """
+    """ Crashes on purpose, to show the panic and the fibers' stacks. """
     name = "examples/panic"
     sources = ["examples/panic/*.cpp"]
 

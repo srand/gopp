@@ -3,7 +3,7 @@
 **Write C++ like Go. Run it faster than Go.**
 
 go++ is Go's standard library as a C++26 framework: `net/http`, `encoding/json`,
-`context`, `sync`, goroutines, channels and `select`. It keeps Go's names
+`context`, `sync`, `go`, channels and `select`. It keeps Go's names
 and Go's semantics, ported from the Go 1.27.3 sources. Underneath is a Go-style
 runtime: stackful fibers scheduled M:N over OS threads with work stealing,
 and an epoll network poller. Handlers are plain blocking code, with no
@@ -44,7 +44,7 @@ int main() {
 ```
 
 If you read Go, you can already read this. Every request runs on its own
-fiber, as each request runs on its own goroutine in Go.
+fiber, as it does in Go.
 
 ## Faster than Go, on Go's home turf
 
@@ -184,8 +184,8 @@ jolt build examples/grep           # search a tree with fs::WalkDir, a pool of f
 jolt build examples/parallel       # run shell commands concurrently, like xargs -P: ... | parallel -j 8
 jolt build examples/sandbox        # run a command in new namespaces, unprivileged: sandbox -net=false -- sh
 jolt build examples/modules        # go++ imported as C++ modules
-jolt build examples/prime          # concurrent prime sieve using goroutines and channels
-jolt build examples/mandelbrot     # ASCII fractal rendered by a goroutine worker pool
+jolt build examples/prime          # concurrent prime sieve using fibers and channels
+jolt build examples/mandelbrot     # ASCII fractal rendered by a fiber worker pool
 jolt build examples/tcp-echo       # TCP echo server; connect with: nc localhost 8081
 jolt build examples/udp-echo       # UDP echo server; try: nc -u -w1 localhost 8082
 jolt build examples/tcp-chat       # multi-client chat room; connect from multiple terminals with nc localhost 8083
@@ -195,7 +195,7 @@ jolt build examples/todo           # a JSON to-do API over SQLite: curl -d '{"ti
 jolt build examples/search         # replicated search with a context deadline: search -replicas 1 golang
 jolt build examples/sha256sum      # checksum files concurrently, like coreutils: sha256sum -a md5 *.cpp
 jolt build examples/wordfreq       # the most common words, by Go's Unicode tables: wordfreq -n 10 README.md
-jolt build examples/panic          # crash on purpose to see the goroutine tracebacks: GOTRACEBACK=all panic
+jolt build examples/panic          # crash on purpose to see the fiber tracebacks: GOTRACEBACK=all panic
 jolt build test                    # run the unit tests
 jolt build benchmark               # go++ vs Go, report in report/benchmark.md
 ```
@@ -283,14 +283,14 @@ The interfaces are in `modules/`, one per header. In module mode
   `signal::Notify` asks for, so an unexpected SIGUSR1 ends the program as
   in C. Signals the program started with ignored stay ignored (Go keeps
   only SIGHUP and SIGINT so).
-- **Crashes print the goroutines' stacks**, as Go's do: `panic`, an
+- **Crashes print the fibers' stacks**, as Go's do: `panic`, an
   exception that escapes a fiber or a thread, a fatal error, a segfault,
   SIGFPE, SIGABRT (`abort`, a failed `assert`), Ctrl-\\ (SIGQUIT) and the
-  other crash signals print the message and `goroutine N [chan receive]:`
+  other crash signals print the message and `fiber N [chan receive]:`
   blocks with each function, its file and line, and `created by`, then exit
   with status 2. An exception is reported from where it was thrown, before
   any destructor runs. `GOTRACEBACK` works as in Go: `none`, `single` (the
-  default: panics print the crashing goroutine, fatal errors and signals
+  default: panics print the crashing fiber, fatal errors and signals
   all of them), `all`, `system` (with the runtime's frames) and `crash`
   (dies of SIGABRT, for a core dump). Threads that use the runtime, the
   main thread among them, are listed as `thread TID`. Frames print as

@@ -1,6 +1,6 @@
 // The HTTP client, after Go's net/http/client.Go and transport.Go.
 //
-// Go's Transport runs a read and a write goroutine per connection; here a
+// Go's Transport gives each connection a reader and a writer of its own; here a
 // round trip writes the request and reads the response on the calling
 // fiber, which parks while the network is busy, and the response body
 // returns the connection to the pool once it is read to the end.

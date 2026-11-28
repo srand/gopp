@@ -171,13 +171,13 @@ private:
     std::pair<slice<string>, gopp::error> environ() const;
     slice<string> argv() const;
     void watchCtx(chan<ctxResult> resultc);
-    gopp::error awaitGoroutines(ptr<time::Timer> timer);
+    gopp::error awaitFibers(ptr<time::Timer> timer);
 
     ptr<context::Context> ctx_;
     std::vector<ptr<os::File>> childIoFiles_;
     std::vector<ptr<os::File>> parentIoPipes_;
-    std::vector<std::function<gopp::error()>> goroutine_;
-    chan<gopp::error> goroutineErr_;
+    std::vector<std::function<gopp::error()>> fibers_;
+    chan<gopp::error> fiberErr_;
     chan<ctxResult> ctxResult_;
     std::atomic<bool> startCalled_{false};
 };

@@ -1,21 +1,21 @@
 // panic: what a crash looks like. A pool of fibers fills orders; one order
 // runs into a bug and the program dies as a Go program does: it prints the
-// panic, then the goroutine's stack with each function, its file and line,
-// and the goroutine that created it, and exits with status 2.
+// panic, then the fiber's stack with each function, its file and line,
+// and the fiber that created it, and exits with status 2.
 //
 //     $ panic                        # gopp::panic, Go's panic(...)
 //     $ panic -crash index           # a slice index out of range
 //     $ panic -crash closed          # a send on a closed channel
 //     $ panic -crash throw           # an exception that nobody catches
 //     $ panic -crash nil             # a nil pointer dereference: SIGSEGV
-//     $ GOTRACEBACK=all panic        # every goroutine's stack, with what it waits for
+//     $ GOTRACEBACK=all panic        # every fiber's stack, with what it waits for
 //
 //     $ panic
 //     order 1: 1 x item 1
 //     ...
 //     panic: order 7: 12 x gizmo, only 1 in stock
 //
-//     goroutine 1 [running]:
+//     fiber 1 [running]:
 //     gopp::panic(...)
 //             src/runtime/proc.cpp:28 +0x34
 //     checkStock(...)
@@ -29,7 +29,7 @@
 //     created by void gopp::sync::WaitGroup::Go<main::{lambda()#1}>
 //             .../include/gopp/sync.hpp:164 +0xe7
 //
-// Goroutine 1 is the first fiber: main runs on the main thread, which
+// Fiber 1 is the first one: main runs on the main thread, which
 // GOTRACEBACK=all lists as "thread TID (main)", waiting in
 // sync.WaitGroup.Wait, with the other packers waiting for the lock that
 // checkStock holds. There is no recover: a panic ends the program. An

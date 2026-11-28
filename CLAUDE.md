@@ -35,7 +35,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
   - `netpoll.cpp`: epoll, which also reaps the io_uring rings
   - `uring.cpp`: per-thread io_uring for file calls
   - `timer.cpp`, `sema.cpp`, `stack.cpp`, `signal.cpp`
-  - `traceback.cpp`: Go-style goroutine dumps on crashes
+  - `traceback.cpp`: Go-style fiber stack dumps on crashes
 - `drivers/` (`sqlite3`, `postgres`) and `x/` (`jose`, `oauth2`, `oidc`) are separate libraries, each with its own `include/` and `src/`. A new one needs:
   - its own task in `build.jolt`, with a `publish` that collects its headers
   - an entry in the `Tests` task's `requires`, `incpaths` and `sources`

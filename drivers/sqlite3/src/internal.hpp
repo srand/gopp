@@ -78,9 +78,8 @@ private:
 };
 
 // Watches a context while a statement runs: when it is done, interrupts
-// the connection's operation. A fiber does the watching, as a goroutine
-// does in mattn's driver; nothing is started for contexts that can't be
-// canceled.
+// the connection's operation. A fiber does the watching, as in mattn's
+// driver; nothing is started for contexts that can't be canceled.
 class canceler {
 public:
     canceler(ptr<conn> c, ptr<context::Context> ctx);

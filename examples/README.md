@@ -20,7 +20,7 @@ flags print them with `-h`.
 
 If you're new to go++, read them in this order:
 
-1. [prime](prime/main.cpp): goroutines and channels, nothing else.
+1. [prime](prime/main.cpp): fibers and channels, nothing else.
 2. [hello](hello/main.cpp): an HTTP server with routes and graceful shutdown.
 3. [search](search/main.cpp): `select`, timeouts and context cancellation.
 4. [todo](todo/main.cpp): a whole service: HTTP, JSON, SQL and contexts.
@@ -33,7 +33,7 @@ If you're new to go++, read them in this order:
 | [prime](prime/main.cpp) | The concurrent prime sieve: a pipeline of fibers, one per prime, joined by channels. `go`, `make_chan`, `range` over a channel, `sync::WaitGroup` |
 | [mandelbrot](mandelbrot/main.cpp) | A worker pool: rows go out on one channel, rendered rows come back on another, and are printed in order |
 | [search](search/main.cpp) | The replicated search from "Go Concurrency Patterns": each query goes to several replicas, the first answer wins, and a `context::WithTimeout` deadline bounds the search. Canceling the context stops the replicas that lost |
-| [panic](panic/main.cpp) | Crashes on purpose, to show what go++ prints when a program dies: the panic, then the goroutine's stack with files, lines and `created by`. `-crash` picks the crash: `panic`, a slice index out of range, a send on a closed channel, an uncaught exception, or a nil pointer. Run it with `GOTRACEBACK=all` to see every goroutine and what it's waiting for |
+| [panic](panic/main.cpp) | Crashes on purpose, to show what go++ prints when a program dies: the panic, then the fiber's stack with files, lines and `created by`. `-crash` picks the crash: `panic`, a slice index out of range, a send on a closed channel, an uncaught exception, or a nil pointer. Run it with `GOTRACEBACK=all` to see every fiber and what it's waiting for |
 
 ## Networking
 

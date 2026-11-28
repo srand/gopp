@@ -8,8 +8,8 @@
 // and checks the child for leaked descriptors through /proc/self/fd;
 // TestExtraFilesRace passes temporary files instead of listeners (go++ has
 // no net.FileListener); TestAbsPathExec runs /bin/true and /bin/false
-// instead of gofmt and go. Not ported: TestWaitInterrupt/SIGQUIT (a Go
-// goroutine dump), TestCredentialNoSetGroups (it works only as the user
+// instead of gofmt and go. Not ported: TestWaitInterrupt/SIGQUIT (a Go stack
+// dump), TestCredentialNoSetGroups (it works only as the user
 // that ran it, which is all it checks; kept), TestFindExecutableVsNoexec
 // (needs to mount a tmpfs), and the Windows tests.
 #include "go_helper.hpp"
@@ -870,7 +870,7 @@ TEST(GoOsExec, WaitInterrupt) {
         EXPECT_TRUE(cmd->ProcessState->Exited());
         EXPECT_EQ(cmd->ProcessState->ExitCode(), 0);
     }
-    // SIGQUIT: Go checks for a goroutine dump.
+    // SIGQUIT: Go checks for its stack dump.
 }
 
 TEST(GoOsExec, CancelErrors) {

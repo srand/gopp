@@ -162,8 +162,8 @@ existed in memory.
 Run sitegen with -src to build a site of your own.)");
     add("fibers.txt", R"(Fibers
 
-go++ runs each goroutine on a fiber of its own, and a scheduler like Go's
-spreads them over the machine's threads.)");
+go++ runs each function passed to go() on a fiber of its own, and a
+scheduler like Go's spreads them over the machine's threads.)");
     add("guides/vfs.txt", R"(The vfs package
 
 vfs is go++'s port of afero: file systems on disk and in memory, and layers

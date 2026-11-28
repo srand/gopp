@@ -532,7 +532,7 @@ TEST(GoOs, PipeThreads) {
         });
     }
     for (int i = 0; i < threads; i++) creading.recv();
-    // If we are still alive, it means that the 100 goroutines did not
+    // If we are still alive, it means that the 100 fibers did not
     // require 100 threads.
     for (std::size_t i = 0; i < threads; i++) {
         byte one[1] = {0};
