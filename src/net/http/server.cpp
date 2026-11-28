@@ -1052,7 +1052,8 @@ std::pair<tls::Config, gopp::error> serverTlsConfig(const Server& srv, std::stri
                                                       std::string_view keyFile) {
     tls::Config cfg = srv.TLSConfig.value_or(tls::Config{});
     cfg.ctx_ = nullptr;  // compiled anew with the changes below
-    if (cfg.Certificates.empty() || !certFile.empty() || !keyFile.empty()) {
+    bool hasCert = !cfg.Certificates.empty() || cfg.GetCertificate;
+    if (!hasCert || !certFile.empty() || !keyFile.empty()) {
         auto [cert, err] = tls::LoadX509KeyPair(certFile, keyFile);
         if (err) return {cfg, err};
         cfg.Certificates.push_back(cert);

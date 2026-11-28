@@ -19,6 +19,7 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -134,6 +135,131 @@ int alpnSelect(SSL*, const unsigned char** out, unsigned char* outlen, const uns
     return SSL_TLSEXT_ERR_NOACK;  // no overlap: continue without ALPN
 }
 
+// What a connection's handshake callbacks need: OpenSSL hands them the SSL
+// object, whose app data points here.
+struct handshakeHooks {
+    std::function<std::pair<std::optional<Certificate>, gopp::error>(const ClientHelloInfo&)> getCertificate;
+    bool hasCertificates = false;
+    ptr<net::Conn> conn;
+    bool helloSeen = false;  // OpenSSL calls back again for a ClientHello after a HelloRetryRequest
+    gopp::error err;         // the error a callback failed the handshake with
+};
+
+handshakeHooks* hooksOf(SSL* ssl) { return static_cast<handshakeHooks*>(SSL_get_app_data(ssl)); }
+
+uint16 be16(const unsigned char* p) { return static_cast<uint16>((p[0] << 8) | p[1]); }
+
+// The ClientHello as Go's ClientHelloInfo describes it.
+ClientHelloInfo clientHelloInfo(SSL* ssl, const handshakeHooks& h) {
+    ClientHelloInfo info;
+    info.Conn = h.conn;
+    const unsigned char* p = nullptr;
+    std::size_t n = SSL_client_hello_get0_ciphers(ssl, &p);
+    for (std::size_t i = 0; i + 1 < n; i += 2) info.CipherSuites.push_back(be16(p + i));
+    // server_name: a list of (type, name); type 0 is host_name.
+    if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_server_name, &p, &n) == 1 && n >= 2) {
+        std::size_t end = std::min<std::size_t>(n, 2 + be16(p));
+        for (std::size_t i = 2; i + 3 <= end;) {
+            std::size_t len = be16(p + i + 1);
+            if (i + 3 + len > end) break;
+            if (p[i] == TLSEXT_NAMETYPE_host_name) {
+                info.ServerName = string(reinterpret_cast<const char*>(p + i + 3), len);
+                break;
+            }
+            i += 3 + len;
+        }
+    }
+    // ALPN: a list of length-prefixed protocol names.
+    if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_application_layer_protocol_negotiation, &p, &n) == 1 && n >= 2) {
+        std::size_t end = std::min<std::size_t>(n, 2 + be16(p));
+        for (std::size_t i = 2; i < end;) {
+            std::size_t len = p[i];
+            if (i + 1 + len > end) break;
+            info.SupportedProtos.push_back(string(reinterpret_cast<const char*>(p + i + 1), len));
+            i += 1 + len;
+        }
+    }
+    // supported_versions, or, as Go does without it, the versions up to the
+    // legacy version.
+    if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_supported_versions, &p, &n) == 1 && n >= 1) {
+        std::size_t end = std::min<std::size_t>(n, 1 + std::size_t(p[0]));
+        for (std::size_t i = 1; i + 1 < end; i += 2) info.SupportedVersions.push_back(be16(p + i));
+    } else {
+        unsigned legacy = SSL_client_hello_get0_legacy_version(ssl);
+        for (uint16 v : {VersionTLS13, VersionTLS12, uint16(0x0302), uint16(0x0301)}) {
+            if (v <= legacy) info.SupportedVersions.push_back(v);
+        }
+    }
+    return info;
+}
+
+// Makes cert the certificate the connection presents.
+bool useCertificate(SSL* ssl, const Certificate& cert, std::string& err) {
+    BIO* bio = BIO_new_mem_buf(cert.CertPEM.data(), static_cast<int>(cert.CertPEM.size()));
+    X509* leaf = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+    STACK_OF(X509)* chain = sk_X509_new_null();
+    while (leaf) {
+        X509* extra = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+        if (!extra) break;
+        sk_X509_push(chain, extra);
+    }
+    BIO_free(bio);
+    BIO* kbio = BIO_new_mem_buf(cert.KeyPEM.data(), static_cast<int>(cert.KeyPEM.size()));
+    EVP_PKEY* key = PEM_read_bio_PrivateKey(kbio, nullptr, nullptr, nullptr);
+    BIO_free(kbio);
+    ERR_clear_error();
+    bool ok = false;
+    if (!leaf) {
+        err = "failed to find any PEM data in certificate input";
+    } else if (!key) {
+        err = "failed to find any PEM data in key input";
+    } else if (SSL_use_cert_and_key(ssl, leaf, key, chain, 1) != 1) {
+        err = opensslError();
+    } else {
+        ok = true;
+    }
+    if (leaf) X509_free(leaf);
+    if (key) EVP_PKEY_free(key);
+    sk_X509_pop_free(chain, X509_free);
+    return ok;
+}
+
+// tls.Config.getCertificate, on the ClientHello: GetCertificate if the
+// client sent SNI or there are no Certificates, and otherwise, or if it
+// returns no certificate, Certificates, which the SSL object has from its
+// context.
+int clientHelloCallback(SSL* ssl, int* alert, void*) {
+    handshakeHooks* h = hooksOf(ssl);
+    if (!h || h->helloSeen) return SSL_CLIENT_HELLO_SUCCESS;
+    h->helloSeen = true;
+    if (h->getCertificate) {
+        ClientHelloInfo info = clientHelloInfo(ssl, *h);
+        if (!h->hasCertificates || !info.ServerName.empty()) {
+            auto [cert, err] = h->getCertificate(info);
+            if (err) {
+                h->err = err;
+                *alert = SSL_AD_INTERNAL_ERROR;
+                return SSL_CLIENT_HELLO_ERROR;
+            }
+            if (cert) {
+                std::string msg;
+                if (!useCertificate(ssl, *cert, msg)) {
+                    h->err = tlsError(msg);
+                    *alert = SSL_AD_INTERNAL_ERROR;
+                    return SSL_CLIENT_HELLO_ERROR;
+                }
+                return SSL_CLIENT_HELLO_SUCCESS;
+            }
+        }
+    }
+    if (!h->hasCertificates) {
+        h->err = tlsError("no certificates configured");
+        *alert = SSL_AD_UNRECOGNIZED_NAME;
+        return SSL_CLIENT_HELLO_ERROR;
+    }
+    return SSL_CLIENT_HELLO_SUCCESS;
+}
+
 }  // namespace
 
 namespace detail {
@@ -199,11 +325,8 @@ struct context {
                                         static_cast<unsigned int>(wire.size()));
             }
         } else {
-            if (cfg.Certificates.empty()) {
-                SSL_CTX_free(c);
-                err = "neither Certificates, GetCertificate, nor GetConfigForClient set in Config";
-                return nullptr;
-            }
+            // The certificate is chosen on the ClientHello (GetCertificate).
+            SSL_CTX_set_client_hello_cb(c, clientHelloCallback, nullptr);
             if (!NextProtos.empty()) SSL_CTX_set_alpn_select_cb(c, alpnSelect, &NextProtos);
         }
         ctx = c;
@@ -238,6 +361,7 @@ std::pair<Certificate, gopp::error> LoadX509KeyPair(std::string_view certFile, s
 // Conn
 
 struct Conn::impl {
+    handshakeHooks hooks;
     SSL* ssl = nullptr;
     BIO* rbio = nullptr;  // network -> OpenSSL
     BIO* wbio = nullptr;  // OpenSSL -> network
@@ -306,6 +430,10 @@ Conn::Conn(ptr<net::Conn> conn, const Config& config, bool isClient) : conn_(std
         return;
     }
     impl_->ssl = SSL_new(ctx);
+    impl_->hooks.getCertificate = config.GetCertificate;
+    impl_->hooks.hasCertificates = !config.Certificates.empty();
+    impl_->hooks.conn = conn_;
+    SSL_set_app_data(impl_->ssl, &impl_->hooks);
     impl_->rbio = BIO_new(BIO_s_mem());
     impl_->wbio = BIO_new(BIO_s_mem());
     BIO_set_mem_eof_return(impl_->rbio, -1);  // empty means "want read", not EOF
@@ -370,6 +498,12 @@ gopp::error Conn::Handshake() {
                 return err;
             }
             continue;
+        }
+        if (impl_->hooks.err) {
+            // A callback's error, as it returned it.
+            ERR_clear_error();
+            impl_->handshakeErr = impl_->hooks.err;
+            return impl_->handshakeErr;
         }
         std::string msg = opensslError();
         if (verify != X509_V_OK) {
@@ -504,7 +638,7 @@ ptr<net::Listener> NewListener(ptr<net::Listener> inner, const Config& config) {
 }
 
 std::pair<ptr<net::Listener>, gopp::error> Listen(std::string_view network, std::string_view address, const Config& config) {
-    if (config.Certificates.empty()) {
+    if (config.Certificates.empty() && !config.GetCertificate) {
         return {nullptr, tlsError("neither Certificates, GetCertificate, nor GetConfigForClient set in Config")};
     }
     auto [ln, err] = net::Listen(network, address);

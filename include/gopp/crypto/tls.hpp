@@ -20,7 +20,9 @@
 #include <gopp/ptr.hpp>
 #include <gopp/string.hpp>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 #endif
@@ -63,10 +65,30 @@ namespace detail {
 struct context;  // compiled OpenSSL contexts of a Config
 }
 
+// tls.ClientHelloInfo: what a client's ClientHello offers, as
+// Config::GetCertificate sees it. go++ leaves out SupportedCurves,
+// SupportedPoints, SignatureSchemes, Extensions and the methods.
+struct ClientHelloInfo {
+    std::vector<uint16> CipherSuites{};
+    // The host name the client asked for with SNI, or empty.
+    string ServerName{};
+    // The ALPN protocols the client offers.
+    std::vector<string> SupportedProtos{};
+    std::vector<uint16> SupportedVersions{};
+    // The underlying connection.
+    ptr<net::Conn> Conn{};
+};
+
 // tls.Config. Don't modify a Config once it is in use.
 struct Config {
     // Certificates to present: the server's, or a client certificate.
     std::vector<Certificate> Certificates{};
+    // GetCertificate returns the certificate for a client's ClientHello. A
+    // server calls it during each handshake if the client sent SNI or if
+    // Certificates is empty. If it returns no certificate and no error,
+    // Certificates is used; if it returns an error, the handshake fails
+    // with it. It may park the fiber, for example to read files.
+    std::function<std::pair<std::optional<Certificate>, error>(const ClientHelloInfo&)> GetCertificate{};
     // ALPN protocols, in order of preference ("h2", "http/1.1").
     std::vector<string> NextProtos{};
     // The host name to verify and send as SNI; from the address if empty.
