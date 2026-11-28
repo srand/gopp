@@ -201,6 +201,72 @@ class GoppGrpc(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppPflag(GoppProject, cxx.Library):
+    """
+    POSIX/GNU-style command-line flags (<gopp/pflag.hpp>), after spf13/pflag.
+    A library of its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/pflag"
+    requires = ["gopp"]
+    incpaths = ["x/pflag/include", "x/pflag/src"]
+    sources = [
+        "x/pflag/include/gopp/*.hpp",
+        "x/pflag/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/pflag/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class GoppCmd(GoppProject, cxx.Library):
+    """
+    Command-line programs with subcommands (<gopp/cmd.hpp>), after
+    spf13/cobra, over gopp/x/pflag. A library of its own, like the
+    third-party libraries that go++ ports.
+    """
+    name = "gopp/x/cmd"
+    requires = ["gopp", "gopp/x/pflag"]
+    incpaths = ["x/cmd/include", "x/cmd/src"]
+    sources = [
+        "x/cmd/include/gopp/*.hpp",
+        "x/cmd/src/*.hpp",
+        "x/cmd/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/cmd/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class GoppVfs(GoppProject, cxx.Library):
+    """
+    File systems to read and write, real or in memory (<gopp/vfs.hpp>,
+    <gopp/vfs/http.hpp>), after spf13/afero. A library of its own, like the
+    third-party libraries that go++ ports.
+    """
+    name = "gopp/x/vfs"
+    requires = ["gopp"]
+    incpaths = ["x/vfs/include", "x/vfs/src"]
+    sources = [
+        "x/vfs/include/gopp/*.hpp",
+        "x/vfs/include/gopp/vfs/*.hpp",
+        "x/vfs/src/*.hpp",
+        "x/vfs/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/vfs/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+            artifact.collect("gopp/vfs/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppOAuth2(GoppProject, cxx.Library):
     """
     An OAuth 2.0 client (<gopp/oauth2.hpp>) with PKCE and the device flow,
@@ -402,18 +468,21 @@ class Upload(Example):
 class Greet(Example):
     """ The smallest cmd (cobra) program: a subcommand, flags and arguments. """
     name = "examples/greet"
+    requires = ["gopp", "gopp/x/cmd"]
     sources = ["examples/greet/*.cpp"]
 
 
 class Kvctl(Example):
     """ A kubectl-style CLI with cmd, and the key/value server it talks to. """
     name = "examples/kvctl"
+    requires = ["gopp", "gopp/x/cmd"]
     sources = ["examples/kvctl/*.cpp"]
 
 
 class SiteGen(Example):
     """ A static site generator over vfs: builds to disk, to memory, or to memory over the disk. """
     name = "examples/sitegen"
+    requires = ["gopp", "gopp/x/vfs"]
     sources = ["examples/sitegen/*.cpp"]
 
 
@@ -441,14 +510,17 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/x/oauth2:coverage={coverage},leaks={leaks}",
                 "gopp/x/oidc:coverage={coverage},leaks={leaks}",
                 "gopp/x/protobuf:coverage={coverage},leaks={leaks}",
-                "gopp/x/grpc:coverage={coverage},leaks={leaks}", "google/test/main"]
+                "gopp/x/grpc:coverage={coverage},leaks={leaks}",
+                "gopp/x/pflag:coverage={coverage},leaks={leaks}",
+                "gopp/x/cmd:coverage={coverage},leaks={leaks}",
+                "gopp/x/vfs:coverage={coverage},leaks={leaks}", "google/test/main"]
     # Tests ported from Go's in-package tests use the internal headers.
     incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src", "x/protobuf/src",
-                "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata"]
+                "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata", "x/cmd/src", "x/vfs/src"]
     sources = ["tests/*.cpp", "tests/*.hpp", "src/**/*.hpp", "drivers/sqlite3/src/*.hpp", "drivers/libpq/src/*.hpp", "x/jose/src/*.hpp",
                "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp", "x/protobuf/src/*.hpp",
                "x/protobuf/testdata/*.hpp", "x/protobuf/testdata/*.cpp", "x/grpc/src/*.hpp",
-               "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp"]
+               "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp", "x/cmd/src/*.hpp", "x/vfs/src/*.hpp"]
 
 
 @googletest.filter()
