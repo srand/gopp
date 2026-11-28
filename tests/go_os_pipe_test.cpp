@@ -370,7 +370,10 @@ void newFileTest(bool blocking) {
     time::Duration timeToDeadline = time::Millisecond;
     if (!blocking) timeToWrite = time::Second;
     int wfd = p[1];
-    auto timer = time::AfterFunc(timeToWrite, [wfd] { (void)::write(wfd, "a", 1); });
+    auto timer = time::AfterFunc(timeToWrite, [wfd] {
+        auto n = ::write(wfd, "a", 1);  // (void) doesn't silence warn_unused_result
+        (void)n;
+    });
 
     // Try to read with deadline (but don't block forever).
     byte buf[1];
