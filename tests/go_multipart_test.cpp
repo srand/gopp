@@ -1040,7 +1040,7 @@ TEST(GoMultipart, WriterSetBoundary) {
 
 TEST(GoMultipart, WriterBoundaryGoroutines) {
     // Verify there's no data race accessing any lazy boundary if it's used
-    // by different goroutines.
+    // by different fibers.
     struct discard final : io::Writer {
         std::pair<isize, error> Write(std::span<const byte> p) override { return {isize(p.size()), nullptr}; }
     };

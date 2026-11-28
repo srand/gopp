@@ -2,7 +2,7 @@
 // testCGI), with Go's test names. Go runs a CGI program that is the test
 // binary itself, started by TestMain; here it is the helper command
 // "cgi-test" of go_helper.hpp, which does what Go's testCGI does. Left out:
-// handlerRunning (a goroutine dump) in TestCopyError, which tracks the
+// handlerRunning (a stack dump of Go's) in TestCopyError, which tracks the
 // running handler with a counter instead; and the tests of the child side
 // (child_test.go and integration_test.go), which go++ doesn't have.
 // Deviations of the handler from Go: AllowChunked (CGIPostChunkedAllowed),

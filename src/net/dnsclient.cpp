@@ -845,9 +845,9 @@ std::pair<std::vector<IPAddr>, error> lookupIPAddr(Resolver* r0, const ptr<conte
     select(recv(ctx->Done(),
                 [&](empty) {
                     // Our context was canceled. If we are the only
-                    // goroutine looking up this key, then drop the key
+                    // fiber looking up this key, then drop the key
                     // from the lookupGroup and cancel the lookup. If there
-                    // are other goroutines looking up this key, let the
+                    // are other fibers looking up this key, let the
                     // lookup continue uncanceled, and let later lookups
                     // with the same key share the result.
                     auto cancel = lookupGroupCancel;

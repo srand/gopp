@@ -97,7 +97,7 @@ struct schedT {
     G* gfree = nullptr;
     int32_t ngfree = 0;
 
-    std::atomic<int64_t> ngoroutines{0};
+    std::atomic<int64_t> nfibers{0};
     // Ms running a fiber whose P was taken (M::preempted). sysmon takes no
     // more Ps while gomaxprocs of them run, which bounds the threads that
     // preemption adds.
@@ -827,7 +827,7 @@ void execute(M* m, G* gp) noexcept {
             return;
         case gaction::exit:
             gp->status.store(gstatus::dead, std::memory_order_relaxed);
-            sched.ngoroutines.fetch_sub(1, std::memory_order_relaxed);
+            sched.nfibers.fetch_sub(1, std::memory_order_relaxed);
             stackfree(gp);
             gfput(m->p, gp);
             return;
@@ -1186,7 +1186,7 @@ uintptr_t gentryPc() noexcept { return reinterpret_cast<uintptr_t>(&gentry); }
     stackalloc(gp);
     gp->ctx = makeContext(reinterpret_cast<void*>(gp->stackHi), gentry, gp);
     gp->status.store(gstatus::runnable, std::memory_order_relaxed);
-    sched.ngoroutines.fetch_add(1, std::memory_order_relaxed);
+    sched.nfibers.fetch_add(1, std::memory_order_relaxed);
     if (fresh) allgadd(gp);
     if (pp) {
         runqput(pp, gp, true);
@@ -1349,7 +1349,7 @@ int NumCPU() noexcept {
     return ncpu;
 }
 
-int64 NumGoroutine() noexcept { return sched.ngoroutines.load(std::memory_order_relaxed); }
+int64 NumGoroutine() noexcept { return sched.nfibers.load(std::memory_order_relaxed); }
 
 uint64 goid() noexcept {
     M* m = getm();

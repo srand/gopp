@@ -168,7 +168,7 @@ private:
 
     void delayedFlush(const std::shared_ptr<state>& st) {
         std::lock_guard l(st->mu);
-        // If stop was called but AfterFunc already started this goroutine.
+        // If stop was called but AfterFunc already started this fiber.
         if (!st->flushPending || st->stopped) return;
         flush();
         st->flushPending = false;

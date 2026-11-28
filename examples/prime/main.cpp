@@ -1,4 +1,4 @@
-// prime: the sieve of Eratosthenes as a pipeline of goroutines and channels.
+// prime: the sieve of Eratosthenes as a pipeline of fibers and channels.
 // Each prime gets a fiber that removes its multiples from the stream.
 //
 //     $ prime

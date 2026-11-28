@@ -16,7 +16,7 @@
 //
 // Crashes: SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP, SIGABRT, SIGSYS and
 // SIGQUIT get a handler at startup, if their disposition is the default
-// one, that prints the goroutines' stacks and exits (traceback.cpp), as
+// one, that prints the fibers' stacks and exits (traceback.cpp), as
 // Go's does. Notify can still take SIGQUIT and SIGABRT; Reset or Stop
 // gives them back to the runtime.
 #include "netpoll.hpp"

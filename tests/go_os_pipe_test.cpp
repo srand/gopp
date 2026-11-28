@@ -154,7 +154,7 @@ void testClosedPipeRace(bool read) {
     ASSERT_FALSE(err) << err;
     sync::WaitGroup wg;
     wg.Go([&] {
-        // Give the main goroutine a chance to enter the Read or Write
+        // Give the main fiber a chance to enter the Read or Write
         // call. This is sloppy but the test will pass even if we close
         // before the read/write.
         time::Sleep(20 * time::Millisecond);
@@ -228,7 +228,7 @@ void testCloseWithBlockingRead(const ptr<File>& r, const ptr<File>& w) {
         done.close();
     });
 
-    // Give the goroutine a chance to enter the Read or Write call. This is
+    // Give the fiber a chance to enter the Read or Write call. This is
     // sloppy but the test will pass even if we close before the
     // read/write.
     enteringRead.recv();
@@ -334,7 +334,7 @@ TEST(GoOs, FdReadRace) {
     wg.Add(1);
     go([&] {
         c.recv();
-        // Give the other goroutine a chance to enter the Read. It doesn't
+        // Give the other fiber a chance to enter the Read. It doesn't
         // matter if this occasionally fails, the test will still pass, it
         // just won't test anything.
         time::Sleep(10 * time::Millisecond);

@@ -207,7 +207,7 @@ TEST(GoOs, ProgWideChdir) {
     for (int i = 0; i < N; i++) {
         wg.Add(1);
         go([&] {
-            // Lock half the goroutines in their own operating system thread
+            // Lock half the fibers in their own operating system thread
             // to exercise more scheduler possibilities: there's no
             // LockOSThread in go++.
             select(recv(done, [] {}), recv(hold, [] {}));

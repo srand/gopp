@@ -1113,7 +1113,7 @@ TEST(GoOsRoot, RootRaceRenameDir) {
 
     // We're trying to exploit a race, so try this a number of times.
     for (int i = 0; i < 100; i++) {
-        // Start a goroutine to open the file.
+        // Start a fiber to open the file.
         auto gotc = make_chan<std::string>();
         go([r = r, path, gotc] {
             auto [f, err] = r->Open(path);

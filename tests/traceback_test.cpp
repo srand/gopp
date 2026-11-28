@@ -136,7 +136,7 @@ TEST(Traceback, PanicInFiber) {
         ExitedWithCode(2),
         "panic: boom\n"
         "\n"
-        "goroutine [0-9]+ \\[running\\]:\n"
+        "fiber [0-9]+ \\[running\\]:\n"
         "gopp::panic\\(\\.\\.\\.\\)\n\t[^\n]*src/runtime/proc\\.cpp:[0-9]+ \\+0x[0-9a-f]+\n"
         "\\(anonymous namespace\\)::panicInFiber\\(\\)" HERE
         LAMBDA
@@ -164,7 +164,7 @@ TEST(Traceback, ExceptionInFiberBeforeUnwinding) {
         ExitedWithCode(2),
         "panic: std::runtime_error: boom\n"
         "\n"
-        "goroutine [0-9]+ \\[running\\]:\n"
+        "fiber [0-9]+ \\[running\\]:\n"
         "\\(anonymous namespace\\)::throwError\\(\\)" HERE
         "\\(anonymous namespace\\)::throwUnderDestructor\\(\\)" HERE
         LAMBDA
@@ -192,7 +192,7 @@ TEST(Traceback, NilDereference) {
         "panic: runtime error: invalid memory address or nil pointer dereference\n"
         "\\[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x[0-9a-f]+\\]\n"
         "\n"
-        "goroutine [0-9]+ \\[running\\]:\n"
+        "fiber [0-9]+ \\[running\\]:\n"
         "\\(anonymous namespace\\)::nilDeref\\(\\)" HERE
         "(" LAMBDA ")?"  // gone if nilDeref was a tail call
         "created by Traceback_NilDereference_Test::TestBody" HERE);
@@ -206,17 +206,17 @@ TEST(Traceback, StackOverflow) {
             block();
         },
         ExitedWithCode(2),
-        "runtime: goroutine stack exceeds [0-9]+-byte limit\n"
+        "runtime: fiber stack exceeds [0-9]+-byte limit\n"
         "runtime: sp=0x[0-9a-f]+ stack=\\[0x[0-9a-f]+, 0x[0-9a-f]+\\]\n"
         "fatal error: stack overflow\n"
         "\n"
-        "goroutine [0-9]+ \\[running\\]:\n"
+        "fiber [0-9]+ \\[running\\]:\n"
         "\\(anonymous namespace\\)::recurse\\(\\.\\.\\.\\)" HERE
         "\\(anonymous namespace\\)::recurse\\(\\.\\.\\.\\)" HERE
         "(.*\n)*\\.\\.\\.additional frames elided\\.\\.\\.\n");
 }
 
-TEST(Traceback, FatalErrorPrintsAllGoroutines) {
+TEST(Traceback, FatalErrorPrintsAllFibers) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(
         {
@@ -228,22 +228,22 @@ TEST(Traceback, FatalErrorPrintsAllGoroutines) {
         "\n"
         "thread [0-9]+ \\(main\\) \\[running\\]:\n"
         "(.*\n)*"
-        "goroutine [0-9]+ \\[chan receive\\]:\n"
+        "fiber [0-9]+ \\[chan receive\\]:\n"
         "(.*\n)*"
         "\\(anonymous namespace\\)::recvForever\\(\\.\\.\\.\\)" HERE
         "(.*\n)*"
         "created by \\(anonymous namespace\\)::startBlockedFibers" HERE
         "\n"
-        "goroutine [0-9]+ \\[sync.Mutex.Lock\\]:\n"
+        "fiber [0-9]+ \\[sync.Mutex.Lock\\]:\n"
         "(.*\n)*"
         "\\(anonymous namespace\\)::lockForever\\(\\.\\.\\.\\)" HERE
         "(.*\n)*"
-        "goroutine [0-9]+ \\[sleep\\]:\n"
+        "fiber [0-9]+ \\[sleep\\]:\n"
         "(.*\n)*"
         "\\(anonymous namespace\\)::sleepForever\\(\\)" HERE);
 }
 
-TEST(Traceback, SigquitPrintsAllGoroutinesAndRegisters) {
+TEST(Traceback, SigquitPrintsAllFibersAndRegisters) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(
         {
@@ -256,11 +256,11 @@ TEST(Traceback, SigquitPrintsAllGoroutinesAndRegisters) {
         "\n"
         "thread [0-9]+ \\(main\\) \\[running\\]:\n"
         "(.*\n)*"
-        "Traceback_SigquitPrintsAllGoroutinesAndRegisters_Test::TestBody\\(\\)" HERE
+        "Traceback_SigquitPrintsAllFibersAndRegisters_Test::TestBody\\(\\)" HERE
         "(.*\n)*"
-        "goroutine [0-9]+ \\[chan receive\\]:\n"
+        "fiber [0-9]+ \\[chan receive\\]:\n"
         "(.*\n)*"
-        "goroutine [0-9]+ \\[sleep\\]:\n"
+        "fiber [0-9]+ \\[sleep\\]:\n"
         "(.*\n)*"
         "\n(rax|r0) +0x[0-9a-f]+\n");
 }
@@ -280,7 +280,7 @@ TEST(Traceback, RunningFiberOnAnotherThread) {
         ExitedWithCode(2),
         "fatal error: test\n"
         "(.*\n)*"
-        "goroutine [0-9]+ \\[running\\]:\n"
+        "fiber [0-9]+ \\[running\\]:\n"
         LAMBDA "created by Traceback_RunningFiberOnAnotherThread_Test::TestBody" HERE);
 }
 
@@ -303,7 +303,7 @@ TEST(Traceback, GotracebackSystemShowsRuntimeFrames) {
             go([] { panicInFiber(); });
             block();
         },
-        ExitedWithCode(2), "goroutine [0-9]+ \\[running\\]:\n(.*\n)*gopp::runtime::runFiberFn\\(\\.\\.\\.\\)\n");
+        ExitedWithCode(2), "fiber [0-9]+ \\[running\\]:\n(.*\n)*gopp::runtime::runFiberFn\\(\\.\\.\\.\\)\n");
 }
 
 TEST(Traceback, GotracebackCrashDiesOfSigabrt) {
@@ -323,7 +323,7 @@ TEST(Traceback, StrippedProgramPrintsAddresses) {
     std::string exe;
     std::string out = runStripped({}, exe);
     const std::string addr = "\n\\? pc=0x[0-9a-f]+ \\(" + exe + "\\+0x[0-9a-f]+\\)\n";
-    EXPECT_TRUE(std::regex_search(out, std::regex("panic: boom\n\ngoroutine [0-9]+ \\[running\\]:\n"
+    EXPECT_TRUE(std::regex_search(out, std::regex("panic: boom\n\nfiber [0-9]+ \\[running\\]:\n"
                                                   "(\\?\\(\\.\\.\\.\\)\n\t" + addr.substr(1) + ")+"
                                                   "created by \\?\n\t" + addr.substr(1) + "$")))
         << out;
@@ -336,7 +336,7 @@ TEST(Traceback, ProgramWithoutDebugInfoPrintsNamesAndAddresses) {
     std::string exe;
     std::string out = runStripped({string("-g")}, exe);
     const std::string src = "\n\t\\? \\+0x[0-9a-f]+ pc=0x[0-9a-f]+ \\(" + exe + "\\+0x[0-9a-f]+\\)\n";
-    EXPECT_TRUE(std::regex_search(out, std::regex("panic: boom\n\ngoroutine [0-9]+ \\[running\\]:\n"
+    EXPECT_TRUE(std::regex_search(out, std::regex("panic: boom\n\nfiber [0-9]+ \\[running\\]:\n"
                                                   "gopp::panic\\(\\.\\.\\.\\)" + src +
                                                   "\\(anonymous namespace\\)::panicInFiber\\(\\)" + src +
                                                   "[^\n]*operator\\(\\)[^\n]*" + src +

@@ -1,4 +1,4 @@
-// The go++ runtime: fibers ("goroutines") scheduled M:N over OS threads.
+// The go++ runtime: fibers scheduled M:N over OS threads.
 //
 //     gopp::go([] { ... });            // go func() { ... }()
 //     gopp::go(f, arg1, arg2);         // go f(arg1, arg2)

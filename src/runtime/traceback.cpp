@@ -3,7 +3,7 @@
 //
 // A crash (gopp::panic, an exception that escapes a fiber or a thread,
 // runtime::fatal, or a crash signal) prints a message and the stacks of
-// the goroutines, then exits with status 2, or with GOTRACEBACK=crash dies
+// the fibers, then exits with status 2, or with GOTRACEBACK=crash dies
 // of SIGABRT. The report takes two steps:
 //
 // 1. The crashing thread collects the return addresses of its own stack
@@ -16,7 +16,7 @@
 //    with malloc, so a crash inside malloc still reports; the demangler
 //    puts large arrays on the stack, hence the stack of its own.
 //
-// Other goroutines: a fiber that is switched out is walked by its frame
+// Other fibers: a fiber that is switched out is walked by its frame
 // pointers from where mcall left it, within its stack's bounds. A fiber
 // running on another thread, and a thread the runtime didn't start, are
 // sent SIGURG with a request: the handler collects its own stack for the
@@ -641,7 +641,7 @@ void printCreatedBy(G* gp) noexcept {
         out.put("created by ");
         putFunc(c.func[0] ? c.func : "?", false);
         if (gp->parentGoid) {
-            out.put(" in goroutine ");
+            out.put(" in fiber ");
             out.dec(gp->parentGoid);
         }
         out.put('\n');
@@ -651,7 +651,7 @@ void printCreatedBy(G* gp) noexcept {
 }
 
 // ---------------------------------------------------------------------------
-// Goroutine headers
+// Fiber headers
 
 std::string_view waitreasonString(waitreason w) noexcept {
     switch (w) {
@@ -695,7 +695,7 @@ void putHeader(G* gp, std::string_view status) noexcept {
     if (gp->isThread) {
         putThreadName(gp->tid);
     } else {
-        out.put("goroutine ");
+        out.put("fiber ");
         out.dec(gp->goid);
     }
     out.put(" [");
@@ -750,7 +750,7 @@ struct stackRequest {
     std::atomic<int> state{0};  // 0 none, 1 asked, 2 answering, 3 answered
     std::atomic<pid_t> tid{0};
     G* gp = nullptr;
-    bool moved = false;  // the thread runs another goroutine now
+    bool moved = false;  // the thread runs another fiber now
     stackPcs pcs;
 };
 
@@ -808,7 +808,7 @@ bool answerRequest(skipTo kind, uintptr_t key, void* uc) noexcept {
     return true;
 }
 
-constexpr std::string_view unavailable = "\tgoroutine running on other thread; stack unavailable\n";
+constexpr std::string_view unavailable = "\tfiber running on other thread; stack unavailable\n";
 
 constinit stackPcs otherPcs;
 
@@ -838,7 +838,7 @@ void printOther(const selfCtx& c, G* gp, int level) noexcept {
     if (fiber) printCreatedBy(gp);
 }
 
-// main first, then goroutines by id, then other threads.
+// main first, then fibers by id, then other threads.
 bool printOrder(G* a, G* b) noexcept {
     auto rank = [](G* g) { return g->isThread ? (isMainThread(g->tid) ? 0 : 2) : 1; };
     int ra = rank(a), rb = rank(b);
@@ -865,7 +865,7 @@ void printOthers(const selfCtx& c, int level) noexcept {
     ::munmap(mem, bytes);
 }
 
-void printGoroutines(const selfCtx& c, const tracebackSettings& t, bool all, int selfLevel) noexcept {
+void printFibers(const selfCtx& c, const tracebackSettings& t, bool all, int selfLevel) noexcept {
     if (t.level == 0) return;
     findRuntimeDir();
     out.put('\n');
@@ -1036,7 +1036,7 @@ exceptionMessage currentExceptionMessage() noexcept {
             out.put(e.what);
         }
         out.put('\n');
-        printGoroutines(c, t, false, t.level);
+        printFibers(c, t, false, t.level);
         die(t);
     });
 }
@@ -1055,7 +1055,7 @@ exceptionMessage currentExceptionMessage() noexcept {
         out.put("panic: ");
         out.put(msg);
         out.put('\n');
-        printGoroutines(c, t, false, t.level);
+        printFibers(c, t, false, t.level);
         die(t);
     });
 }
@@ -1070,7 +1070,7 @@ exceptionMessage currentExceptionMessage() noexcept {
         out.put(msg);
         out.put('\n');
         // The runtime's frames show for the thrower, as in Go's throw.
-        printGoroutines(c, t, true, std::max(t.level, 2));
+        printFibers(c, t, true, std::max(t.level, 2));
         die(t);
     });
 }
@@ -1087,7 +1087,7 @@ exceptionMessage currentExceptionMessage() noexcept {
         bool regs = false;
         G* gp = c.gp;
         if (fault && gp && !gp->isThread && addr < gp->stackLo && addr + 65536 >= gp->stackLo) {
-            out.put("runtime: goroutine stack exceeds ");
+            out.put("runtime: fiber stack exceeds ");
             out.dec(gp->stackHi - gp->stackLo);
             out.put("-byte limit\nruntime: sp=");
             out.hex(ucSp(uc));
@@ -1124,7 +1124,7 @@ exceptionMessage currentExceptionMessage() noexcept {
             out.put('\n');
             regs = true;
         }
-        printGoroutines(c, t, all, t.level);
+        printFibers(c, t, all, t.level);
         if (regs && t.level > 0) {
             out.put('\n');
             dumpregs(uc);

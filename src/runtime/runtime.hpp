@@ -1,6 +1,6 @@
 // Internal runtime structures, after Go's runtime2.Go.
 //
-//   G - a fiber ("goroutine"): its context, stack and wait state.
+//   G - a fiber: its context, stack and wait state.
 //   M - an OS thread. Its native stack acts as Go's g0: the scheduler loop
 //       runs there, and fibers switch to it to park, yield or exit.
 //   P - a processor: the right to run fibers, with a local run queue.
@@ -140,7 +140,7 @@ struct G {
     // is [stackLo, stackHi). schedFp is the frame address of mcall while
     // the fiber is switched out, 0 before it first runs. gopc is the return
     // address of newproc's caller, in the function that started the fiber,
-    // and parentGoid its goroutine. tid is the thread of a pseudo-G, 0
+    // and parentGoid its fiber. tid is the thread of a pseudo-G, 0
     // once that thread has exited.
     G* alllink = nullptr;
     uintptr_t stackLo = 0;
@@ -405,10 +405,10 @@ uintptr_t gentryPc() noexcept;
 // Whether t is the main thread (proc.cpp).
 bool isMainThread(pid_t t) noexcept;
 
-// Prints "panic: msg" and the calling goroutine's stack, or all of them,
+// Prints "panic: msg" and the calling fiber's stack, or all of them,
 // as GOTRACEBACK says, and exits.
 [[noreturn]] void dopanic(std::string_view msg) noexcept;
-// The same for "fatal error: msg", which prints all goroutines.
+// The same for "fatal error: msg", which prints all fibers.
 [[noreturn]] void dofatal(const char* msg) noexcept;
 // The handler of the crash signals: SIGSEGV, SIGBUS, SIGFPE, SIGILL,
 // SIGTRAP, SIGABRT, SIGSYS and SIGQUIT.

@@ -2,7 +2,7 @@
 // serverTester speaks raw frames to the server over h2c, and the tests keep
 // Go's names, and the server push tests of server_push_test.go, over h2c
 // (http:// where Go's use https://). Left out: TLS version and cipher tests
-// (OpenSSL's job), and tests of Go internals (goroutine counts, buffer
+// (OpenSSL's job), and tests of Go internals (counts of running fibers, buffer
 // retention, stream states, synctest timing). The RFC 9218 priority tests use flow control where Go's
 // use synctest: all the streams' responses are queued before the client
 // opens their windows, so the order is the scheduler's alone.
