@@ -8,7 +8,9 @@
 // For foo.proto it writes foo.pb.hpp and foo.pb.cpp, and, with grpc and
 // services, foo_grpc.pb.hpp and foo_grpc.pb.cpp. A message is a struct that
 // implements proto::Message; its fields are named as protoc-gen-go names
-// them. The C++ namespace is the proto package, its dots made "::".
+// them, but for those that would collide with the methods protoc-gen-gopp
+// generates, as "size" would with Size(): they take an underscore, as
+// protoc-gen-go's do for Go's methods. The C++ namespace is the proto package, its dots made "::".
 //
 // It reads the CodeGeneratorRequest with an untyped decoder over protowire,
 // as messages of descriptor.proto and plugin.proto are what it generates
@@ -378,7 +380,52 @@ struct Gen {
         default: return valueType(f);
         }
     }
-    static std::string member(const FieldDesc& f) { return safe(goCamelCase(f.name)); }
+    // The member names of the message being generated, by field.
+    std::map<const FieldDesc*, std::string> members;
+    std::string member(const FieldDesc& f) const { return members.at(&f); }
+
+    // Names the fields of message m (C++ struct cppName) as protogen's
+    // newMessage does (google.golang.org/protobuf v1.36.12,
+    // compiler/protogen/protogen.go, "Field name conflict resolution"): in
+    // declaration order, a field's GoCamelCase name takes underscores until
+    // it collides neither with a name already used nor, as each field has a
+    // getter, with "Get"+name; the name of a oneof (synthetic ones of proto3
+    // optional fields too) is made unique the same way, without a getter,
+    // at its first field. The names used from the start are protogen's
+    // (the methods of Go's messages), and, where go++ differs, the methods
+    // of proto::Message that protoc-gen-gopp generates and the struct's own
+    // name, which C++ doesn't allow a member to take. So "size" is Size_,
+    // where protoc-gen-go names it Size.
+    void nameFields(const MessageDesc& m, const std::string& cppName) {
+        std::map<std::string, bool> usedNames = {
+            {"Reset", true}, {"String", true}, {"ProtoMessage", true}, {"Marshal", true}, {"Unmarshal", true},
+            {"ExtensionRangeArray", true}, {"ExtensionMap", true}, {"Descriptor", true},
+            // go++'s
+            {"MarshalAppend", true}, {"Size", true}, {"UnmarshalMerge", true}, {"FullName", true}, {cppName, true}};
+        auto used = [&](const std::string& n) {
+            auto it = usedNames.find(n);
+            return it != usedNames.end() && it->second;
+        };
+        auto makeNameUnique = [&](std::string name, bool hasGetter) {
+            while (used(name) || (hasGetter && used("Get" + name))) name += '_';
+            usedNames[name] = true;
+            usedNames["Get" + name] = hasGetter;
+            return name;
+        };
+        members.clear();
+        std::set<int> oneofsNamed;
+        for (const auto& f : m.fields) {
+            std::string name = makeNameUnique(goCamelCase(f.name), true);
+            // A C macro or C++ keyword takes one more underscore, as
+            // go++'s own names do.
+            std::string s = safe(name);
+            usedNames[s] = true;
+            members[&f] = s;
+            if (f.oneofIndex && oneofsNamed.insert(*f.oneofIndex).second && *f.oneofIndex < static_cast<int>(m.oneofs.size())) {
+                makeNameUnique(goCamelCase(m.oneofs[static_cast<std::size_t>(*f.oneofIndex)]), false);
+            }
+        }
+    }
 
     // ---- marshaling one value
 
@@ -412,6 +459,7 @@ struct Gen {
         for (const auto& n : m.nested) {
             if (!n.mapEntry) message(n, protoName + "." + n.name, cppName + "_" + goCamelCase(n.name));
         }
+        nameFields(m, cppName);
         std::vector<const FieldDesc*> fields;
         for (const auto& f : m.fields) fields.push_back(&f);
         // In field number order, the members of oneofs after the others, as
@@ -836,7 +884,7 @@ int main() {
         for (const auto& name : req.strs(1)) {
             auto it = std::find_if(files.begin(), files.end(), [&](const FileDesc& f) { return f.name == name; });
             if (it == files.end()) throw std::runtime_error("no descriptor for " + name);
-            Gen g{*it, {}, {}};
+            Gen g{*it, {}, {}, {}};
             g.generate();
             std::string base = stem(name);
             out.emplace_back(base + ".pb.hpp", g.h.str());

@@ -71,6 +71,12 @@ speak gRPC with the same API Go services use.
   `repeated` (packed for scalars), `map<K, V>` (`std::map`), proto3
   `optional` (`std::optional`) and `oneof` (one `std::optional` per member,
   at most one set, as Go's interface field allows).
+- Field names are protoc-gen-go's: GoCamelCase, with protogen's conflict
+  resolution (underscores appended until the name collides with neither a
+  method of Go's messages, `Reset`, `String`, ..., nor another field's
+  name or getter). go++ adds the methods it generates (`MarshalAppend`,
+  `Size`, `UnmarshalMerge`, `FullName`) and the struct's own name to the
+  names taken, so a field `size` is `Size_` where Go's is `Size`.
 - protoc-gen-gopp is a go++ program; it reads `CodeGeneratorRequest` with
   decoders it generates for `descriptor.proto` and `plugin.proto`, written
   by hand once to bootstrap. It writes `<name>.pb.hpp`/`.pb.cpp`, and with

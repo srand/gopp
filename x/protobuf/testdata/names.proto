@@ -1,0 +1,32 @@
+// Fields whose names collide with the methods of generated messages, for the
+// tests of protoc-gen-gopp's field names (protogen's conflict resolution).
+syntax = "proto3";
+
+package gopp.testpb;
+
+option go_package = "gopp.example/testpb";
+
+message Clash {
+  int64 size = 1;            // Size_: proto::Message's Size()
+  string reset = 2;          // Reset_
+  bytes marshal_append = 3;  // MarshalAppend_
+  bool unmarshal_merge = 4;  // UnmarshalMerge_
+  string full_name = 5;      // FullName_
+  string string = 6;         // String_: a method of Go's messages
+  int32 get_name = 7;        // GetName
+  int32 name = 8;            // Name_: GetName is taken
+  repeated int32 clash = 9;  // Clash_: the struct's own name
+  optional uint32 reset_count = 10;  // ResetCount
+  string EOF = 11;           // EOF_: a C macro
+  oneof descriptor {         // Descriptor_ in Go, which go++ doesn't name
+    int32 marshal = 12;      // Marshal_
+    string unmarshal = 13;   // Unmarshal_
+  }
+  map<string, int64> descriptor_ = 14;  // Descriptor__: the oneof took Descriptor_
+}
+
+// Jolt's cache.proto FileEntry, which first ran into Size().
+message FileEntry {
+  string path = 1;
+  uint64 size = 2;
+}
