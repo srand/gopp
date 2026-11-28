@@ -9,6 +9,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
+#include <memory>
+
 using namespace gopp;
 
 namespace {
@@ -172,4 +176,59 @@ TEST(Tls, ServerWithoutCertificate) {
     auto [ln, err] = tls::Listen("tcp", "127.0.0.1:0", tls::Config{});
     EXPECT_FALSE(ln);
     ASSERT_TRUE(err);
+}
+
+TEST(Tls, GetCertificateSeesTheClientHello) {
+    auto [cert, cerr] = tls::X509KeyPair(testcert::localhostCert, testcert::localhostKey);
+    ASSERT_FALSE(cerr) << cerr;
+    auto seen = std::make_shared<tls::ClientHelloInfo>();
+    tls::Config cfg;
+    cfg.NextProtos = {"h2"};
+    cfg.GetCertificate = [cert, seen](const tls::ClientHelloInfo& hello) -> std::pair<std::optional<tls::Certificate>, error> {
+        *seen = hello;
+        return {cert, nullptr};
+    };
+    // Only GetCertificate: Listen accepts it, as Go's does.
+    ptr<net::Listener> ln;
+    string addr = echoServer(cfg, ln);
+    tls::Config client = clientConfig({"h2", "http/1.1"});
+    client.ServerName = "www.example.com";
+    auto [c, err] = tls::Dial("tcp", addr, client);
+    ASSERT_FALSE(err) << err;
+    EXPECT_EQ(c->ConnectionState().NegotiatedProtocol, "h2");
+    c->Close();
+    ln->Close();
+    EXPECT_EQ(seen->ServerName, "www.example.com");
+    ASSERT_EQ(seen->SupportedProtos.size(), 2u);
+    EXPECT_EQ(seen->SupportedProtos[0], "h2");
+    EXPECT_EQ(seen->SupportedProtos[1], "http/1.1");
+    EXPECT_FALSE(seen->CipherSuites.empty());
+    EXPECT_NE(std::find(seen->SupportedVersions.begin(), seen->SupportedVersions.end(), tls::VersionTLS13), seen->SupportedVersions.end());
+    ASSERT_TRUE(seen->Conn);
+    EXPECT_EQ(seen->Conn->LocalAddr()->String(), addr);
+}
+
+TEST(Tls, GetCertificateIsCalledOnEachHandshake) {
+    // A server that changes its certificate between connections, as one
+    // that reloads its certificate files does.
+    auto [cert, cerr] = tls::X509KeyPair(testcert::localhostCert, testcert::localhostKey);
+    ASSERT_FALSE(cerr) << cerr;
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    tls::Config cfg;
+    cfg.GetCertificate = [cert, calls](const tls::ClientHelloInfo&) -> std::pair<std::optional<tls::Certificate>, error> {
+        if (++*calls == 2) return {std::nullopt, errors::New("no certificate now")};
+        return {cert, nullptr};
+    };
+    ptr<net::Listener> ln;
+    string addr = echoServer(cfg, ln);
+    auto [c1, e1] = tls::Dial("tcp", addr, clientConfig());
+    EXPECT_FALSE(e1) << e1;
+    if (c1) c1->Close();
+    auto [c2, e2] = tls::Dial("tcp", addr, clientConfig());
+    EXPECT_TRUE(e2);
+    auto [c3, e3] = tls::Dial("tcp", addr, clientConfig());
+    EXPECT_FALSE(e3) << e3;
+    if (c3) c3->Close();
+    ln->Close();
+    EXPECT_EQ(calls->load(), 3);
 }
