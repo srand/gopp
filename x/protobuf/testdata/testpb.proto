@@ -1,0 +1,64 @@
+// Messages with every kind of field protoc-gen-gopp generates, for its tests.
+syntax = "proto3";
+
+package gopp.testpb;
+
+option go_package = "gopp.example/testpb";
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  RED = 1;
+  GREEN = 2;
+  NEGATIVE = -3;
+}
+
+message Scalars {
+  double d = 1;
+  float f = 2;
+  int32 i32 = 3;
+  int64 i64 = 4;
+  uint32 u32 = 5;
+  uint64 u64 = 6;
+  sint32 s32 = 7;
+  sint64 s64 = 8;
+  fixed32 fx32 = 9;
+  fixed64 fx64 = 10;
+  sfixed32 sf32 = 11;
+  sfixed64 sf64 = 12;
+  bool b = 13;
+  string s = 14;
+  bytes by = 15;
+  Color color = 16;
+}
+
+message Nested {
+  string name = 1;
+  Nested child = 2;
+}
+
+message All {
+  Scalars scalars = 1;
+  repeated int32 ints = 2;
+  repeated string names = 3;
+  repeated Nested nested = 4;
+  map<string, int64> counts = 5;
+  map<int32, Nested> by_id = 6;
+  optional int32 maybe = 7;
+  oneof choice {
+    string text = 8;
+    Nested node = 9;
+    int64 number = 10;
+  }
+  repeated Color colors = 11;
+  message Inner {
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      BIG = 1;
+    }
+    Kind kind = 1;
+  }
+  Inner inner = 12;
+  repeated bytes blobs = 13;
+  repeated sint64 zigzags = 14;
+  repeated double doubles = 15;
+}
