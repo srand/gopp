@@ -6,7 +6,7 @@ go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 fra
 
 ## Build and test
 
-Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, googletest), so the host compiler doesn't matter. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
+Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, googletest), so the host compiler doesn't matter. With `GOPP_TOOLCHAIN=host` in the environment, the `gcc` and `g++` on PATH are used instead of building GCC 16 (they must be GCC 16, for example a Nix shell's); projects that include go++'s `build.jolt` can set it. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
 
 ```sh
 jolt build gopp                          # the library (libgopp.a + include/gopp/)
