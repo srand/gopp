@@ -123,6 +123,7 @@ private:
     gopp::error processData(Frame& f);
     void processSettings(const Frame& f);
     void abortStream(const ptr<clientStream>& cs, gopp::error err);
+    void watchContext(const ptr<clientStream>& cs, const ptr<context::Context>& ctx);
     void connFailed(gopp::error err);
 
     ptr<net::Conn> conn_;
@@ -425,6 +426,7 @@ std::pair<ptr<Response>, gopp::error> clientConn::roundTrip(Request& req, const 
             if (!cs->abortErr) cs->abortErr = res.second ? res.second : errClosedBody;
             cond_.Broadcast();
         }
+        if (res.first) watchContext(cs, ctx);
         return res;
     }
 
@@ -446,7 +448,29 @@ std::pair<ptr<Response>, gopp::error> clientConn::roundTrip(Request& req, const 
                res = {nullptr, errTimeoutHeaders};
            }));
     if (timer) timer->Stop();
+    if (res.first) watchContext(cs, ctx);
     return res;
+}
+
+// The request's context still ends the stream after the response header:
+// the body's reader gets the context's error, as in Go, whose writeRequest
+// waits on ctx.Done() until the server ends the stream.
+void clientConn::watchContext(const ptr<clientStream>& cs, const ptr<context::Context>& ctx) {
+    chan<empty> ctxDone = ctx ? ctx->Done() : chan<empty>();
+    if (!ctxDone) return;
+    ptr<clientConn> self(this);
+    go([self, cs, ctx, ctxDone] {
+        bool canceled = false;
+        select(recv(cs->done, [] {}), recv(ctxDone, [&] { canceled = true; }));
+        if (!canceled) return;
+        gopp::error err = ctx->Err();
+        {
+            std::lock_guard l(self->mu_);
+            if (!cs->abortErr) cs->abortErr = err;
+        }
+        cs->body->breakWithError(err);
+        self->resetStream(cs, ErrCode::cancel);
+    });
 }
 
 void clientConn::forgetStream(const ptr<clientStream>& cs) {
