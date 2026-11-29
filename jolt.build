@@ -1,0 +1,89 @@
+# go++, built with the new Jolt. The legacy build in build.jolt stays the
+# reference.
+
+# The C++ settings go++ is compiled with: C++26 with static reflection,
+# warnings as errors. Its fiber switch doesn't keep a CET shadow stack,
+# which some distributions' GCC enables by default (-fcf-protection).
+preset gopp.cxx {
+  cxx.std      = "c++26"
+  cxx.optimize = "speed"
+  cxx.warnings = "error"
+  cxx.flags    = ["-freflection", "-pedantic", "-Wno-unused-parameter", "-fno-omit-frame-pointer"]
+}
+
+# go++'s programs, which carry their C++ runtime with them.
+preset gopp.program {
+  use preset.gopp.cxx
+  cxx.ldflags = ["-static-libstdc++", "-static-libgcc"]
+}
+
+# go++ itself: the standard library's packages.
+task gopp {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires     = [syslib.liburing, syslib.openssl, syslib.zlib, syslib.stdcxxexp]
+  cxx.sources  = glob("src/**/*.cpp")
+  cxx.headers  = glob("include/**/*.hpp", "src/**/*.hpp")
+  cxx.incpaths = ["src"]
+  cxx.flags   += ["-fcf-protection=none"]
+  export headers { incpaths = ["include"] }
+}
+
+# Protocol buffers (x/protobuf): the wire format and the API of the messages
+# protoc-gen-gopp generates.
+task gopp.protobuf {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires     = [gopp]
+  cxx.sources  = glob("x/protobuf/src/*.cpp")
+  cxx.headers  = glob("x/protobuf/include/gopp/*.hpp", "x/protobuf/src/*.hpp")
+  cxx.incpaths = ["x/protobuf/src"]
+  export headers { incpaths = ["x/protobuf/include"] }
+}
+
+# gRPC servers and clients (x/grpc), for the services protoc-gen-gopp
+# generates.
+task gopp.grpc {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires     = [gopp, gopp.protobuf]
+  cxx.sources  = glob("x/grpc/src/*.cpp")
+  cxx.headers  = glob("x/grpc/include/gopp/*.hpp", "x/grpc/include/gopp/grpc/*.hpp", "x/grpc/src/*.hpp")
+  cxx.incpaths = ["x/grpc/src"]
+  export headers { incpaths = ["x/grpc/include"] }
+}
+
+# Command-line flags (x/pflag), after spf13/pflag.
+task gopp.pflag {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp]
+  cxx.sources = glob("x/pflag/src/*.cpp")
+  cxx.headers = glob("x/pflag/include/gopp/*.hpp")
+  export headers { incpaths = ["x/pflag/include"] }
+}
+
+# Command-line programs with subcommands (x/cmd), after spf13/cobra.
+task gopp.cmd {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires     = [gopp, gopp.pflag]
+  cxx.sources  = glob("x/cmd/src/*.cpp")
+  cxx.headers  = glob("x/cmd/include/gopp/*.hpp", "x/cmd/src/*.hpp")
+  cxx.incpaths = ["x/cmd/src"]
+  export headers { incpaths = ["x/cmd/include"] }
+}
+
+# protoc-gen-gopp, the protoc plugin that generates go++ messages and gRPC
+# services from .proto files.
+task gopp.protoc_gen_gopp {
+  use rule.cxx.executable
+  use preset.gopp.program
+  requires    = [gopp, gopp.protobuf]
+  cxx.name    = "protoc-gen-gopp"
+  cxx.sources = glob("x/protobuf/cmd/protoc-gen-gopp/*.cpp")
+}
+
+task gopp.all {
+  requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.protoc_gen_gopp]
+}

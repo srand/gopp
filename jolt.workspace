@@ -1,0 +1,22 @@
+# go++ built with the new Jolt (alongside the legacy build in build.jolt).
+# A workspace that includes this directory (DSL-022) builds these tasks in
+# its own configurations; this file's config is for building go++ on its
+# own.
+workspace {
+  default_config = linux-amd64-gcc
+  rules          = "rules"
+  exclude        = [
+    ".claude",
+    "artifacts",
+    "build",
+    "benchmarks",
+    "examples",
+  ]
+}
+
+# C++26 with static reflection needs GCC 16.
+config linux-amd64-gcc {
+  os        = "linux"
+  arch      = "amd64"
+  toolchain = "gcc"
+}
