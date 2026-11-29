@@ -12,23 +12,168 @@
 
 #include <cerrno>
 #include <cstring>
+#include <iterator>
 #include <string>
+#include <string_view>
 
 namespace gopp::syscall {
 
-static_assert(sizeof(Rusage) == sizeof(struct rusage));
+// Rusage has struct rusage's fields (os converts them one by one); musl's
+// struct has reserved space after them.
+static_assert(sizeof(Rusage) <= sizeof(struct rusage));
 static_assert(SIGHUP_.value == SIGHUP && SIGINT_.value == SIGINT && SIGQUIT_.value == SIGQUIT &&
               SIGKILL_.value == SIGKILL && SIGTERM_.value == SIGTERM && SIGPIPE_.value == SIGPIPE &&
               SIGCHLD_.value == SIGCHLD && SIGUSR1_.value == SIGUSR1 && SIGWINCH_.value == SIGWINCH &&
               SIGURG_.value == SIGURG && SIGCONT_.value == SIGCONT && SIGTSTP_.value == SIGTSTP &&
               SIGSTOP_.value == SIGSTOP && SIGSYS_.value == SIGSYS && SIGTRAP_.value == SIGTRAP);
 
+// Go's errno texts (syscall's errors table), which are glibc's strerror
+// texts starting in lowercase. They're a table of their own rather than the C
+// library's strerror, whose texts differ between C libraries: musl's ETIMEDOUT
+// is "Operation timed out", glibc's and Go's "connection timed out". An empty
+// entry is a code without a text.
+constexpr std::string_view errnoTexts[] = {
+    "",  // 0
+    "operation not permitted",  // 1
+    "no such file or directory",  // 2
+    "no such process",  // 3
+    "interrupted system call",  // 4
+    "input/output error",  // 5
+    "no such device or address",  // 6
+    "argument list too long",  // 7
+    "exec format error",  // 8
+    "bad file descriptor",  // 9
+    "no child processes",  // 10
+    "resource temporarily unavailable",  // 11
+    "cannot allocate memory",  // 12
+    "permission denied",  // 13
+    "bad address",  // 14
+    "block device required",  // 15
+    "device or resource busy",  // 16
+    "file exists",  // 17
+    "invalid cross-device link",  // 18
+    "no such device",  // 19
+    "not a directory",  // 20
+    "is a directory",  // 21
+    "invalid argument",  // 22
+    "too many open files in system",  // 23
+    "too many open files",  // 24
+    "inappropriate ioctl for device",  // 25
+    "text file busy",  // 26
+    "file too large",  // 27
+    "no space left on device",  // 28
+    "illegal seek",  // 29
+    "read-only file system",  // 30
+    "too many links",  // 31
+    "broken pipe",  // 32
+    "numerical argument out of domain",  // 33
+    "numerical result out of range",  // 34
+    "resource deadlock avoided",  // 35
+    "file name too long",  // 36
+    "no locks available",  // 37
+    "function not implemented",  // 38
+    "directory not empty",  // 39
+    "too many levels of symbolic links",  // 40
+    "",  // 41
+    "no message of desired type",  // 42
+    "identifier removed",  // 43
+    "channel number out of range",  // 44
+    "level 2 not synchronized",  // 45
+    "level 3 halted",  // 46
+    "level 3 reset",  // 47
+    "link number out of range",  // 48
+    "protocol driver not attached",  // 49
+    "no CSI structure available",  // 50
+    "level 2 halted",  // 51
+    "invalid exchange",  // 52
+    "invalid request descriptor",  // 53
+    "exchange full",  // 54
+    "no anode",  // 55
+    "invalid request code",  // 56
+    "invalid slot",  // 57
+    "",  // 58
+    "bad font file format",  // 59
+    "device not a stream",  // 60
+    "no data available",  // 61
+    "timer expired",  // 62
+    "out of streams resources",  // 63
+    "machine is not on the network",  // 64
+    "package not installed",  // 65
+    "object is remote",  // 66
+    "link has been severed",  // 67
+    "advertise error",  // 68
+    "srmount error",  // 69
+    "communication error on send",  // 70
+    "protocol error",  // 71
+    "multihop attempted",  // 72
+    "RFS specific error",  // 73
+    "bad message",  // 74
+    "value too large for defined data type",  // 75
+    "name not unique on network",  // 76
+    "file descriptor in bad state",  // 77
+    "remote address changed",  // 78
+    "can not access a needed shared library",  // 79
+    "accessing a corrupted shared library",  // 80
+    ".lib section in a.out corrupted",  // 81
+    "attempting to link in too many shared libraries",  // 82
+    "cannot exec a shared library directly",  // 83
+    "invalid or incomplete multibyte or wide character",  // 84
+    "interrupted system call should be restarted",  // 85
+    "streams pipe error",  // 86
+    "too many users",  // 87
+    "socket operation on non-socket",  // 88
+    "destination address required",  // 89
+    "message too long",  // 90
+    "protocol wrong type for socket",  // 91
+    "protocol not available",  // 92
+    "protocol not supported",  // 93
+    "socket type not supported",  // 94
+    "operation not supported",  // 95
+    "protocol family not supported",  // 96
+    "address family not supported by protocol",  // 97
+    "address already in use",  // 98
+    "cannot assign requested address",  // 99
+    "network is down",  // 100
+    "network is unreachable",  // 101
+    "network dropped connection on reset",  // 102
+    "software caused connection abort",  // 103
+    "connection reset by peer",  // 104
+    "no buffer space available",  // 105
+    "transport endpoint is already connected",  // 106
+    "transport endpoint is not connected",  // 107
+    "cannot send after transport endpoint shutdown",  // 108
+    "too many references: cannot splice",  // 109
+    "connection timed out",  // 110
+    "connection refused",  // 111
+    "host is down",  // 112
+    "no route to host",  // 113
+    "operation already in progress",  // 114
+    "operation now in progress",  // 115
+    "stale file handle",  // 116
+    "structure needs cleaning",  // 117
+    "not a XENIX named type file",  // 118
+    "no XENIX semaphores available",  // 119
+    "is a named type file",  // 120
+    "remote I/O error",  // 121
+    "disk quota exceeded",  // 122
+    "no medium found",  // 123
+    "wrong medium type",  // 124
+    "operation canceled",  // 125
+    "required key not available",  // 126
+    "key has expired",  // 127
+    "key has been revoked",  // 128
+    "key was rejected by service",  // 129
+    "owner died",  // 130
+    "state not recoverable",  // 131
+    "operation not possible due to RF-kill",  // 132
+    "memory page has hardware error",  // 133
+};
+
 string Errno::Error() const {
-    // Go's errno texts are strerror's, starting in lowercase.
-    char buf[128];
-    std::string s(strerror_r(Code, buf, sizeof(buf)));
-    if (s.size() > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')) s[0] = static_cast<char>(s[0] + 32);
-    return string(s);
+    if (Code > 0 && static_cast<std::size_t>(Code) < std::size(errnoTexts) && !errnoTexts[Code].empty())
+        return string(errnoTexts[Code]);
+    // glibc's text for a code it has none for; Go's is "errno <n>".
+    return string("unknown error " + std::to_string(Code));
 }
 
 bool Errno::Timeout() const noexcept { return Code == EAGAIN || Code == ETIMEDOUT; }
@@ -140,8 +285,8 @@ gopp::error Kill(int pid, Signal sig) {
     return nullptr;
 }
 
-static_assert(MS_RDONLY == ::MS_RDONLY && MS_BIND == ::MS_BIND && MS_REC == ::MS_REC && MS_PRIVATE == ::MS_PRIVATE &&
-              MS_SHARED == ::MS_SHARED && MNT_FORCE == ::MNT_FORCE && MNT_DETACH == ::MNT_DETACH);
+static_assert(MS_RDONLY_ == MS_RDONLY && MS_BIND_ == MS_BIND && MS_REC_ == MS_REC && MS_PRIVATE_ == MS_PRIVATE &&
+              MS_SHARED_ == MS_SHARED && MNT_FORCE_ == MNT_FORCE && MNT_DETACH_ == MNT_DETACH);
 
 namespace {
 

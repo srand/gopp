@@ -337,24 +337,25 @@ int Getegid() noexcept;
 // syscall.Kill: sends sig to the process pid (or group, if negative).
 gopp::error Kill(int pid, Signal sig);
 
-// The flags of Mount (mount(2)) and Unmount (umount2(2)).
-inline constexpr uintptr MS_RDONLY = 0x1;
-inline constexpr uintptr MS_NOSUID = 0x2;
-inline constexpr uintptr MS_NODEV = 0x4;
-inline constexpr uintptr MS_NOEXEC = 0x8;
-inline constexpr uintptr MS_SYNCHRONOUS = 0x10;
-inline constexpr uintptr MS_REMOUNT = 0x20;
-inline constexpr uintptr MS_NOATIME = 0x400;
-inline constexpr uintptr MS_NODIRATIME = 0x800;
-inline constexpr uintptr MS_BIND = 0x1000;
-inline constexpr uintptr MS_MOVE = 0x2000;
-inline constexpr uintptr MS_REC = 0x4000;
-inline constexpr uintptr MS_PRIVATE = 0x40000;
-inline constexpr uintptr MS_SLAVE = 0x80000;
-inline constexpr uintptr MS_SHARED = 0x100000;
-inline constexpr int MNT_FORCE = 0x1;
-inline constexpr int MNT_DETACH = 0x2;
-inline constexpr int MNT_EXPIRE = 0x4;
+// The flags of Mount (mount(2)) and Unmount (umount2(2)), with an underscore:
+// the C library may define them as macros (musl does).
+inline constexpr uintptr MS_RDONLY_ = 0x1;
+inline constexpr uintptr MS_NOSUID_ = 0x2;
+inline constexpr uintptr MS_NODEV_ = 0x4;
+inline constexpr uintptr MS_NOEXEC_ = 0x8;
+inline constexpr uintptr MS_SYNCHRONOUS_ = 0x10;
+inline constexpr uintptr MS_REMOUNT_ = 0x20;
+inline constexpr uintptr MS_NOATIME_ = 0x400;
+inline constexpr uintptr MS_NODIRATIME_ = 0x800;
+inline constexpr uintptr MS_BIND_ = 0x1000;
+inline constexpr uintptr MS_MOVE_ = 0x2000;
+inline constexpr uintptr MS_REC_ = 0x4000;
+inline constexpr uintptr MS_PRIVATE_ = 0x40000;
+inline constexpr uintptr MS_SLAVE_ = 0x80000;
+inline constexpr uintptr MS_SHARED_ = 0x100000;
+inline constexpr int MNT_FORCE_ = 0x1;
+inline constexpr int MNT_DETACH_ = 0x2;
+inline constexpr int MNT_EXPIRE_ = 0x4;
 
 // syscall.Chroot: changes the root directory of this process.
 gopp::error Chroot(std::string_view path);
@@ -362,8 +363,8 @@ gopp::error Chroot(std::string_view path);
 // with flags and data (none if empty, as some file systems want).
 gopp::error Mount(std::string_view source, std::string_view target, std::string_view fstype, uintptr flags,
                   std::string_view data);
-// syscall.Unmount: unmounts target, with umount2(2)'s flags (MNT_FORCE,
-// MNT_DETACH, ...).
+// syscall.Unmount: unmounts target, with umount2(2)'s flags (MNT_FORCE_,
+// MNT_DETACH_, ...).
 gopp::error Unmount(std::string_view target, int flags);
 
 }  // namespace gopp::syscall
