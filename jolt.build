@@ -74,6 +74,27 @@ task gopp.cmd {
   export headers { incpaths = ["x/cmd/include"] }
 }
 
+# Zstandard compression (x/zstd), after klauspost/compress/zstd, over
+# libzstd.
+task gopp.zstd {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp, syslib.zstd]
+  cxx.sources = glob("x/zstd/src/*.cpp")
+  cxx.headers = glob("x/zstd/include/gopp/*.hpp")
+  export headers { incpaths = ["x/zstd/include"] }
+}
+
+# LZ4 compression (x/lz4), after pierrec/lz4/v4, over liblz4.
+task gopp.lz4 {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp, syslib.lz4]
+  cxx.sources = glob("x/lz4/src/*.cpp")
+  cxx.headers = glob("x/lz4/include/gopp/*.hpp")
+  export headers { incpaths = ["x/lz4/include"] }
+}
+
 # protoc-gen-gopp, the protoc plugin that generates go++ messages and gRPC
 # services from .proto files.
 task gopp.protoc_gen_gopp {
@@ -84,6 +105,8 @@ task gopp.protoc_gen_gopp {
   cxx.sources = glob("x/protobuf/cmd/protoc-gen-gopp/*.cpp")
 }
 
+# gopp.zstd and gopp.lz4 aren't here: the Nix shell that builds Jolt has
+# no libzstd or liblz4 for them to link.
 task gopp.all {
   requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.protoc_gen_gopp]
 }
