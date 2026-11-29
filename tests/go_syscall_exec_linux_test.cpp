@@ -286,7 +286,7 @@ TEST(GoSyscall, UnshareMountNameSpace) {
     // If the subprocess fails to unshare the parent directory,
     // force-unmount it so that the test can clean it up.
     auto cleanup = [&] {
-        if (!os::Stat(d).second) syscall::Unmount(d, syscall::MNT_FORCE);
+        if (!os::Stat(d).second) syscall::Unmount(d, syscall::MNT_FORCE_);
     };
     if (err) {
         cleanup();
@@ -371,7 +371,7 @@ TEST(GoSyscall, UnshareMountNameSpaceChroot) {
     // If the subprocess fails to unshare the parent directory,
     // force-unmount it so that the test can clean it up.
     auto cleanup = [&] {
-        if (!os::Stat(d).second) syscall::Unmount(d, syscall::MNT_FORCE);
+        if (!os::Stat(d).second) syscall::Unmount(d, syscall::MNT_FORCE_);
     };
 
     auto cmd = helperCommand("mountproc", {"/"});
