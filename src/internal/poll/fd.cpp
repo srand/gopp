@@ -12,6 +12,7 @@
 #include "../../runtime/liburing.hpp"
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
@@ -330,7 +331,8 @@ std::pair<int64, error> FD::Seek(int64 offset, int whence) {
 std::pair<isize, error> FD::ReadDirent(std::span<byte> buf) {
     if (error err = incref()) return {0, err};
     for (;;) {
-        ssize_t n = sys(true, [&] { return ::getdents64(sysfd_, buf.data(), buf.size()); });
+        // The system call: musl declares no getdents64().
+        ssize_t n = sys(true, [&] { return ::syscall(SYS_getdents64, sysfd_, buf.data(), buf.size()); });
         if (n < 0 && errno == EINTR) continue;
         int e = errno;
         decref();

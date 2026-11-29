@@ -72,18 +72,18 @@ void testStartProcess(const std::string& dir, const std::string& cmd, std::vecto
 // Go's testKillProcess: a child that hangs until stdin is closed.
 void testKillProcess(const std::function<void(const ptr<os::Process>&)>& processKiller) {
     auto cmd = helperCommand("drainstdin");
-    auto [stdout, err] = cmd->StdoutPipe();
+    auto [out, err] = cmd->StdoutPipe();
     ASSERT_FALSE(err) << err;
-    auto [stdin, ierr] = cmd->StdinPipe();
+    auto [in, ierr] = cmd->StdinPipe();
     ASSERT_FALSE(ierr) << ierr;
     ASSERT_FALSE(cmd->Start()) << "Failed to start test process";
 
     // Wait for the process to be started: it closes its stdout first.
-    io::Copy(io::Discard(), *stdout);
+    io::Copy(io::Discard(), *out);
     processKiller(cmd->Process);
 
     EXPECT_TRUE(cmd->Wait()) << "Test process succeeded, but expected to fail";
-    stdin->Close();  // keep stdin alive until the process has finished dying
+    in->Close();  // keep stdin alive until the process has finished dying
 }
 
 // Go's runBinHostname.

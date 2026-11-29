@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include "../runtime/liburing.hpp"
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cerrno>

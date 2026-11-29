@@ -339,8 +339,8 @@ std::pair<ptr<os::File>, error> Cmd::childStdin() {
     if (err) return {nullptr, err};
     childIoFiles_.push_back(pr);
     parentIoPipes_.push_back(pw);
-    fibers_.push_back([pw, stdin = Stdin]() -> error {
-        auto [_, err] = io::Copy(*pw, *stdin);
+    fibers_.push_back([pw, in = Stdin]() -> error {
+        auto [_, err] = io::Copy(*pw, *in);
         if (skipStdinCopyError(err)) err = nullptr;
         if (error err1 = pw->Close(); !err) err = err1;
         return err;

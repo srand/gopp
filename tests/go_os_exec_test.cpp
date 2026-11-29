@@ -236,12 +236,12 @@ TEST(GoOsExec, CatStdin) {
 
 TEST(GoOsExec, EchoFileRace) {
     auto cmd = helperCommand("echo");
-    auto [stdin, err] = cmd->StdinPipe();
+    auto [in, err] = cmd->StdinPipe();
     ASSERT_FALSE(err) << "StdinPipe: " << err;
     ASSERT_FALSE(cmd->Start()) << "Start";
     auto wrote = make_chan<bool>();
-    go([stdin, wrote] {
-        fmt::Print(*stdin, "echo\n");
+    go([in, wrote] {
+        fmt::Print(*in, "echo\n");
         wrote.close();
     });
     EXPECT_FALSE(cmd->Wait()) << "Wait";
@@ -304,14 +304,14 @@ TEST(GoOsExec, ExitCode) {
 TEST(GoOsExec, Pipes) {
     // Cat, testing stdin and stdout.
     auto c = helperCommand("pipetest");
-    auto [stdin, err] = c->StdinPipe();
+    auto [stdin_, err] = c->StdinPipe();
     ASSERT_FALSE(err) << "StdinPipe: " << err;
-    auto [stdout, oerr] = c->StdoutPipe();
+    auto [stdout_, oerr] = c->StdoutPipe();
     ASSERT_FALSE(oerr) << "StdoutPipe: " << oerr;
-    auto [stderr, eerr] = c->StderrPipe();
+    auto [stderr_, eerr] = c->StderrPipe();
     ASSERT_FALSE(eerr) << "StderrPipe: " << eerr;
 
-    bufio::Reader outbr(stdout), errbr(stderr);
+    bufio::Reader outbr(stdout_), errbr(stderr_);
     auto line = [](const char* what, bufio::Reader& br) {
         auto [line, err] = readLine(br);
         EXPECT_FALSE(err) << what << ": " << err;
@@ -320,35 +320,35 @@ TEST(GoOsExec, Pipes) {
 
     ASSERT_FALSE(c->Start()) << "Start";
 
-    ASSERT_FALSE(stdin->Write(b("O:I am output\n")).second) << "first stdin Write";
+    ASSERT_FALSE(stdin_->Write(b("O:I am output\n")).second) << "first stdin Write";
     EXPECT_EQ(line("first output line", outbr), "O:I am output");
 
-    ASSERT_FALSE(stdin->Write(b("E:I am error\n")).second) << "second stdin Write";
+    ASSERT_FALSE(stdin_->Write(b("E:I am error\n")).second) << "second stdin Write";
     EXPECT_EQ(line("first error line", errbr), "E:I am error");
 
-    ASSERT_FALSE(stdin->Write(b("O:I am output2\n")).second) << "third stdin Write 3";
+    ASSERT_FALSE(stdin_->Write(b("O:I am output2\n")).second) << "third stdin Write 3";
     EXPECT_EQ(line("second output line", outbr), "O:I am output2");
 
-    stdin->Close();
+    stdin_->Close();
     EXPECT_FALSE(c->Wait()) << "Wait";
 }
 
 // Go's issue 6270.
 TEST(GoOsExec, StdinClose) {
     auto cmd = helperCommand("stdinClose");
-    auto [stdin, err] = cmd->StdinPipe();
+    auto [stdin_, err] = cmd->StdinPipe();
     ASSERT_FALSE(err) << "StdinPipe: " << err;
     // The methods of the underlying os.File are there: StdinPipe returns it.
-    EXPECT_GE(static_cast<intptr_t>(stdin->Fd()), 0);
+    EXPECT_GE(static_cast<intptr_t>(stdin_->Fd()), 0);
     ASSERT_FALSE(cmd->Start()) << "Start";
 
     sync::WaitGroup wg;
     wg.Add(1);
     go([&] {
-        auto [_, err] = io::Copy(*stdin, *strings::NewReader(stdinCloseTestString));
+        auto [_, err] = io::Copy(*stdin_, *strings::NewReader(stdinCloseTestString));
         EXPECT_FALSE(err) << "Copy: " << err;
         // Before Go's fix, this would race with cmd.Wait.
-        if (error err = stdin->Close(); err && !errors::Is(err, os::ErrClosed)) ADD_FAILURE() << "Close: " << err;
+        if (error err = stdin_->Close(); err && !errors::Is(err, os::ErrClosed)) ADD_FAILURE() << "Close: " << err;
         wg.Done();
     });
     EXPECT_FALSE(cmd->Wait()) << "Wait";
@@ -359,7 +359,7 @@ TEST(GoOsExec, StdinClose) {
 // the race detector.
 TEST(GoOsExec, StdinCloseRace) {
     auto cmd = helperCommand("stdinClose");
-    auto [stdin, err] = cmd->StdinPipe();
+    auto [stdin_, err] = cmd->StdinPipe();
     ASSERT_FALSE(err) << "StdinPipe: " << err;
     ASSERT_FALSE(cmd->Start()) << "Start";
 
@@ -373,8 +373,8 @@ TEST(GoOsExec, StdinCloseRace) {
     go([&] {
         // Send the wrong string, so that the child fails even if the other
         // fiber doesn't manage to kill it first.
-        io::Copy(*stdin, *strings::NewReader("unexpected string"));
-        if (error err = stdin->Close(); err && !errors::Is(err, os::ErrClosed)) ADD_FAILURE() << "stdin.Close: " << err;
+        io::Copy(*stdin_, *strings::NewReader("unexpected string"));
+        if (error err = stdin_->Close(); err && !errors::Is(err, os::ErrClosed)) ADD_FAILURE() << "stdin.Close: " << err;
         wg.Done();
     });
     EXPECT_TRUE(cmd->Wait()) << "Wait: succeeded unexpectedly";
@@ -430,13 +430,13 @@ TEST(GoOsExec, ExtraFiles) {
     ASSERT_FALSE(tf->Seek(0, io::SeekStart).second);
 
     auto c = helperCommand("read3");
-    auto stdout = make_ptr<strings::Builder>(), stderr = make_ptr<strings::Builder>();
-    c->Stdout = stdout;
-    c->Stderr = stderr;
+    auto stdout_ = make_ptr<strings::Builder>(), stderr_ = make_ptr<strings::Builder>();
+    c->Stdout = stdout_;
+    c->Stderr = stderr_;
     c->ExtraFiles = {tf};
     err = c->Run();
-    EXPECT_FALSE(err) << "Run: " << err << "\n--- stdout:\n" << stdout->view() << "--- stderr:\n" << stderr->view();
-    EXPECT_EQ(stdout->view(), text) << "stderr " << stderr->view();
+    EXPECT_FALSE(err) << "Run: " << err << "\n--- stdout:\n" << stdout_->view() << "--- stderr:\n" << stderr_->view();
+    EXPECT_EQ(stdout_->view(), text) << "stderr " << stderr_->view();
 
     tf->Close();
     os::Remove(tf->Name());
@@ -535,15 +535,15 @@ TEST(GoOsExec, OutputStderrCapture) {
 TEST(GoOsExec, Context) {
     auto [ctx, cancel] = context::WithCancel(context::Background());
     auto c = helperCommandContext(ctx, "pipetest");
-    auto [stdin, err] = c->StdinPipe();
+    auto [stdin_, err] = c->StdinPipe();
     ASSERT_FALSE(err) << err;
-    auto [stdout, oerr] = c->StdoutPipe();
+    auto [stdout_, oerr] = c->StdoutPipe();
     ASSERT_FALSE(oerr) << oerr;
     ASSERT_FALSE(c->Start());
 
-    ASSERT_FALSE(stdin->Write(b("O:hi\n")).second);
+    ASSERT_FALSE(stdin_->Write(b("O:hi\n")).second);
     byte buf[5];
-    auto [n, rerr] = io::ReadFull(*stdout, buf);
+    auto [n, rerr] = io::ReadFull(*stdout_, buf);
     ASSERT_TRUE(n == 5 && !rerr && asStringView(std::span<const byte>(buf, 5)) == "O:hi\n")
         << "ReadFull = " << n << ", " << rerr;
     go(cancel);
@@ -553,12 +553,12 @@ TEST(GoOsExec, Context) {
 TEST(GoOsExec, ContextCancel) {
     auto [ctx, cancel] = context::WithCancel(context::Background());
     auto c = helperCommandContext(ctx, "cat");
-    auto [stdin, err] = c->StdinPipe();
+    auto [stdin_, err] = c->StdinPipe();
     ASSERT_FALSE(err) << err;
     ASSERT_FALSE(c->Start());
 
     // The process is alive: send data to stdin.
-    ASSERT_FALSE(io::WriteString(*stdin, "echo").second);
+    ASSERT_FALSE(io::WriteString(*stdin_, "echo").second);
 
     cancel();
 
@@ -567,7 +567,7 @@ TEST(GoOsExec, ContextCancel) {
     auto start = time::Now();
     time::Duration delay = time::Millisecond;
     for (;;) {
-        if (io::WriteString(*stdin, "echo").second) break;
+        if (io::WriteString(*stdin_, "echo").second) break;
         ASSERT_LT(time::Since(start), time::Minute) << "canceling context did not stop program";
         // Back off exponentially (up to 1-second sleeps).
         delay = delay * 2;
@@ -575,7 +575,7 @@ TEST(GoOsExec, ContextCancel) {
         time::Sleep(delay);
     }
     EXPECT_TRUE(c->Wait()) << "program unexpectedly exited successfully";
-    stdin->Close();
+    stdin_->Close();
 }
 
 // Test that environment variables are de-duped.
@@ -768,9 +768,9 @@ ptr<exec::Cmd> startHang(ptr<context::Context> ctx, time::Duration hangTime, os:
     args.insert(args.end(), flags.begin(), flags.end());
     auto cmd = helperCommandContext(ctx, "hang", args);
     cmd->Stdin = make_ptr<tickReader>(time::Millisecond);
-    auto stderr = make_ptr<strings::Builder>();
-    cmd->Stderr = stderr;
-    if (stderrOut) *stderrOut = stderr;
+    auto stderr_ = make_ptr<strings::Builder>();
+    cmd->Stderr = stderr_;
+    if (stderrOut) *stderrOut = stderr_;
     if (!interrupt) {
         cmd->Cancel = nullptr;
     } else {
@@ -880,11 +880,11 @@ TEST(GoOsExec, CancelErrors) {
         SCOPED_TRACE("success after error");
         auto [ctx, cancel] = context::WithCancel(context::Background());
         auto cmd = helperCommandContext(ctx, "pipetest");
-        auto [stdin, err] = cmd->StdinPipe();
+        auto [stdin_, err] = cmd->StdinPipe();
         ASSERT_FALSE(err);
         error errArbitrary = errors::New("arbitrary error");
-        cmd->Cancel = [stdin, errArbitrary] {
-            stdin->Close();
+        cmd->Cancel = [stdin_, errArbitrary] {
+            stdin_->Close();
             return errArbitrary;
         };
         ASSERT_FALSE(cmd->Start());
@@ -899,9 +899,9 @@ TEST(GoOsExec, CancelErrors) {
         SCOPED_TRACE("success after ErrProcessDone");
         auto [ctx, cancel] = context::WithCancel(context::Background());
         auto cmd = helperCommandContext(ctx, "pipetest");
-        auto [stdin, err] = cmd->StdinPipe();
+        auto [stdin_, err] = cmd->StdinPipe();
         ASSERT_FALSE(err);
-        auto [stdout, oerr] = cmd->StdoutPipe();
+        auto [stdout_, oerr] = cmd->StdoutPipe();
         ASSERT_FALSE(oerr);
         // Race Cancel against the process exiting, but let the process win.
         auto interruptCalled = make_chan<empty>(), done = make_chan<empty>();
@@ -913,8 +913,8 @@ TEST(GoOsExec, CancelErrors) {
         ASSERT_FALSE(cmd->Start());
         cancel();
         interruptCalled.recv();
-        stdin->Close();
-        io::Copy(io::Discard(), *stdout);  // EOF when the process exits
+        stdin_->Close();
+        io::Copy(io::Discard(), *stdout_);  // EOF when the process exits
         done.close();
         error werr = cmd->Wait();
         EXPECT_FALSE(werr) << "Wait error = " << werr << "; want nil";
@@ -925,7 +925,7 @@ TEST(GoOsExec, CancelErrors) {
         SCOPED_TRACE("killed after error");
         auto [ctx, cancel] = context::WithCancel(context::Background());
         auto cmd = helperCommandContext(ctx, "pipetest");
-        auto [stdin, err] = cmd->StdinPipe();
+        auto [stdin_, err] = cmd->StdinPipe();
         ASSERT_FALSE(err);
         error errArbitrary = errors::New("arbitrary error");
         auto interruptCalled = std::make_shared<std::atomic<bool>>(false);
@@ -940,7 +940,7 @@ TEST(GoOsExec, CancelErrors) {
         EXPECT_TRUE(interruptCalled->load()) << "Cancel was not called when the context was canceled";
         // The error is an ExitError without wrapping.
         EXPECT_TRUE(dynamic_cast<const exec::ExitError*>(werr.get())) << "Wait error = " << werr << "; want *exec.ExitError";
-        stdin->Close();
+        stdin_->Close();
     }
     {
         // If Cancel returns ErrProcessDone but the process isn't done (and has
@@ -948,7 +948,7 @@ TEST(GoOsExec, CancelErrors) {
         SCOPED_TRACE("killed after spurious ErrProcessDone");
         auto [ctx, cancel] = context::WithCancel(context::Background());
         auto cmd = helperCommandContext(ctx, "pipetest");
-        auto [stdin, err] = cmd->StdinPipe();
+        auto [stdin_, err] = cmd->StdinPipe();
         ASSERT_FALSE(err);
         auto interruptCalled = std::make_shared<std::atomic<bool>>(false);
         cmd->Cancel = [interruptCalled]() -> error {
@@ -961,7 +961,7 @@ TEST(GoOsExec, CancelErrors) {
         error werr = cmd->Wait();
         EXPECT_TRUE(interruptCalled->load()) << "Cancel was not called when the context was canceled";
         EXPECT_TRUE(dynamic_cast<const exec::ExitError*>(werr.get())) << "Wait error = " << werr << "; want *exec.ExitError";
-        stdin->Close();
+        stdin_->Close();
     }
     {
         // If Cancel returns an error and the process exits unsuccessfully,
@@ -969,7 +969,7 @@ TEST(GoOsExec, CancelErrors) {
         SCOPED_TRACE("nonzero exit after error");
         auto [ctx, cancel] = context::WithCancel(context::Background());
         auto cmd = helperCommandContext(ctx, "stderrfail");
-        auto [stderr, err] = cmd->StderrPipe();
+        auto [stderr_, err] = cmd->StderrPipe();
         ASSERT_FALSE(err);
         error errArbitrary = errors::New("arbitrary error");
         auto interrupted = make_chan<empty>();
@@ -980,7 +980,7 @@ TEST(GoOsExec, CancelErrors) {
         ASSERT_FALSE(cmd->Start());
         cancel();
         interrupted.recv();
-        io::Copy(io::Discard(), *stderr);
+        io::Copy(io::Discard(), *stderr_);
         error werr = cmd->Wait();
         auto* ee = dynamic_cast<const exec::ExitError*>(werr.get());
         EXPECT_TRUE(ee && ee->ProcessState->ExitCode() == 1) << "Wait error = " << werr << "; want exit status 1";
@@ -999,14 +999,14 @@ TEST(GoOsExec, ConcurrentExec) {
     for (int i = 0; i < nHangs; i++) {
         go([&, ctx] {
             auto cmd = helperCommandContext(ctx, "pipetest");
-            auto [stdin, err] = cmd->StdinPipe();
+            auto [stdin_, err] = cmd->StdinPipe();
             if (err) {
                 ready.Done();
                 ADD_FAILURE() << err;
                 hangs.Done();
                 return;
             }
-            cmd->Cancel = [stdin] { return stdin->Close(); };
+            cmd->Cancel = [stdin_] { return stdin_->Close(); };
             ready.Done();
             ready.Wait();
             if (error err = cmd->Start()) {
@@ -1097,17 +1097,17 @@ TEST(GoOsExec, CredentialNoSetGroups) {
 
 TEST(GoOsExec, Waitid) {
     auto cmd = helperCommand("pipetest");
-    auto [stdin, err] = cmd->StdinPipe();
+    auto [stdin_, err] = cmd->StdinPipe();
     ASSERT_FALSE(err);
-    auto [stdout, oerr] = cmd->StdoutPipe();
+    auto [stdout_, oerr] = cmd->StdoutPipe();
     ASSERT_FALSE(oerr);
     ASSERT_FALSE(cmd->Start());
 
     // Wait for the child to come up.
     const std::string msg = "O:ping\n";
-    ASSERT_FALSE(io::WriteString(*stdin, msg).second);
+    ASSERT_FALSE(io::WriteString(*stdin_, msg).second);
     std::vector<byte> buf(msg.size());
-    ASSERT_FALSE(io::ReadFull(*stdout, buf).second);
+    ASSERT_FALSE(io::ReadFull(*stdout_, buf).second);
     // Leave the pipes open: the process hangs until stdin is closed.
 
     if (error err = cmd->Process->Signal(syscall::SIGSTOP_)) {
@@ -1127,7 +1127,7 @@ TEST(GoOsExec, Waitid) {
         syscall::Kill(cmd->Process->Pid, syscall::SIGCONT_);
     }
     // SIGCONT wakes the process, which sees stdin closed and exits.
-    stdin->Close();
+    stdin_->Close();
     EXPECT_FALSE(ch.recv());
 }
 
@@ -1167,10 +1167,10 @@ TEST(GoOsExec, ImplicitPWD) {
         if (c.dir.empty() && !os::LookupEnv("PWD").second) wantPwds.clear();
         EXPECT_EQ(pwds, wantPwds);
 
-        auto stderr = make_ptr<strings::Builder>();
-        cmd->Stderr = stderr;
+        auto stderr_ = make_ptr<strings::Builder>();
+        cmd->Stderr = stderr_;
         auto [out, oerr] = cmd->Output();
-        ASSERT_FALSE(oerr) << oerr << ":\n" << stderr->view();
+        ASSERT_FALSE(oerr) << oerr << ":\n" << stderr_->view();
         EXPECT_EQ(strings::Trim(String(out), "\r\n"), c.want);
     }
 }
@@ -1206,10 +1206,10 @@ TEST(GoOsExec, ExplicitPWD) {
         }
         EXPECT_EQ(pwds, std::vector<std::string>{c.pwd});
 
-        auto stderr = make_ptr<strings::Builder>();
-        cmd->Stderr = stderr;
+        auto stderr_ = make_ptr<strings::Builder>();
+        cmd->Stderr = stderr_;
         auto [out, oerr] = cmd->Output();
-        ASSERT_FALSE(oerr) << oerr << ":\n" << stderr->view();
+        ASSERT_FALSE(oerr) << oerr << ":\n" << stderr_->view();
         EXPECT_EQ(strings::Trim(String(out), "\r\n"), c.pwd);
     }
 }
