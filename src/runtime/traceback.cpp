@@ -413,11 +413,12 @@ bool inNamespace(std::string_view m, std::string_view ns) noexcept {
 }
 
 // Where the program starts and threads start, below main and the thread's
-// function.
+// function: glibc's, then musl's.
 constexpr std::string_view startFrames[] = {
     "__libc_start_call_main", "__libc_start_main", "__libc_start_main_impl", "__libc_start_main_alias_2",
     "_start", "start_thread", "clone", "clone3", "__clone", "__clone3", "__clone_internal",
     "execute_native_thread_routine",
+    "libc_start_main_stage2", "_start_c", "start", "start_c11",
 };
 
 // The files of libstdc++'s call plumbing, between a std::thread,
