@@ -14,10 +14,21 @@ upstream's, as `tests/go_x_<name>_test.cpp`.
 | `oidc` | `gopp/x/oidc` | `<gopp/oidc.hpp>`, `<gopp/oidc/oidctest.hpp>` | [coreos/go-oidc](https://github.com/coreos/go-oidc) v3.21.0: OpenID Connect discovery, ID token verification, UserInfo, and a fake provider for tests | Apache 2.0 ([oidc/LICENSE](oidc/LICENSE)) |
 | `pflag` | `gopp/x/pflag` | `<gopp/pflag.hpp>` | [spf13/pflag](https://github.com/spf13/pflag) v1.0.10: POSIX/GNU-style command-line flags | BSD-3-Clause ([pflag/LICENSE](pflag/LICENSE)) |
 | `cmd` | `gopp/x/cmd` | `<gopp/cmd.hpp>` | [spf13/cobra](https://github.com/spf13/cobra) v1.10.2: command-line programs with subcommands, help and shell completion (cobra is `cmd`) | Apache 2.0 ([cmd/LICENSE](cmd/LICENSE)) |
+| `zstd` | `gopp/x/zstd` | `<gopp/zstd.hpp>` | [klauspost/compress/zstd](https://github.com/klauspost/compress/tree/master/zstd) v1.18.7: Zstandard streams (`NewReader`, `NewWriter`) and whole buffers (`EncodeAll`, `DecodeAll`), over libzstd | BSD-3-Clause ([zstd/LICENSE](zstd/LICENSE)); libzstd is BSD |
+| `lz4` | `gopp/x/lz4` | `<gopp/lz4.hpp>` | [pierrec/lz4](https://github.com/pierrec/lz4) v4.1.34: LZ4 frames (`NewReader`, `NewWriter`) and blocks (`CompressBlock`, `UncompressBlock`), over liblz4 | BSD-3-Clause ([lz4/LICENSE](lz4/LICENSE)); liblz4 is BSD |
 | `vfs` | `gopp/x/vfs` | `<gopp/vfs.hpp>`, `<gopp/vfs/http.hpp>` | [spf13/afero](https://github.com/spf13/afero) v1.15.0: file systems on disk and in memory, and layers over them (afero is `vfs`) | Apache 2.0 ([vfs/LICENSE](vfs/LICENSE)) |
 
 `gopp/x/oidc` requires `gopp/x/jose` and `gopp/x/oauth2`; build it with
 `jolt build gopp/x/oidc`. `gopp/x/grpc` requires `gopp/x/protobuf`. `gopp/x/cmd` requires `gopp/x/pflag`.
+
+`gopp/x/zstd` and `gopp/x/lz4` wrap the C libraries libzstd and liblz4,
+which the legacy build builds as static libraries (Jolt's `zstd` and `lz4`
+packages) and the new-Jolt build takes from the system (`syslib.zstd`,
+`syslib.lz4` in rules/system.rules). The new-Jolt tasks `gopp.zstd` and
+`gopp.lz4` aren't in `gopp.all`, as the Nix shell that builds Jolt has
+neither library. Their tests run the `zstd` and `lz4` tools for interop
+when they're on PATH, and decode frames the tools wrote
+(tests/testdata/zstd, tests/testdata/lz4) either way.
 
 `tests/go_x_grpc_test.cpp` also checks x/grpc against grpc-go itself, both
 ways, when `GOPP_GRPC_INTEROP` names the Go program in
