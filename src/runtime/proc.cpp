@@ -430,6 +430,25 @@ M* mget() noexcept {
     return m;
 }
 
+// The stack size of the threads the runtime starts: Ms, sysmon and
+// schedtrace. Explicit, because the C library's default differs: glibc's is
+// RLIMIT_STACK (often 8 MiB), musl's 128 KiB. Fibers have stacks of their
+// own (GOPP_STACK_SIZE); a thread's stack holds the scheduler's code, and
+// the timer functions that sysmon or an M runs.
+constexpr std::size_t threadStackSize = 256 * 1024;
+
+// Starts a detached thread that runs fn(arg), with threadStackSize.
+void startThread(void* (*fn)(void*), void* arg, const char* failure) noexcept {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, threadStackSize);
+    pthread_t tid;
+    int err = pthread_create(&tid, &attr, fn, arg);
+    pthread_attr_destroy(&attr);
+    if (err != 0) fatal(failure);
+}
+
 void newm(P* pp, bool spinning) noexcept {
     M* m = new M();
     m->nextp = pp;
@@ -440,20 +459,12 @@ void newm(P* pp, bool spinning) noexcept {
     sched.allm = m;
     sched.lock.unlock();
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 256 * 1024);
-    pthread_t tid;
-    int err = pthread_create(
-        &tid, &attr,
+    startThread(
         [](void* arg) -> void* {
             mstart(static_cast<M*>(arg));
             return nullptr;
         },
-        m);
-    pthread_attr_destroy(&attr);
-    if (err != 0) fatal("newm: pthread_create failed");
+        m, "newm: pthread_create failed");
 }
 
 // Parks the calling M until startm hands it a P.
@@ -946,7 +957,7 @@ bool retake(std::vector<sysmonPdesc>& pd, int64_t now) noexcept {
         if (now - pd[i].schedwhen < (declined ? preemptRetry : forcePreempt) || !workWaiting(pp)) continue;
         mp->preemptTick.store(t, std::memory_order_relaxed);
         mp->preemptP.store(pp, std::memory_order_release);
-        ::tgkill(::getpid(), mp->tid, SIGURG);
+        ::syscall(SYS_tgkill, ::getpid(), mp->tid, SIGURG);  // musl has no tgkill()
         pd[i].schedwhen = now;  // at most one request per forcePreempt
         budget--;
         asked = true;
@@ -1097,10 +1108,21 @@ void init() noexcept {
     }
     netpollInit();
     inited.store(true, std::memory_order_release);
-    std::thread(sysmon).detach();
+    startThread(
+        [](void*) -> void* {
+            sysmon();
+            return nullptr;
+        },
+        nullptr, "sysmon: pthread_create failed");
     if (const char* s = std::getenv("GOPP_SCHEDTRACE")) {
-        int ms = std::atoi(s);
-        if (ms > 0) std::thread(schedtrace, ms).detach();
+        static int ms = std::atoi(s);
+        if (ms > 0)
+            startThread(
+                [](void*) -> void* {
+                    schedtrace(ms);
+                    return nullptr;
+                },
+                nullptr, "schedtrace: pthread_create failed");
     }
 }
 
