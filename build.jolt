@@ -23,6 +23,17 @@ from jolt.plugins import cxx, golang, googletest, ninja
 from jolt.plugins.googletest import GTestRunner
 
 
+def _host_targets_musl():
+    """ Whether GOPP_TOOLCHAIN=host and the g++ on PATH targets musl. """
+    if os.environ.get("GOPP_TOOLCHAIN") != "host":
+        return False
+    try:
+        machine = subprocess.run(["g++", "-dumpmachine"], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    return machine.strip().endswith("-musl")
+
+
 @ninja.attributes.macros("macros_leaks_{leaks}")
 @ninja.attributes.cxxflags("cxxflags_coverage_{coverage}")
 @attributes.requires("requires_toolchain")
@@ -32,12 +43,14 @@ class GoppProject(cxx.Compilation):
 
     go++ is C++26 with static reflection (encoding/json maps structs by
     reflection), which needs GCC 16. Programs link libstdc++ statically, so
-    they don't depend on the runtime libraries of the build's GCC.
+    they don't depend on the runtime libraries of the build's GCC. With a
+    toolchain that targets musl, programs link fully statically: musl
+    supports it, glibc doesn't (NSS, iconv, dlopen).
     """
     abstract = True
     cxxstd = 26
     cxxflags = ["-freflection", "-g", "-Wall", "-Wextra", "-pedantic", "-Werror", "-Wno-unused-parameter", "-fno-omit-frame-pointer"]
-    ldflags = ["-static-libstdc++", "-static-libgcc"]
+    ldflags = ["-static"] if _host_targets_musl() else ["-static-libstdc++", "-static-libgcc"]
     strip = False
     # GCC 16, built from source by default. With GOPP_TOOLCHAIN=host, the
     # gcc and g++ found on PATH instead, for example a Nix shell's, which
