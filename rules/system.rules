@@ -1,0 +1,10 @@
+# Libraries installed on the machine (DSL-018) that go++ links.
+
+syslib liburing { libs = ["uring"] }
+
+syslib openssl { libs = ["ssl", "crypto"] }
+
+syslib zlib { libs = ["z"] }
+
+# GCC's libbacktrace, which go++'s tracebacks symbolize with.
+syslib stdcxxexp { libs = ["stdc++exp"] }
