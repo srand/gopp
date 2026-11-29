@@ -369,7 +369,9 @@ void putModule(uintptr_t pc) noexcept {
     dl_iterate_phdr(findModuleCb, &m);
     if (!m.found) return;
     const char* name = m.name;
-    if (!name || !name[0]) {  // the program itself
+    // The program itself: glibc names it "", musl's static dl_iterate_phdr
+    // "/proc/self/exe", which is no use once the program has exited.
+    if (!name || !name[0] || std::string_view(name) == "/proc/self/exe") {
         if (!exePath[0]) {
             ssize_t k = ::readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
             exePath[k > 0 ? k : 0] = '\0';
