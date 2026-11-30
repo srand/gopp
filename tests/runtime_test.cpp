@@ -322,6 +322,59 @@ TEST(Runtime, PreemptWithSignalsBlocked) {
     EXPECT_EQ(WEXITSTATUS(status), 0) << "the spinner wasn't preempted with SIGURG blocked in main";
 }
 
+TEST(Runtime, PreemptedFiberParksWithoutHoldingItsLocks) {
+    if (std::getenv("GOPP_TEST_PREEMPT_CHILD")) {
+        // A deadlock ends the child, which the parent reports.
+        std::thread([] {
+            std::this_thread::sleep_for(5s);
+            std::_Exit(1);
+        }).detach();
+        // The receiver computes until sysmon takes its P for a sender,
+        // then, without a P, blocks in a select: it holds c's lock until
+        // it has parked. Getting a P back before it releases the lock (by
+        // queuing itself and stopping its thread) would leave the senders,
+        // which try c in a loop, blocked on the lock: the one on the only
+        // P with the P, then, once sysmon took that, the next one; with
+        // that thread counted as preempted, sysmon takes no more, and
+        // nobody would run the receiver. With one P, a sender runs while
+        // the receiver computes only if sysmon took the receiver's P: the
+        // receiver waits for that, so that the test can't pass without it.
+        auto c = make_chan<int>();
+        auto never = make_chan<int>();
+        auto got = make_chan<int>(1);
+        std::atomic<bool> spinning{false}, delivered{false};
+        std::atomic<int> sendersRan{0};
+        go([c, never, got, &spinning, &sendersRan] {
+            spinning.store(true);
+            auto end = std::chrono::steady_clock::now() + 2s;
+            while (sendersRan.load() == 0) {
+                if (std::chrono::steady_clock::now() > end) std::_Exit(3);  // its P wasn't taken
+            }
+            int v = 0;
+            select(recv(c, [&](int x) { v = x; }), recv(never, [](int) {}));
+            got.send(v);
+        });
+        while (!spinning.load()) std::this_thread::yield();
+        for (int i = 0; i < 3; i++) {
+            go([c, &delivered, &sendersRan] {
+                sendersRan.fetch_add(1);
+                while (!delivered.load()) {
+                    if (c.trySend(7)) delivered.store(true);
+                }
+            });
+        }
+        std::_Exit(got.recv() == 7 ? 0 : 2);
+    }
+    // GODEBUG: not an inherited asyncpreemptoff=1, which would leave the
+    // receiver its P.
+    int status = runChild("Runtime.PreemptedFiberParksWithoutHoldingItsLocks",
+                          {"GOPP_TEST_PREEMPT_CHILD=1", "GOMAXPROCS=1", "GODEBUG=asyncpreemptoff=0"});
+    ASSERT_TRUE(WIFEXITED(status)) << status;
+    EXPECT_NE(WEXITSTATUS(status), 3) << "sysmon didn't take the receiver's P: the test proves nothing";
+    EXPECT_NE(WEXITSTATUS(status), 1) << "a fiber preempted before it parked in select deadlocked the scheduler";
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
 TEST(Runtime, RawBlockingSyscallLosesP) {
     // Fibers blocked in a system call made without runtime::blocking keep
     // their thread, but not their P.
