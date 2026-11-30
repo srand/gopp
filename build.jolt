@@ -3,7 +3,6 @@ go++: the Go standard library as a C++ framework.
 
 Tasks:
   gopp               the library (libgopp.a and its headers)
-  gopp/modules       go++ as C++ modules (modules/*.cppm), for `import gopp.*`
   examples/<name>    example programs; `examples` builds them all
   gopp/tests         the unit test program
   test               runs the unit tests; test:leaks=true,repeat=2 checks
@@ -95,19 +94,6 @@ class Gopp(GoppProject, cxx.Library):
         artifact.cxxinfo.libraries.append("pthread")
         # Tracebacks symbolize with the libbacktrace in GCC's libstdc++exp.
         artifact.cxxinfo.libraries.append("stdc++exp")
-
-
-class GoppModules(GoppProject, cxx.Library):
-    """
-    go++ as C++ modules: the interfaces in modules/, one per header, and
-    std and std.compat. A library of its own, so that only the tasks that
-    import go++'s modules compile in module mode. In module mode every
-    source is scanned and compiled with a module mapper, which ccache can't
-    cache; gopp and the tasks that include its headers stay cacheable.
-    """
-    name = "gopp/modules"
-    requires = ["gopp"]
-    sources = ["modules/*.cppm"]
 
 
 class GoppSQLite3(GoppProject, cxx.Library):
@@ -402,10 +388,23 @@ class Fetch(Example):
 
 
 class Modules(Example):
-    """ Imports go++ as C++ modules instead of including its headers. """
+    """
+    Imports go++ as C++ modules instead of including its headers.
+
+    The program compiles the interfaces in modules/, one per header, and
+    std and std.compat itself, so only it compiles in module mode: every
+    source is scanned and compiled with a module mapper, which ccache can't
+    cache, while gopp and the tasks that include its headers stay
+    cacheable. A library can't publish the interfaces for others to import
+    with legacy Jolt's cxx plugin: GCC records in each compiled interface
+    the paths of the interfaces it imports, relative to the build directory
+    of the library, and reads them from there rather than through the
+    importer's module mapper. An importer then fails unless that build
+    directory still exists, for example when the library came from the
+    cache.
+    """
     name = "examples/modules"
-    requires = ["gopp", "gopp/modules"]
-    sources = ["examples/modules/*.cpp"]
+    sources = ["modules/*.cppm", "examples/modules/*.cpp"]
 
 
 class Prime(Example):

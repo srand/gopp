@@ -236,11 +236,13 @@ import gopp.encoding.json;
 import gopp.fmt;
 ```
 
-`jolt build gopp/modules` publishes the compiled interfaces, with `std`
-and `std.compat`, so a Jolt task that requires `gopp/modules` can import
-them; they need the same compiler and flags (`examples/modules`). `gopp`
-itself publishes no modules, so tasks that only include its headers aren't
-compiled in module mode. Don't `#include` a go++
+A Jolt task that imports them compiles the interfaces with its own
+sources (`sources = ["modules/*.cppm", ...]`, see `examples/modules`),
+together with `std` and `std.compat`. `gopp` publishes no modules, so
+tasks that only include its headers aren't compiled in module mode. The
+compiled interfaces can't be shared through a library's artifact: GCC
+records the paths of an interface's imports relative to the build
+directory it was compiled in, and reads them from there. Don't `#include` a go++
 header after an `import` in the same file: GCC can't merge the declarations
 in that order.
 
