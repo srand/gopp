@@ -236,9 +236,11 @@ import gopp.encoding.json;
 import gopp.fmt;
 ```
 
-`jolt build gopp` publishes the compiled interfaces, with `std` and
-`std.compat`, so a Jolt task that requires `gopp` can import them; they need
-the same compiler and flags (`examples/modules`). Don't `#include` a go++
+`jolt build gopp/modules` publishes the compiled interfaces, with `std`
+and `std.compat`, so a Jolt task that requires `gopp/modules` can import
+them; they need the same compiler and flags (`examples/modules`). `gopp`
+itself publishes no modules, so tasks that only include its headers aren't
+compiled in module mode. Don't `#include` a go++
 header after an `import` in the same file: GCC can't merge the declarations
 in that order.
 

@@ -3,6 +3,7 @@ go++: the Go standard library as a C++ framework.
 
 Tasks:
   gopp               the library (libgopp.a and its headers)
+  gopp/modules       go++ as C++ modules (modules/*.cppm), for `import gopp.*`
   examples/<name>    example programs; `examples` builds them all
   gopp/tests         the unit test program
   test               runs the unit tests; test:leaks=true,repeat=2 checks
@@ -82,7 +83,6 @@ class Gopp(GoppProject, cxx.Library):
     sources = [
         "include/gopp/*.hpp",
         "include/gopp/**/*.hpp",
-        "modules/*.cppm",
         "src/**/*.hpp",
         "src/**/*.cpp",
     ]
@@ -95,6 +95,19 @@ class Gopp(GoppProject, cxx.Library):
         artifact.cxxinfo.libraries.append("pthread")
         # Tracebacks symbolize with the libbacktrace in GCC's libstdc++exp.
         artifact.cxxinfo.libraries.append("stdc++exp")
+
+
+class GoppModules(GoppProject, cxx.Library):
+    """
+    go++ as C++ modules: the interfaces in modules/, one per header, and
+    std and std.compat. A library of its own, so that only the tasks that
+    import go++'s modules compile in module mode. In module mode every
+    source is scanned and compiled with a module mapper, which ccache can't
+    cache; gopp and the tasks that include its headers stay cacheable.
+    """
+    name = "gopp/modules"
+    requires = ["gopp"]
+    sources = ["modules/*.cppm"]
 
 
 class GoppSQLite3(GoppProject, cxx.Library):
@@ -391,6 +404,7 @@ class Fetch(Example):
 class Modules(Example):
     """ Imports go++ as C++ modules instead of including its headers. """
     name = "examples/modules"
+    requires = ["gopp", "gopp/modules"]
     sources = ["examples/modules/*.cpp"]
 
 
