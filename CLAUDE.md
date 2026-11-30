@@ -20,7 +20,7 @@ jolt build benchmark                     # go++ vs Go hello server; report/bench
 
 Outputs go to `artifacts/<task_name>/bin/` (`/` in a task name becomes `_`). After `jolt build gopp/tests` you can run the test binary directly, which is faster when you iterate: `artifacts/gopp_tests/bin/gopp_tests --gtest_filter='Suite.Name'`.
 
-Other libraries are separate Jolt tasks: `gopp/modules` (the module interfaces of `modules/`; only tasks that `import gopp...` require it), `gopp/sqlite3`, `gopp/postgres`, `gopp/x/jose`, `gopp/x/oauth2`, `gopp/x/oidc`, `gopp/x/protobuf`, `gopp/x/grpc`, `gopp/x/pflag`, `gopp/x/cmd`, `gopp/x/vfs`, `gopp/x/zstd`, `gopp/x/lz4` (ports of non-standard Go libraries live in `x/`; see `x/README.md`). `gopp/tests` links all of them.
+Other libraries are separate Jolt tasks: `gopp/sqlite3`, `gopp/postgres`, `gopp/x/jose`, `gopp/x/oauth2`, `gopp/x/oidc`, `gopp/x/protobuf`, `gopp/x/grpc`, `gopp/x/pflag`, `gopp/x/cmd`, `gopp/x/vfs`, `gopp/x/zstd`, `gopp/x/lz4` (ports of non-standard Go libraries live in `x/`; see `x/README.md`). `gopp/tests` links all of them.
 
 After you add a public header or change a header's `#include`s, regenerate the module interfaces with `python3 modules/generate.py` from the repo root.
 
