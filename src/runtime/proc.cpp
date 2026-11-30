@@ -807,6 +807,28 @@ G* gfget(P* pp) noexcept {
     fatal("gentry: resumed an exited fiber");
 }
 
+// Gets m, which lost its P (to preemption, or in a blocking call), an
+// idle P if there is one, and with none queues gp (unless nullptr) as
+// runnable, both under sched.lock: an M that gives up its P holds it to
+// check the global queue, so it either leaves the P idle for m or sees gp
+// (Go's exitsyscall0). Returns whether it got a P. m no longer counts as
+// preempted either way.
+bool reacquirep(M* m, G* gp) noexcept {
+    if (m->preempted) {
+        m->preempted = false;
+        sched.npreempted.fetch_sub(1, std::memory_order_relaxed);
+    }
+    sched.lock.lock();
+    P* pp = pidleget();
+    if (!pp && gp) {
+        gp->status.store(gstatus::runnable, std::memory_order_relaxed);
+        globrunqput(gp);
+    }
+    sched.lock.unlock();
+    if (pp) acquirep(m, pp);
+    return pp != nullptr;
+}
+
 // Switches to gp until it parks, yields or exits. Runs on the M's own stack.
 void execute(M* m, G* gp) noexcept {
     for (;;) {
@@ -824,12 +846,21 @@ void execute(M* m, G* gp) noexcept {
         std::atomic_signal_fence(std::memory_order_seq_cst);
         gp->m = nullptr;
         switch (gp->action) {
-        case gaction::park:
-            if (gp->unlockf && !gp->unlockf(gp, gp->unlockarg)) {
+        case gaction::park: {
+            // A fiber whose P was taken parks without one (see park): only
+            // now, with its locks released by unlockf, does its M get a P,
+            // or wait for one. A fiber to resume at once is queued then.
+            bool resume = gp->unlockf && !gp->unlockf(gp, gp->unlockarg);
+            if (!m->p && !reacquirep(m, resume ? gp : nullptr)) {
+                stopm(m);
+                return;
+            }
+            if (resume) {
                 gp->status.store(gstatus::running, std::memory_order_relaxed);
                 continue;  // resume it at once
             }
             return;
+        }
         case gaction::yield:
             gp->status.store(gstatus::runnable, std::memory_order_relaxed);
             sched.lock.lock();
@@ -844,21 +875,9 @@ void execute(M* m, G* gp) noexcept {
             return;
         case gaction::exitsyscall: {
             // No P was free after a blocking call. One may have become free
-            // since, its M having seen an empty global queue: try again
-            // under sched.lock, which that M held to check the queue and
-            // give up its P (Go's exitsyscall0). Otherwise queue gp for
-            // the next M that looks.
-            sched.lock.lock();
-            P* pp = pidleget();
-            if (!pp) {
-                gp->status.store(gstatus::runnable, std::memory_order_relaxed);
-                globrunqput(gp);
-            }
-            sched.lock.unlock();
-            if (pp) {
-                acquirep(m, pp);
-                continue;  // resume it at once
-            }
+            // since: try again; otherwise gp is queued for the next M that
+            // looks.
+            if (reacquirep(m, gp)) continue;  // resume it at once
             stopm(m);
             return;
         }
@@ -909,10 +928,11 @@ void mcall(G* gp, gaction action) noexcept {
 
 // Preemption: sysmon takes the P from a fiber that has run for
 // forcePreempt while other work waits, and hands it to another M. The
-// fiber keeps running on its thread without a P, and gets one back when it
-// next parks, yields or returns from a blocking call. It is never switched
-// out at an arbitrary instruction, so errno, thread_local values and locks
-// stay valid.
+// fiber keeps running on its thread without a P. It gets one back when it
+// yields or returns from a blocking call; when it parks, its M gets one
+// after the switch, once the locks the park releases are free. It is never
+// switched out at an arbitrary instruction, so errno, thread_local values
+// and locks stay valid.
 constexpr int64_t forcePreempt = 10'000'000;  // ns
 // When to ask again after the handler declined because the fiber was
 // inside the runtime, which it leaves soon.
@@ -1224,7 +1244,12 @@ void park(unlockFn unlockf, void* arg, waitreason reason) noexcept {
     G* gp = getg();
     if (!gp) fatal("park on scheduler stack");
     nopreemptGuard g{gp->isThread ? nullptr : gp};
-    if (!gp->isThread && !gp->m->p) exitsyscall();  // parking inside a blocking call
+    // A fiber whose P was taken (preempted, or inside a blocking call)
+    // doesn't get one back here: the caller may hold locks that unlockf
+    // releases, such as a select's channel locks, and exitsyscall can queue
+    // the fiber and stop its M. Queued with the locks held, it would block
+    // every fiber that takes them, and with them their Ms and Ps, until an
+    // M ran it: with one P, never. execute waits for a P once unlockf ran.
     gp->wait = reason;
     gp->status.store(gstatus::waiting, std::memory_order_relaxed);
     if (gp->isThread) {
@@ -1316,21 +1341,14 @@ void entersyscall() noexcept {
     handoffp(pp);
 }
 
+// Must not be called with runtime locks held: with no idle P, the fiber is
+// queued and its M stops, and whatever waits on those locks would wait for
+// an M to run it (see park).
 void exitsyscall() noexcept {
     M* m = getm();
     nopreemptGuard g{fiberOf(m)};
     if (!m || m->p || !m->curg) return;
-    if (m->preempted) {
-        m->preempted = false;
-        sched.npreempted.fetch_sub(1, std::memory_order_relaxed);
-    }
-    sched.lock.lock();
-    P* pp = pidleget();
-    sched.lock.unlock();
-    if (pp) {
-        acquirep(m, pp);
-        return;
-    }
+    if (reacquirep(m, nullptr)) return;
     mcall(m->curg, gaction::exitsyscall);
 }
 
