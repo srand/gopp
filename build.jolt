@@ -281,6 +281,67 @@ class GoppVfs(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppSys(GoppProject, cxx.Library):
+    """
+    The unix package of golang.org/x/sys (<gopp/sys/unix.hpp>): Linux's
+    system calls and types that Go's syscall package lacks. A library of
+    its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/sys"
+    requires = ["gopp"]
+    incpaths = ["x/sys/include", "x/sys/src"]
+    sources = [
+        "x/sys/include/gopp/sys/*.hpp",
+        "x/sys/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/sys/include"):
+            artifact.collect("gopp/sys/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class GoppTerm(GoppProject, cxx.Library):
+    """
+    Terminals (<gopp/term.hpp>), after golang.org/x/term, over gopp/x/sys.
+    A library of its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/term"
+    requires = ["gopp", "gopp/x/sys"]
+    incpaths = ["x/term/include", "x/term/src"]
+    sources = [
+        "x/term/include/gopp/*.hpp",
+        "x/term/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/term/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class GoppPty(GoppProject, cxx.Library):
+    """
+    Pseudo-terminals (<gopp/pty.hpp>), after github.com/creack/pty. A
+    library of its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/pty"
+    requires = ["gopp"]
+    incpaths = ["x/pty/include", "x/pty/src"]
+    sources = [
+        "x/pty/include/gopp/*.hpp",
+        "x/pty/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/pty/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppZstd(GoppProject, cxx.Library):
     """
     Zstandard compression (<gopp/zstd.hpp>), after klauspost/compress/zstd,
@@ -584,10 +645,14 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/x/cmd:coverage={coverage},leaks={leaks}",
                 "gopp/x/vfs:coverage={coverage},leaks={leaks}",
                 "gopp/x/zstd:coverage={coverage},leaks={leaks}",
-                "gopp/x/lz4:coverage={coverage},leaks={leaks}", "google/test/main"]
+                "gopp/x/lz4:coverage={coverage},leaks={leaks}",
+                "gopp/x/sys:coverage={coverage},leaks={leaks}",
+                "gopp/x/term:coverage={coverage},leaks={leaks}",
+                "gopp/x/pty:coverage={coverage},leaks={leaks}", "google/test/main"]
     # Tests ported from Go's in-package tests use the internal headers.
     incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src", "x/protobuf/src",
-                "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata", "x/cmd/src", "x/vfs/src"]
+                "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata", "x/cmd/src", "x/vfs/src", "x/sys/src", "x/term/src",
+                "x/pty/src"]
     sources = ["tests/*.cpp", "tests/*.hpp", "src/**/*.hpp", "drivers/sqlite3/src/*.hpp", "drivers/libpq/src/*.hpp", "x/jose/src/*.hpp",
                "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp", "x/protobuf/src/*.hpp",
                "x/protobuf/testdata/*.hpp", "x/protobuf/testdata/*.cpp", "x/grpc/src/*.hpp",
