@@ -74,6 +74,37 @@ task gopp.cmd {
   export headers { incpaths = ["x/cmd/include"] }
 }
 
+# Linux's system calls that Go's syscall package lacks (x/sys), after
+# golang.org/x/sys/unix.
+task gopp.sys {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp]
+  cxx.sources = glob("x/sys/src/*.cpp")
+  cxx.headers = glob("x/sys/include/gopp/sys/*.hpp")
+  export headers { incpaths = ["x/sys/include"] }
+}
+
+# Terminals (x/term), after golang.org/x/term.
+task gopp.term {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp, gopp.sys]
+  cxx.sources = glob("x/term/src/*.cpp")
+  cxx.headers = glob("x/term/include/gopp/*.hpp")
+  export headers { incpaths = ["x/term/include"] }
+}
+
+# Pseudo-terminals (x/pty), after github.com/creack/pty.
+task gopp.pty {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp]
+  cxx.sources = glob("x/pty/src/*.cpp")
+  cxx.headers = glob("x/pty/include/gopp/*.hpp")
+  export headers { incpaths = ["x/pty/include"] }
+}
+
 # Zstandard compression (x/zstd), after klauspost/compress/zstd, over
 # libzstd.
 task gopp.zstd {
@@ -108,5 +139,5 @@ task gopp.protoc_gen_gopp {
 # gopp.zstd and gopp.lz4 aren't here: the Nix shell that builds Jolt has
 # no libzstd or liblz4 for them to link.
 task gopp.all {
-  requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.protoc_gen_gopp]
+  requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.sys, gopp.term, gopp.pty, gopp.protoc_gen_gopp]
 }
