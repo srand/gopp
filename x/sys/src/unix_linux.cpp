@@ -11,6 +11,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sched.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -46,6 +47,15 @@ static_assert(IGNBRK_ == IGNBRK && BRKINT_ == BRKINT && PARMRK_ == PARMRK && IST
               PARENB_ == PARENB && CS8_ == CS8 && VMIN_ == VMIN && VTIME_ == VTIME);
 static_assert(STATX_BASIC_STATS_ == STATX_BASIC_STATS && STATX_BTIME_ == STATX_BTIME && STATX_MNT_ID_ == 0x1000);
 static_assert(UTIME_NOW_ == UTIME_NOW && UTIME_OMIT_ == UTIME_OMIT);
+static_assert(IN_ACCESS_ == IN_ACCESS && IN_MODIFY_ == IN_MODIFY && IN_ATTRIB_ == IN_ATTRIB && IN_CLOSE_ == IN_CLOSE &&
+              IN_OPEN_ == IN_OPEN && IN_MOVE_ == IN_MOVE && IN_CREATE_ == IN_CREATE && IN_DELETE_ == IN_DELETE &&
+              IN_DELETE_SELF_ == IN_DELETE_SELF && IN_MOVE_SELF_ == IN_MOVE_SELF && IN_ALL_EVENTS_ == IN_ALL_EVENTS &&
+              IN_UNMOUNT_ == IN_UNMOUNT && IN_Q_OVERFLOW_ == IN_Q_OVERFLOW && IN_IGNORED_ == IN_IGNORED &&
+              IN_ONLYDIR_ == IN_ONLYDIR && IN_DONT_FOLLOW_ == IN_DONT_FOLLOW && IN_EXCL_UNLINK_ == IN_EXCL_UNLINK &&
+              IN_MASK_CREATE_ == IN_MASK_CREATE && IN_MASK_ADD_ == IN_MASK_ADD && IN_ISDIR_ == IN_ISDIR &&
+              IN_ONESHOT_ == IN_ONESHOT && IN_CLOEXEC_ == IN_CLOEXEC && IN_NONBLOCK_ == IN_NONBLOCK);
+static_assert(sizeof(InotifyEvent) == SizeofInotifyEvent && sizeof(struct inotify_event) == SizeofInotifyEvent &&
+              offsetof(InotifyEvent, Len) == offsetof(struct inotify_event, len));
 static_assert(BPF_LD_ == BPF_LD && BPF_W_ == BPF_W && BPF_ABS_ == BPF_ABS && BPF_JMP_ == BPF_JMP && BPF_JEQ_ == BPF_JEQ &&
               BPF_K_ == BPF_K && BPF_RET_ == BPF_RET && BPF_JGE_ == BPF_JGE && BPF_ALU_ == BPF_ALU && BPF_AND_ == BPF_AND);
 static_assert(SECCOMP_SET_MODE_FILTER_ == SECCOMP_SET_MODE_FILTER &&
@@ -193,6 +203,24 @@ error CloseRange(uintptr first, uintptr last, uintptr flags) {
 
 std::pair<int, error> FcntlInt(uintptr fd, int cmd, int arg) {
     return intOf(raw([&] { return ::fcntl(static_cast<int>(fd), cmd, arg); }));
+}
+
+// ---------------------------------------------------------------------------
+// inotify
+
+std::pair<int, error> InotifyInit() { return InotifyInit1(0); }
+
+std::pair<int, error> InotifyInit1(int flags) { return intOf(raw([&] { return ::inotify_init1(flags); })); }
+
+std::pair<int, error> InotifyAddWatch(int fd, std::string_view pathname, uint32 mask) {
+    std::string p;
+    if (!cstr(pathname, p)) return {-1, EINVAL_};
+    // It resolves the path: a blocking call, as a stat is.
+    return intOf(blocking([&] { return ::inotify_add_watch(fd, p.c_str(), mask); }));
+}
+
+std::pair<int, error> InotifyRmWatch(int fd, uint32 watchdesc) {
+    return intOf(raw([&] { return ::inotify_rm_watch(fd, static_cast<int>(watchdesc)); }));
 }
 
 // ---------------------------------------------------------------------------

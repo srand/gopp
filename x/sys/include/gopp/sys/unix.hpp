@@ -384,6 +384,46 @@ inline constexpr int64 UTIME_OMIT_ = 0x3ffffffe;
 inline constexpr uintptr CLOSE_RANGE_UNSHARE_ = 0x2;
 inline constexpr uintptr CLOSE_RANGE_CLOEXEC_ = 0x4;
 
+// inotify's events, the flags of InotifyAddWatch's mask and of
+// InotifyInit1.
+inline constexpr uint32 IN_ACCESS_ = 0x1;
+inline constexpr uint32 IN_MODIFY_ = 0x2;
+inline constexpr uint32 IN_ATTRIB_ = 0x4;
+inline constexpr uint32 IN_CLOSE_WRITE_ = 0x8;
+inline constexpr uint32 IN_CLOSE_NOWRITE_ = 0x10;
+inline constexpr uint32 IN_CLOSE_ = 0x18;
+inline constexpr uint32 IN_OPEN_ = 0x20;
+inline constexpr uint32 IN_MOVED_FROM_ = 0x40;
+inline constexpr uint32 IN_MOVED_TO_ = 0x80;
+inline constexpr uint32 IN_MOVE_ = 0xc0;
+inline constexpr uint32 IN_CREATE_ = 0x100;
+inline constexpr uint32 IN_DELETE_ = 0x200;
+inline constexpr uint32 IN_DELETE_SELF_ = 0x400;
+inline constexpr uint32 IN_MOVE_SELF_ = 0x800;
+inline constexpr uint32 IN_ALL_EVENTS_ = 0xfff;
+inline constexpr uint32 IN_UNMOUNT_ = 0x2000;
+inline constexpr uint32 IN_Q_OVERFLOW_ = 0x4000;
+inline constexpr uint32 IN_IGNORED_ = 0x8000;
+inline constexpr uint32 IN_ONLYDIR_ = 0x1000000;
+inline constexpr uint32 IN_DONT_FOLLOW_ = 0x2000000;
+inline constexpr uint32 IN_EXCL_UNLINK_ = 0x4000000;
+inline constexpr uint32 IN_MASK_CREATE_ = 0x10000000;
+inline constexpr uint32 IN_MASK_ADD_ = 0x20000000;
+inline constexpr uint32 IN_ISDIR_ = 0x40000000;
+inline constexpr uint32 IN_ONESHOT_ = 0x80000000;
+inline constexpr int IN_CLOEXEC_ = 0x80000;
+inline constexpr int IN_NONBLOCK_ = 0x800;
+
+// unix.InotifyEvent: struct inotify_event, which Len bytes of the watched
+// directory's entry's name, NUL-padded, follow when read.
+struct InotifyEvent {
+    int32 Wd = 0;
+    uint32 Mask = 0;
+    uint32 Cookie = 0;
+    uint32 Len = 0;
+};
+inline constexpr int SizeofInotifyEvent = 0x10;
+
 // Fadvise's advice.
 inline constexpr int FADV_NORMAL_ = 0x0;
 inline constexpr int FADV_RANDOM_ = 0x1;
@@ -562,6 +602,23 @@ gopp::error CloseRange(uintptr first, uintptr last, uintptr flags);
 
 // unix.FcntlInt: fcntl(2) with an int argument (F_GETFL_, F_SETFD_, ...).
 std::pair<int, gopp::error> FcntlInt(uintptr fd, int cmd, int arg);
+
+// ---------------------------------------------------------------------------
+// inotify
+
+// unix.InotifyInit and InotifyInit1: a new inotify instance's descriptor;
+// InotifyInit1's flags may be IN_CLOEXEC_ and IN_NONBLOCK_. Its events are
+// read from it, as InotifyEvents, with Read (or an os::File on it).
+std::pair<int, gopp::error> InotifyInit();
+std::pair<int, gopp::error> InotifyInit1(int flags);
+
+// unix.InotifyAddWatch: watches pathname for the events of mask (IN_ACCESS_,
+// IN_MODIFY_, ...); returns the watch descriptor, the same one again for
+// the same file.
+std::pair<int, gopp::error> InotifyAddWatch(int fd, std::string_view pathname, uint32 mask);
+
+// unix.InotifyRmWatch: removes the watch, which reports IN_IGNORED_.
+std::pair<int, gopp::error> InotifyRmWatch(int fd, uint32 watchdesc);
 
 // ---------------------------------------------------------------------------
 // Polling
