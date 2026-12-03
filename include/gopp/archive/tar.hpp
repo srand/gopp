@@ -172,7 +172,7 @@ struct FileInfoNames : public virtual fs::FileInfo {
 // is fi's base name, it may need to be set to the full path.
 //
 // The FileInfos of Header::FileInfo, and of the os package (whose Sys()
-// is a struct stat), give the owner, times and device numbers too; the
+// is a syscall::Stat_t), give the owner, times and device numbers too; the
 // user and group names come from fi if it's a FileInfoNames, otherwise from
 // /etc/passwd and /etc/group.
 std::pair<Header, error> FileInfoHeader(const fs::FileInfo& fi, std::string_view link);

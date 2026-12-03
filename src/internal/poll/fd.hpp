@@ -12,6 +12,7 @@
 
 #include <gopp/errors.hpp>
 #include <gopp/sync.hpp>
+#include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
 
 #include <sys/stat.h>
@@ -27,12 +28,6 @@ namespace gopp::poll {
 // The error of operations on a closed file: "use of closed file". The os
 // package reports it as fs::ErrClosed.
 extern const error ErrFileClosing;
-
-// The struct stat of a statx.
-void statFromStatx(const struct statx& x, struct stat* st) noexcept;
-
-// fstatat(2), through io_uring's statx if it can; returns 0 or the errno.
-int statat(int dirfd, const char* name, struct stat* st, int flags) noexcept;
 
 class FD {
 public:
@@ -65,8 +60,9 @@ public:
     // getdents64(2): 0 at the end of the directory.
     std::pair<isize, error> ReadDirent(std::span<byte> buf);
 
-    error Fstat(struct stat* st);
-    error Fstatat(const char* name, struct stat* st, int flags);
+    // fstat(2) and fstatat(2), through io_uring's statx if they can.
+    error Fstat(syscall::Stat_t* st);
+    error Fstatat(const char* name, syscall::Stat_t* st, int flags);
     error Fchmod(uint32 mode);
     error Fchown(int uid, int gid);
     error Ftruncate(int64 size);

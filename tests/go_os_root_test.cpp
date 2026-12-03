@@ -251,8 +251,8 @@ bool hasNoatime() {
 
 // Go's export_test Atime.
 time::Time atime(const ptr<FileInfo>& fi) {
-    auto* st = static_cast<const struct stat*>(fi->Sys());
-    return time::Time::Unix(st->st_atim.tv_sec, st->st_atim.tv_nsec);
+    auto* st = static_cast<const syscall::Stat_t*>(fi->Sys());
+    return time::Time::Unix(st->Atim.Sec, st->Atim.Nsec);
 }
 
 }  // namespace
@@ -1281,9 +1281,9 @@ namespace {
 void checkUidGid(std::string_view path, int uid, int gid) {
     auto [dir, err] = os::Lstat(path);
     ASSERT_FALSE(err) << "Lstat " << path << " (looking for uid/gid " << uid << "/" << gid << "): " << err;
-    auto* sys = static_cast<const struct stat*>(dir->Sys());
-    EXPECT_EQ(int(sys->st_uid), uid) << "Lstat " << path;
-    EXPECT_EQ(int(sys->st_gid), gid) << "Lstat " << path;
+    auto* sys = static_cast<const syscall::Stat_t*>(dir->Sys());
+    EXPECT_EQ(int(sys->Uid), uid) << "Lstat " << path;
+    EXPECT_EQ(int(sys->Gid), gid) << "Lstat " << path;
 }
 
 std::vector<int> groupsAndGid() {
@@ -1297,7 +1297,7 @@ int defaultUid() {
     NewFile f;
     auto [dir, err] = f->Stat();
     EXPECT_FALSE(err) << err;
-    return int(static_cast<const struct stat*>(dir->Sys())->st_uid);
+    return int(static_cast<const syscall::Stat_t*>(dir->Sys())->Uid);
 }
 
 int firstGroup() {
@@ -1307,8 +1307,8 @@ int firstGroup() {
 }
 
 std::string uidGid(const ptr<FileInfo>& fi) {
-    auto* sys = static_cast<const struct stat*>(fi->Sys());
-    return std::format("{} {}", sys->st_uid, sys->st_gid);
+    auto* sys = static_cast<const syscall::Stat_t*>(fi->Sys());
+    return std::format("{} {}", sys->Uid, sys->Gid);
 }
 
 }  // namespace

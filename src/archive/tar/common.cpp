@@ -731,19 +731,19 @@ string lookupName(const char* file, isize id) {
 void statUnix(const fs::FileInfo& fi, Header& h, bool doNameLookups) {
     auto* osfi = dynamic_cast<const os::detail::fileStat*>(&fi);
     if (!osfi) return;
-    const struct stat& sys = osfi->sys;
-    h.Uid = isize(sys.st_uid);
-    h.Gid = isize(sys.st_gid);
+    const syscall::Stat_t& sys = osfi->sys;
+    h.Uid = isize(sys.Uid);
+    h.Gid = isize(sys.Gid);
     if (doNameLookups) {
         h.Uname = lookupName("/etc/passwd", h.Uid);
         h.Gname = lookupName("/etc/group", h.Gid);
     }
-    h.AccessTime = time::Unix(int64(sys.st_atim.tv_sec), int64(sys.st_atim.tv_nsec));
-    h.ChangeTime = time::Unix(int64(sys.st_ctim.tv_sec), int64(sys.st_ctim.tv_nsec));
+    h.AccessTime = time::Unix(sys.Atim.Sec, sys.Atim.Nsec);
+    h.ChangeTime = time::Unix(sys.Ctim.Sec, sys.Ctim.Nsec);
 
     // Best effort at populating Devmajor and Devminor.
     if (h.Typeflag == TypeChar || h.Typeflag == TypeBlock) {
-        uint64 dev = uint64(sys.st_rdev);
+        uint64 dev = sys.Rdev;
         uint32 major = uint32((dev & 0x00000000000fff00) >> 8);
         major |= uint32((dev & 0xfffff00000000000) >> 32);
         uint32 minor = uint32((dev & 0x00000000000000ff) >> 0);
