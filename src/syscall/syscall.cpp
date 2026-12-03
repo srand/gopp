@@ -223,6 +223,20 @@ const error ENOTDIR_ = errnoError(ENOTDIR);
 const error EPERM_ = errnoError(EPERM);
 const error EPIPE_ = errnoError(EPIPE);
 const error ESRCH_ = errnoError(ESRCH);
+const error EADDRNOTAVAIL_ = errnoError(EADDRNOTAVAIL);
+const error EBUSY_ = errnoError(EBUSY);
+const error ELOOP_ = errnoError(ELOOP);
+const error ENAMETOOLONG_ = errnoError(ENAMETOOLONG);
+const error ENOSPC_ = errnoError(ENOSPC);
+const error ENOTEMPTY_ = errnoError(ENOTEMPTY);
+const error ENOTSUP_ = errnoError(ENOTSUP);
+const error ENOTTY_ = errnoError(ENOTTY);
+const error EOPNOTSUPP_ = errnoError(EOPNOTSUPP);
+const error EROFS_ = errnoError(EROFS);
+const error ESPIPE_ = errnoError(ESPIPE);
+const error ETIMEDOUT_ = errnoError(ETIMEDOUT);
+const error EWOULDBLOCK_ = errnoError(EWOULDBLOCK);
+const error EXDEV_ = errnoError(EXDEV);
 
 namespace {
 

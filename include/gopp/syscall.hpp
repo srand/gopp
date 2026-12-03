@@ -1,6 +1,8 @@
 // The syscall package: the errors of system calls, signals, wait statuses
-// and the attributes of new processes (Linux's), and the socket control
-// messages of Unix domain sockets (Go's sockcmsg_unix.go).
+// and the attributes of new processes (Linux's), the socket control
+// messages of Unix domain sockets (Go's sockcmsg_unix.go), and the calls
+// on files, descriptors, processes, resources and namespaces of Go's
+// syscall_linux.go (Stat, Statfs, Flock, Pipe2, Wait4, Unshare, ...).
 //
 // Go's names of errno and signal constants are C macros, so they carry a
 // trailing _ here, as io::EOF_ does: syscall::SIGTERM_, syscall::ECHILD_.
@@ -23,6 +25,7 @@
 #include <ostream>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 #endif
@@ -113,6 +116,20 @@ extern const error ENOTDIR_;
 extern const error EPERM_;
 extern const error EPIPE_;
 extern const error ESRCH_;
+extern const error EADDRNOTAVAIL_;
+extern const error EBUSY_;
+extern const error ELOOP_;
+extern const error ENAMETOOLONG_;
+extern const error ENOSPC_;
+extern const error ENOTEMPTY_;
+extern const error ENOTSUP_;      // the same code as EOPNOTSUPP
+extern const error ENOTTY_;
+extern const error EOPNOTSUPP_;
+extern const error EROFS_;
+extern const error ESPIPE_;
+extern const error ETIMEDOUT_;
+extern const error EWOULDBLOCK_;  // the same code as EAGAIN
+extern const error EXDEV_;
 
 // syscall.Signal: a signal number. Its String is Linux's description:
 // "interrupt", "terminated", or "signal 99" for others. It converts to
@@ -345,14 +362,20 @@ inline constexpr uintptr MS_NODEV_ = 0x4;
 inline constexpr uintptr MS_NOEXEC_ = 0x8;
 inline constexpr uintptr MS_SYNCHRONOUS_ = 0x10;
 inline constexpr uintptr MS_REMOUNT_ = 0x20;
+inline constexpr uintptr MS_MANDLOCK_ = 0x40;
+inline constexpr uintptr MS_DIRSYNC_ = 0x80;
 inline constexpr uintptr MS_NOATIME_ = 0x400;
 inline constexpr uintptr MS_NODIRATIME_ = 0x800;
 inline constexpr uintptr MS_BIND_ = 0x1000;
 inline constexpr uintptr MS_MOVE_ = 0x2000;
 inline constexpr uintptr MS_REC_ = 0x4000;
+inline constexpr uintptr MS_SILENT_ = 0x8000;
+inline constexpr uintptr MS_UNBINDABLE_ = 0x20000;
 inline constexpr uintptr MS_PRIVATE_ = 0x40000;
 inline constexpr uintptr MS_SLAVE_ = 0x80000;
 inline constexpr uintptr MS_SHARED_ = 0x100000;
+inline constexpr uintptr MS_RELATIME_ = 0x200000;
+inline constexpr uintptr MS_STRICTATIME_ = 0x1000000;
 inline constexpr int MNT_FORCE_ = 0x1;
 inline constexpr int MNT_DETACH_ = 0x2;
 inline constexpr int MNT_EXPIRE_ = 0x4;
@@ -366,6 +389,383 @@ gopp::error Mount(std::string_view source, std::string_view target, std::string_
 // syscall.Unmount: unmounts target, with umount2(2)'s flags (MNT_FORCE_,
 // MNT_DETACH_, ...).
 gopp::error Unmount(std::string_view target, int flags);
+
+
+// ---------------------------------------------------------------------------
+// File systems, descriptors, processes and resources (Go's syscall_linux.go
+// and syscall_unix.go). The calls that can wait go through io_uring where
+// it has the operation (Stat, Fstat, Read, Write, Pread, Pwrite, Openat,
+// Fsync, Ftruncate), which parks only the calling fiber; the others
+// (Flock, Wait4, Statfs, Mount, ...) are blocking calls, whose thread hands
+// its processor to another meanwhile, as Go's entersyscall does. Calls
+// that never wait (Dup2, Pipe2, Getrusage, ...) are plain system calls.
+//
+// Unlike Go's, these retry a call that EINTR interrupted: go++'s
+// preemption signal (SIGURG) would otherwise make EINTR common.
+
+// syscall.Timespec
+struct Timespec {
+    int64 Sec = 0;
+    int64 Nsec = 0;
+    // The time in seconds and nanoseconds since the Unix epoch.
+    constexpr std::pair<int64, int64> Unix() const noexcept { return {Sec, Nsec}; }
+    // The time in nanoseconds since the Unix epoch.
+    constexpr int64 Nano() const noexcept { return Sec * 1000000000 + Nsec; }
+    friend constexpr bool operator==(const Timespec&, const Timespec&) = default;
+};
+
+// syscall.TimespecToNsec
+constexpr int64 TimespecToNsec(Timespec ts) noexcept { return ts.Nano(); }
+// syscall.NsecToTimespec: rounds toward minus infinity.
+constexpr Timespec NsecToTimespec(int64 nsec) noexcept {
+    int64 sec = nsec / 1000000000;
+    nsec %= 1000000000;
+    if (nsec < 0) {
+        nsec += 1000000000;
+        --sec;
+    }
+    return Timespec{sec, nsec};
+}
+// syscall.NsecToTimeval: rounds to the nearest microsecond, then toward
+// minus infinity.
+constexpr Timeval NsecToTimeval(int64 nsec) noexcept {
+    nsec += 999;  // round up to microsecond
+    int64 usec = nsec % 1000000000 / 1000;
+    int64 sec = nsec / 1000000000;
+    if (usec < 0) {
+        usec += 1000000;
+        --sec;
+    }
+    return Timeval{sec, usec};
+}
+
+// syscall.Stat_t: struct stat, in linux/amd64's layout on every
+// architecture (go++ fills it in, from statx(2), rather than handing it to
+// the kernel). os::FileInfo's Sys() points to one, as in Go:
+//
+//     auto* st = static_cast<const syscall::Stat_t*>(fi->Sys());
+//     st->Ino, st->Ctim.Nano(), st->Nlink, ...
+struct Stat_t {
+    uint64 Dev = 0;
+    uint64 Ino = 0;
+    uint64 Nlink = 0;
+    uint32 Mode = 0;
+    uint32 Uid = 0;
+    uint32 Gid = 0;
+    int32 X__pad0 = 0;
+    uint64 Rdev = 0;
+    int64 Size = 0;
+    int64 Blksize = 0;
+    int64 Blocks = 0;
+    Timespec Atim;
+    Timespec Mtim;
+    Timespec Ctim;
+    int64 X__unused[3]{};
+};
+
+// syscall.Fsid
+struct Fsid {
+    int32 X__val[2]{};
+};
+
+// syscall.Statfs_t: struct statfs. Flags holds the mount's ST_ flags
+// (unix::ST_RDONLY_, ...), as statvfs(3)'s f_flag does.
+struct Statfs_t {
+    int64 Type = 0;
+    int64 Bsize = 0;
+    uint64 Blocks = 0;
+    uint64 Bfree = 0;
+    uint64 Bavail = 0;
+    uint64 Files = 0;
+    uint64 Ffree = 0;
+    syscall::Fsid Fsid;
+    int64 Namelen = 0;
+    int64 Frsize = 0;
+    int64 Flags = 0;
+    int64 Spare[4]{};
+};
+
+// syscall.Rlimit
+struct Rlimit {
+    uint64 Cur = 0;
+    uint64 Max = 0;
+    friend constexpr bool operator==(const Rlimit&, const Rlimit&) = default;
+};
+
+// The flags of Open and Openat (Linux's values), with an underscore: <fcntl.h>
+// defines Go's names as macros.
+inline constexpr int O_RDONLY_ = 0x0;
+inline constexpr int O_WRONLY_ = 0x1;
+inline constexpr int O_RDWR_ = 0x2;
+inline constexpr int O_ACCMODE_ = 0x3;
+inline constexpr int O_CREAT_ = 0x40;
+inline constexpr int O_EXCL_ = 0x80;
+inline constexpr int O_NOCTTY_ = 0x100;
+inline constexpr int O_TRUNC_ = 0x200;
+inline constexpr int O_APPEND_ = 0x400;
+inline constexpr int O_NONBLOCK_ = 0x800;
+inline constexpr int O_NDELAY_ = 0x800;
+inline constexpr int O_DSYNC_ = 0x1000;
+inline constexpr int O_ASYNC_ = 0x2000;
+inline constexpr int O_DIRECT_ = 0x4000;
+inline constexpr int O_LARGEFILE_ = 0x8000;
+inline constexpr int O_DIRECTORY_ = 0x10000;
+inline constexpr int O_NOFOLLOW_ = 0x20000;
+inline constexpr int O_NOATIME_ = 0x40000;
+inline constexpr int O_CLOEXEC_ = 0x80000;
+inline constexpr int O_SYNC_ = 0x101000;
+inline constexpr int O_FSYNC_ = 0x101000;
+inline constexpr int O_RSYNC_ = 0x101000;
+
+// The file types and permission bits of Stat_t's Mode.
+inline constexpr uint32 S_IFMT_ = 0xf000;
+inline constexpr uint32 S_IFSOCK_ = 0xc000;
+inline constexpr uint32 S_IFLNK_ = 0xa000;
+inline constexpr uint32 S_IFREG_ = 0x8000;
+inline constexpr uint32 S_IFBLK_ = 0x6000;
+inline constexpr uint32 S_IFDIR_ = 0x4000;
+inline constexpr uint32 S_IFCHR_ = 0x2000;
+inline constexpr uint32 S_IFIFO_ = 0x1000;
+inline constexpr uint32 S_ISUID_ = 0x800;
+inline constexpr uint32 S_ISGID_ = 0x400;
+inline constexpr uint32 S_ISVTX_ = 0x200;
+inline constexpr uint32 S_IRWXU_ = 0x1c0;
+inline constexpr uint32 S_IRUSR_ = 0x100;
+inline constexpr uint32 S_IWUSR_ = 0x80;
+inline constexpr uint32 S_IXUSR_ = 0x40;
+inline constexpr uint32 S_IRWXG_ = 0x38;
+inline constexpr uint32 S_IRGRP_ = 0x20;
+inline constexpr uint32 S_IWGRP_ = 0x10;
+inline constexpr uint32 S_IXGRP_ = 0x8;
+inline constexpr uint32 S_IRWXO_ = 0x7;
+inline constexpr uint32 S_IROTH_ = 0x4;
+inline constexpr uint32 S_IWOTH_ = 0x2;
+inline constexpr uint32 S_IXOTH_ = 0x1;
+
+// Flock's operations.
+inline constexpr int LOCK_SH_ = 0x1;
+inline constexpr int LOCK_EX_ = 0x2;
+inline constexpr int LOCK_NB_ = 0x4;
+inline constexpr int LOCK_UN_ = 0x8;
+
+// Access's mode F_OK_ (Go's syscall has no R_OK, W_OK or X_OK; unix has
+// them, or use 4, 2 and 1).
+inline constexpr uint32 F_OK_ = 0x0;
+
+// The commands and flags of fcntl(2), for unix::FcntlInt.
+inline constexpr int F_DUPFD_ = 0x0;
+inline constexpr int F_GETFD_ = 0x1;
+inline constexpr int F_SETFD_ = 0x2;
+inline constexpr int F_GETFL_ = 0x3;
+inline constexpr int F_SETFL_ = 0x4;
+inline constexpr int F_DUPFD_CLOEXEC_ = 0x406;
+inline constexpr int FD_CLOEXEC_ = 0x1;
+
+// Wait4's options.
+inline constexpr int WNOHANG_ = 0x1;
+inline constexpr int WUNTRACED_ = 0x2;
+inline constexpr int WSTOPPED_ = 0x2;
+inline constexpr int WEXITED_ = 0x4;
+inline constexpr int WCONTINUED_ = 0x8;
+inline constexpr int WNOWAIT_ = 0x1000000;
+inline constexpr int WNOTHREAD_ = 0x20000000;
+inline constexpr int WALL_ = 0x40000000;
+inline constexpr int WCLONE_ = static_cast<int>(0x80000000);
+
+// Getrusage's who.
+inline constexpr int RUSAGE_SELF_ = 0x0;
+inline constexpr int RUSAGE_CHILDREN_ = -0x1;
+inline constexpr int RUSAGE_THREAD_ = 0x1;
+
+// Getrlimit's and Setrlimit's resources.
+inline constexpr int RLIMIT_CPU_ = 0x0;
+inline constexpr int RLIMIT_FSIZE_ = 0x1;
+inline constexpr int RLIMIT_DATA_ = 0x2;
+inline constexpr int RLIMIT_STACK_ = 0x3;
+inline constexpr int RLIMIT_CORE_ = 0x4;
+inline constexpr int RLIMIT_NOFILE_ = 0x7;
+inline constexpr int RLIMIT_AS_ = 0x9;
+inline constexpr uint64 RLIM_INFINITY_ = ~uint64(0);
+
+// Socket's domains and types.
+inline constexpr int AF_UNSPEC_ = 0x0;
+inline constexpr int AF_UNIX_ = 0x1;
+inline constexpr int AF_INET_ = 0x2;
+inline constexpr int AF_INET6_ = 0xa;
+inline constexpr int AF_NETLINK_ = 0x10;
+inline constexpr int AF_PACKET_ = 0x11;
+inline constexpr int SOCK_STREAM_ = 0x1;
+inline constexpr int SOCK_DGRAM_ = 0x2;
+inline constexpr int SOCK_RAW_ = 0x3;
+inline constexpr int SOCK_SEQPACKET_ = 0x5;
+inline constexpr int SOCK_NONBLOCK_ = 0x800;
+inline constexpr int SOCK_CLOEXEC_ = 0x80000;
+
+// ioctl(2) requests of terminals and network interfaces, and the flags of
+// interfaces (unix::IoctlIfreq, unix::IoctlGetTermios, ...).
+inline constexpr uintptr TCGETS_ = 0x5401;
+inline constexpr uintptr TCSETS_ = 0x5402;
+inline constexpr uintptr TIOCSCTTY_ = 0x540e;
+inline constexpr uintptr TIOCGPGRP_ = 0x540f;
+inline constexpr uintptr TIOCSPGRP_ = 0x5410;
+inline constexpr uintptr TIOCOUTQ_ = 0x5411;
+inline constexpr uintptr TIOCGWINSZ_ = 0x5413;
+inline constexpr uintptr TIOCSWINSZ_ = 0x5414;
+inline constexpr uintptr TIOCINQ_ = 0x541b;
+inline constexpr uintptr TIOCNOTTY_ = 0x5422;
+inline constexpr uintptr TIOCGPTN_ = 0x80045430;
+inline constexpr uintptr TIOCSPTLCK_ = 0x40045431;
+inline constexpr uintptr SIOCGIFFLAGS_ = 0x8913;
+inline constexpr uintptr SIOCSIFFLAGS_ = 0x8914;
+inline constexpr int IFNAMSIZ_ = 0x10;
+inline constexpr int IFF_UP_ = 0x1;
+inline constexpr int IFF_BROADCAST_ = 0x2;
+inline constexpr int IFF_DEBUG_ = 0x4;
+inline constexpr int IFF_LOOPBACK_ = 0x8;
+inline constexpr int IFF_POINTOPOINT_ = 0x10;
+inline constexpr int IFF_NOTRAILERS_ = 0x20;
+inline constexpr int IFF_RUNNING_ = 0x40;
+inline constexpr int IFF_NOARP_ = 0x80;
+inline constexpr int IFF_PROMISC_ = 0x100;
+inline constexpr int IFF_ALLMULTI_ = 0x200;
+inline constexpr int IFF_MULTICAST_ = 0x1000;
+
+// syscall.Stat, Lstat and Fstat: the Stat_t of a file, following symbolic
+// links or not, and of an open descriptor.
+gopp::error Stat(std::string_view path, Stat_t* stat);
+gopp::error Lstat(std::string_view path, Stat_t* stat);
+gopp::error Fstat(int fd, Stat_t* stat);
+
+// syscall.Statfs and Fstatfs: the file system that holds a file.
+gopp::error Statfs(std::string_view path, Statfs_t* buf);
+gopp::error Fstatfs(int fd, Statfs_t* buf);
+
+// syscall.Flock: applies or removes an advisory lock (LOCK_SH_, LOCK_EX_,
+// LOCK_UN_, or'ed with LOCK_NB_ to fail with EAGAIN rather than wait).
+gopp::error Flock(int fd, int how);
+
+// syscall.Mkfifo: makes a named pipe; Mknod a special file.
+gopp::error Mkfifo(std::string_view path, uint32 mode);
+gopp::error Mknod(std::string_view path, uint32 mode, int dev);
+
+// syscall.Open and Openat: the descriptor of a file, opened with flags
+// (O_RDONLY_ and friends; Go adds O_LARGEFILE) and, when created, mode.
+std::pair<int, gopp::error> Open(std::string_view path, int mode, uint32 perm);
+std::pair<int, gopp::error> Openat(int dirfd, std::string_view path, int flags, uint32 mode);
+// syscall.Close
+gopp::error Close(int fd);
+// syscall.Read, Write, Pread and Pwrite: one read(2), write(2), pread(2)
+// or pwrite(2). A read or write that waits for a pipe or terminal parks
+// the fiber (through io_uring), unless fd is non-blocking.
+std::pair<int, gopp::error> Read(int fd, std::span<byte> p);
+std::pair<int, gopp::error> Write(int fd, std::span<const byte> p);
+std::pair<int, gopp::error> Pread(int fd, std::span<byte> p, int64 offset);
+std::pair<int, gopp::error> Pwrite(int fd, std::span<const byte> p, int64 offset);
+// syscall.Seek: lseek(2).
+std::pair<int64, gopp::error> Seek(int fd, int64 offset, int whence);
+
+// syscall.Dup, Dup2 and Dup3: copies of a descriptor; Dup3's flags may be
+// O_CLOEXEC_ (Dup3 fails with EINVAL if oldfd == newfd).
+std::pair<int, gopp::error> Dup(int oldfd);
+gopp::error Dup2(int oldfd, int newfd);
+gopp::error Dup3(int oldfd, int newfd, int flags);
+
+// syscall.Pipe and Pipe2: p, which must hold two descriptors (EINVAL
+// otherwise), gets the read and the write end of a new pipe. Pipe2's
+// flags may be O_CLOEXEC_ and O_NONBLOCK_.
+gopp::error Pipe(std::span<int> p);
+gopp::error Pipe2(std::span<int> p, int flags);
+
+// syscall.SetNonblock: puts fd in non-blocking mode, or takes it out.
+gopp::error SetNonblock(int fd, bool nonblocking);
+
+// syscall.Fsync, Fdatasync, Ftruncate and Truncate.
+gopp::error Fsync(int fd);
+gopp::error Fdatasync(int fd);
+gopp::error Ftruncate(int fd, int64 length);
+gopp::error Truncate(std::string_view path, int64 length);
+
+// syscall.UtimesNano: sets the access and modification times (ts, which
+// must hold two) of a file, following symbolic links.
+gopp::error UtimesNano(std::string_view path, std::span<const Timespec> ts);
+
+// syscall.Chmod, Fchmod and Fchmodat (whose flags need fchmodat2(2): with
+// AT_SYMLINK_NOFOLLOW on an older kernel it fails with EOPNOTSUPP), and
+// Fchown.
+gopp::error Chmod(std::string_view path, uint32 mode);
+gopp::error Fchmod(int fd, uint32 mode);
+gopp::error Fchmodat(int dirfd, std::string_view path, uint32 mode, int flags);
+gopp::error Fchown(int fd, int uid, int gid);
+
+// syscall.Access and Faccessat: whether the file may be accessed with mode
+// (4, 2, 1 or F_OK_). Faccessat's flags (AT_EACCESS, AT_SYMLINK_NOFOLLOW)
+// use faccessat2(2), or, without it, are emulated as the C library does.
+gopp::error Access(std::string_view path, uint32 mode);
+gopp::error Faccessat(int dirfd, std::string_view path, uint32 mode, int flags);
+
+// syscall.Chdir and Fchdir: the working directory of this process.
+gopp::error Chdir(std::string_view path);
+gopp::error Fchdir(int fd);
+
+// syscall.Umask: sets the file mode creation mask and returns the old one.
+int Umask(int mask) noexcept;
+
+// syscall.Getrusage: the resource usage of this process (RUSAGE_SELF_),
+// its waited-for children (RUSAGE_CHILDREN_) or this thread.
+gopp::error Getrusage(int who, Rusage* rusage);
+
+// syscall.Getrlimit and Setrlimit: this process's limit of a resource
+// (RLIMIT_NOFILE_, ...).
+gopp::error Getrlimit(int resource, Rlimit* rlim);
+gopp::error Setrlimit(int resource, const Rlimit* rlim);
+
+// syscall.Gettimeofday
+gopp::error Gettimeofday(Timeval* tv);
+
+// syscall.Getpagesize
+int Getpagesize() noexcept;
+
+// syscall.Wait4: waits for a child (pid > 0), any child (-1) or one of a
+// process group to change state, unless options has WNOHANG_, and fills
+// in its status and resource usage (either may be null). Returns its pid,
+// or 0 with WNOHANG_ if none has. Waiting is a blocking call: its thread
+// hands its processor to another. os::Process's Wait parks on a pidfd
+// instead.
+std::pair<int, gopp::error> Wait4(int pid, WaitStatus* wstatus, int options, Rusage* rusage);
+
+// syscall.Setsid, Setpgid and Getpgid.
+std::pair<int, gopp::error> Setsid();
+gopp::error Setpgid(int pid, int pgid);
+std::pair<int, gopp::error> Getpgid(int pid);
+
+// syscall.Unshare: moves this process (the calling thread, for some
+// flags) into new namespaces (CLONE_NEWNS_, CLONE_NEWUSER_, ...).
+// SysProcAttr's Unshareflags does this in a child before it execs.
+gopp::error Unshare(int flags);
+// syscall.PivotRoot: makes newroot the root file system of this mount
+// namespace and moves the old one to putold (pivot_root(2)).
+gopp::error PivotRoot(std::string_view newroot, std::string_view putold);
+
+// syscall.Socket: a socket's descriptor (AF_INET_, SOCK_DGRAM_ |
+// SOCK_CLOEXEC_, ...). net's Dial and Listen are what programs use; this
+// is for ioctls such as unix::IoctlIfreq.
+std::pair<int, gopp::error> Socket(int domain, int typ, int proto);
+
+// syscall.Exec: replaces this program with argv0, run with argv and the
+// environment envv (execve(2)). Returns only on failure.
+gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span<const string> envv);
+
+// syscall.Syscall, Syscall6, RawSyscall and RawSyscall6: a system call by
+// number (SYS_ constants of <sys/syscall.h>, or unix::SYS_...). Syscall
+// is a blocking call (its thread hands off its processor); RawSyscall is
+// not, for calls that don't wait. Go returns err as an Errno that is 0 on
+// success; go++ returns a nil error then.
+std::tuple<uintptr, uintptr, gopp::error> Syscall(uintptr trap, uintptr a1, uintptr a2, uintptr a3);
+std::tuple<uintptr, uintptr, gopp::error> Syscall6(uintptr trap, uintptr a1, uintptr a2, uintptr a3, uintptr a4,
+                                                   uintptr a5, uintptr a6);
+std::tuple<uintptr, uintptr, gopp::error> RawSyscall(uintptr trap, uintptr a1, uintptr a2, uintptr a3) noexcept;
+std::tuple<uintptr, uintptr, gopp::error> RawSyscall6(uintptr trap, uintptr a1, uintptr a2, uintptr a3, uintptr a4,
+                                                      uintptr a5, uintptr a6) noexcept;
 
 }  // namespace gopp::syscall
 
