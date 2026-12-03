@@ -1,5 +1,6 @@
 // Stat, Lstat and SameFile, after Go's os/stat_unix.go and stat_linux.go.
 #include "internal.hpp"
+#include "../syscall/internal.hpp"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -14,10 +15,10 @@ void fillFileStat(fileStat& fs, std::string_view name) {
     if (auto i = name.rfind('/'); i != std::string_view::npos && name.size() > 1) name = name.substr(i + 1);
     if (name.empty()) name = ".";
     fs.name = string(name);
-    fs.size = fs.sys.st_size;
-    fs.modTime = time::Time::Unix(fs.sys.st_mtim.tv_sec, fs.sys.st_mtim.tv_nsec);
-    FileMode m = fs.sys.st_mode & 0777;
-    switch (fs.sys.st_mode & S_IFMT) {
+    fs.size = fs.sys.Size;
+    fs.modTime = time::Time::Unix(fs.sys.Mtim.Sec, fs.sys.Mtim.Nsec);
+    FileMode m = fs.sys.Mode & 0777;
+    switch (fs.sys.Mode & S_IFMT) {
     case S_IFBLK: m |= ModeDevice; break;
     case S_IFCHR: m |= ModeDevice | ModeCharDevice; break;
     case S_IFDIR: m |= ModeDir; break;
@@ -26,9 +27,9 @@ void fillFileStat(fileStat& fs, std::string_view name) {
     case S_IFREG: break;
     case S_IFSOCK: m |= ModeSocket; break;
     }
-    if (fs.sys.st_mode & S_ISGID) m |= ModeSetgid;
-    if (fs.sys.st_mode & S_ISUID) m |= ModeSetuid;
-    if (fs.sys.st_mode & S_ISVTX) m |= ModeSticky;
+    if (fs.sys.Mode & S_ISGID) m |= ModeSetgid;
+    if (fs.sys.Mode & S_ISUID) m |= ModeSetuid;
+    if (fs.sys.Mode & S_ISVTX) m |= ModeSticky;
     fs.mode = m;
 }
 
@@ -52,7 +53,7 @@ std::pair<ptr<FileInfo>, error> statPath(std::string_view op, std::string_view n
     std::string p;
     if (!detail::cpath(name, p)) return {nullptr, detail::pathError(op, name, detail::errnoError(EINVAL))};
     auto st = make_ptr<detail::fileStat>();
-    if (int e = poll::statat(AT_FDCWD, p.c_str(), &st->sys, flags)) {
+    if (int e = syscall::detail::statat(AT_FDCWD, p.c_str(), &st->sys, flags)) {
         return {nullptr, detail::pathError(op, name, detail::errnoError(e))};
     }
     detail::fillFileStat(*st, name);
@@ -80,7 +81,7 @@ bool SameFile(const ptr<FileInfo>& fi1, const ptr<FileInfo>& fi2) noexcept {
     auto* a = dynamic_cast<const detail::fileStat*>(fi1.get());
     auto* b = dynamic_cast<const detail::fileStat*>(fi2.get());
     if (!a || !b) return false;
-    return a->sys.st_dev == b->sys.st_dev && a->sys.st_ino == b->sys.st_ino;
+    return a->sys.Dev == b->sys.Dev && a->sys.Ino == b->sys.Ino;
 }
 
 }  // namespace gopp::os

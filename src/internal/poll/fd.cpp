@@ -2,6 +2,7 @@
 
 #include "../../runtime/runtime.hpp"
 #include "../../runtime/uring.hpp"
+#include "../../syscall/internal.hpp"
 
 #include <gopp/io.hpp>
 #include <gopp/os.hpp>
@@ -61,49 +62,6 @@ long blockingRw(bool useUring, bool write, int fd, void* p, std::size_t n, int64
 }
 
 }  // namespace
-
-void statFromStatx(const struct statx& x, struct stat* st) noexcept {
-    *st = {};
-    st->st_dev = makedev(x.stx_dev_major, x.stx_dev_minor);
-    st->st_ino = x.stx_ino;
-    st->st_mode = x.stx_mode;
-    st->st_nlink = x.stx_nlink;
-    st->st_uid = x.stx_uid;
-    st->st_gid = x.stx_gid;
-    st->st_rdev = makedev(x.stx_rdev_major, x.stx_rdev_minor);
-    st->st_size = static_cast<off_t>(x.stx_size);
-    st->st_blksize = static_cast<blksize_t>(x.stx_blksize);
-    st->st_blocks = static_cast<blkcnt_t>(x.stx_blocks);
-    st->st_atim = {x.stx_atime.tv_sec, x.stx_atime.tv_nsec};
-    st->st_mtim = {x.stx_mtime.tv_sec, x.stx_mtime.tv_nsec};
-    st->st_ctim = {x.stx_ctime.tv_sec, x.stx_ctime.tv_nsec};
-}
-
-int statat(int dirfd, const char* name, struct stat* st, int flags) noexcept {
-    if (!runtime::uringWorth(IORING_OP_STATX)) {
-        for (;;) {
-            int r, e;
-            {
-                runtime::blockingCall b;
-                r = ::fstatat(dirfd, name, st, flags);
-                e = errno;
-            }
-            if (r == 0) return 0;
-            if (e != EINTR) return e;
-        }
-    }
-    struct statx x;
-    for (;;) {
-        int r = runtime::uring([&](io_uring_sqe* sqe) {
-            io_uring_prep_statx(sqe, dirfd, name, flags, STATX_BASIC_STATS, &x);
-        });
-        if (r == 0) {
-            statFromStatx(x, st);
-            return 0;
-        }
-        if (r != -EINTR) return -r;
-    }
-}
 
 FD::~FD() {
     // Normally closed through Close; this handles a File that wasn't.
@@ -353,16 +311,16 @@ error FD::fcall(F&& f) {
     return r < 0 ? errnoError(e) : nullptr;
 }
 
-error FD::Fstat(struct stat* st) {
+error FD::Fstat(syscall::Stat_t* st) {
     if (error err = incref()) return err;
-    int e = statat(sysfd_, "", st, AT_EMPTY_PATH);
+    int e = syscall::detail::statat(sysfd_, "", st, AT_EMPTY_PATH);
     decref();
     return e ? errnoError(e) : nullptr;
 }
 
-error FD::Fstatat(const char* name, struct stat* st, int flags) {
+error FD::Fstatat(const char* name, syscall::Stat_t* st, int flags) {
     if (error err = incref()) return err;
-    int e = statat(sysfd_, name, st, flags);
+    int e = syscall::detail::statat(sysfd_, name, st, flags);
     decref();
     return e ? errnoError(e) : nullptr;
 }

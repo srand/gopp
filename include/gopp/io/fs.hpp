@@ -105,7 +105,7 @@ struct FileInfo : public virtual object {
     virtual time::Time ModTime() const = 0;
     virtual bool IsDir() const { return Mode().IsDir(); }
     // The underlying data, or nullptr: for the os package's FileInfos, a
-    // pointer to the struct stat that it was made from.
+    // pointer to the syscall::Stat_t that it was made from, as in Go.
     virtual const void* Sys() const { return nullptr; }
 };
 

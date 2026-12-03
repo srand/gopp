@@ -155,9 +155,9 @@ namespace {
 void checkUidGid(std::string_view path, int uid, int gid) {
     auto [dir, err] = os::Lstat(path);
     ASSERT_FALSE(err) << "Lstat " << path << " (looking for uid/gid " << uid << "/" << gid << "): " << err;
-    auto* sys = static_cast<const struct stat*>(dir->Sys());
-    EXPECT_EQ(static_cast<int>(sys->st_uid), uid) << "Lstat " << path;
-    EXPECT_EQ(static_cast<int>(sys->st_gid), gid) << "Lstat " << path;
+    auto* sys = static_cast<const syscall::Stat_t*>(dir->Sys());
+    EXPECT_EQ(static_cast<int>(sys->Uid), uid) << "Lstat " << path;
+    EXPECT_EQ(static_cast<int>(sys->Gid), gid) << "Lstat " << path;
 }
 
 std::vector<int> getgroups() {
@@ -181,8 +181,8 @@ TEST(GoOs, Chown) {
     // First try our current group.
     int gid = static_cast<int>(::getgid());
     ASSERT_FALSE(os::Chown(f->Name().view(), -1, gid));
-    auto* sys = static_cast<const struct stat*>(dir->Sys());
-    int uid = static_cast<int>(sys->st_uid);
+    auto* sys = static_cast<const syscall::Stat_t*>(dir->Sys());
+    int uid = static_cast<int>(sys->Uid);
     checkUidGid(f->Name().view(), uid, gid);
 
     // Then try all the auxiliary groups.
@@ -201,8 +201,8 @@ TEST(GoOs, FileChown) {
     ASSERT_FALSE(err) << err;
     int gid = static_cast<int>(::getgid());
     ASSERT_FALSE(f->Chown(-1, gid));
-    auto* sys = static_cast<const struct stat*>(dir->Sys());
-    int uid = static_cast<int>(sys->st_uid);
+    auto* sys = static_cast<const syscall::Stat_t*>(dir->Sys());
+    int uid = static_cast<int>(sys->Uid);
     checkUidGid(f->Name().view(), uid, gid);
     for (int g : getgroups()) {
         ASSERT_FALSE(f->Chown(-1, g)) << "fchown -1 " << g;
@@ -224,14 +224,14 @@ TEST(GoOs, Lchown) {
         os::Remove(linkname);
         FAIL() << "lchown " << linkname << " -1 " << gid << ": " << lerr;
     }
-    auto* sys = static_cast<const struct stat*>(dir->Sys());
-    int uid = static_cast<int>(sys->st_uid);
+    auto* sys = static_cast<const syscall::Stat_t*>(dir->Sys());
+    int uid = static_cast<int>(sys->Uid);
     checkUidGid(linkname, uid, gid);
     for (int g : getgroups()) {
         EXPECT_FALSE(os::Lchown(linkname, -1, g)) << "lchown -1 " << g;
         checkUidGid(linkname, uid, g);
         // Check that link target's gid is unchanged.
-        checkUidGid(f->Name().view(), uid, static_cast<int>(sys->st_gid));
+        checkUidGid(f->Name().view(), uid, static_cast<int>(sys->Gid));
         EXPECT_FALSE(os::Lchown(linkname, -1, gid));
     }
     os::Remove(linkname);

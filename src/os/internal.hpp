@@ -77,13 +77,14 @@ public:
     FileMode Mode() const override { return mode; }
     time::Time ModTime() const override { return modTime; }
     bool IsDir() const override { return mode.IsDir(); }
+    // Go's Sys() any: a *syscall.Stat_t.
     const void* Sys() const override { return &sys; }
 
     string name;
     int64 size = 0;
     FileMode mode;
     time::Time modTime;
-    struct stat sys{};
+    syscall::Stat_t sys{};
 };
 
 // Go's fillFileStatFromSys: fills fs from fs->sys; the name is name's base.

@@ -1,6 +1,7 @@
 // os.Root, ported from Go 1.27.3's os/root.go, root_openat.go and
 // root_unix.go.
 #include "internal.hpp"
+#include "../syscall/internal.hpp"
 
 #include <gopp/io.hpp>
 
@@ -112,7 +113,7 @@ error checkSymlink(int parent, const std::string& name, error origError) {
 
 std::pair<ptr<FileInfo>, error> lstatatWithName(int parent, std::string_view origName, const std::string& name) {
     auto fs = make_ptr<detail::fileStat>();
-    if (int e = detail::sys([&] { return ::fstatat(parent, name.c_str(), &fs->sys, AT_SYMLINK_NOFOLLOW); })) {
+    if (int e = syscall::detail::statat(parent, name.c_str(), &fs->sys, AT_SYMLINK_NOFOLLOW)) {
         return {nullptr, errnoError(e)};
     }
     detail::fillFileStat(*fs, origName);
@@ -434,7 +435,7 @@ std::pair<T, error> doInRoot(detail::rootImpl& root, std::string_view name, unsi
 
 ptr<Root> newRoot(int fd, string name, error* err) {
     detail::fileStat fs;
-    int e = detail::sys([&] { return ::fstat(fd, &fs.sys); });
+    int e = syscall::detail::statat(fd, "", &fs.sys, AT_EMPTY_PATH);
     detail::fillFileStat(fs, name.view());
     if (e == 0 && !fs.IsDir()) {
         ::close(fd);
