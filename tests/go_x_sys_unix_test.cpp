@@ -12,8 +12,9 @@
 // Pselect, Openat2, ...), and those of other systems.
 //
 // Then go++'s own tests: Prctl, Setns, CloseRange, the pidfd calls,
-// Fadvise, the terminal ioctls, and seccomp filters and user notification
-// (in helper processes, as they last for the life of a process).
+// Fadvise, inotify, the terminal ioctls, and seccomp filters and user
+// notification (in helper processes, as they last for the life of a
+// process).
 #include "go_helper.hpp"
 #include "go_os_test_util.hpp"
 
@@ -725,6 +726,73 @@ TEST(XSysUnix, FadvisePrlimitFcntl) {
     auto [fl, err] = unix::FcntlInt(uintptr(fd), unix::F_GETFD_, 0);
     ASSERT_FALSE(err) << err;
     EXPECT_NE(fl & unix::FD_CLOEXEC_, 0) << "os makes its descriptors close-on-exec";
+}
+
+// go++: inotify reports reads, writes and a removed watch; reads through
+// io_uring too, as os's are where its fiber has others to run.
+TEST(XSysUnix, Inotify) {
+    InTempDir tmp;
+    touch("watched");
+    auto [in, err] = unix::InotifyInit1(unix::IN_CLOEXEC_ | unix::IN_NONBLOCK_);
+    ASSERT_FALSE(err) << err;
+    // The events read so far, by mask, and the watch descriptors they name.
+    auto events = [fd = in] {
+        std::vector<unix::InotifyEvent> out;
+        std::array<byte, 4096> buf;
+        for (;;) {
+            auto [n, rerr] = unix::Read(fd, buf);
+            if (rerr == unix::EAGAIN_) return out;
+            if (rerr) {
+                ADD_FAILURE() << rerr;
+                return out;
+            }
+            for (int k = 0; k + unix::SizeofInotifyEvent <= n;) {
+                unix::InotifyEvent e;
+                std::memcpy(&e, buf.data() + k, sizeof e);
+                out.push_back(e);
+                k += unix::SizeofInotifyEvent + int(e.Len);
+            }
+        }
+    };
+    auto [wd, werr] = unix::InotifyAddWatch(in, "watched", unix::IN_ACCESS_ | unix::IN_MODIFY_);
+    ASSERT_FALSE(werr) << werr;
+    auto [again, aerr] = unix::InotifyAddWatch(in, "watched", unix::IN_ACCESS_ | unix::IN_MODIFY_);
+    ASSERT_FALSE(aerr) << aerr;
+    EXPECT_EQ(again, wd) << "the same file has the same watch";
+    EXPECT_TRUE(events().empty());
+
+    ASSERT_FALSE(os::WriteFile("watched", std::string_view("hello"), 0644));
+    auto written = events();
+    ASSERT_FALSE(written.empty());
+    EXPECT_EQ(written[0].Wd, wd);
+    EXPECT_NE(written[0].Mask & unix::IN_MODIFY_, 0u);
+
+    // Read by another fiber's os::ReadFile, while this one waits for it.
+    auto done = make_chan<std::string>();
+    go([done] {
+        auto [data, rerr] = os::ReadFile("watched");
+        done.send(rerr ? std::string() : std::string(asStringView(data)));
+    });
+    EXPECT_EQ(done.recv(), "hello");
+    bool accessed = false;
+    for (const auto& e : events()) accessed = accessed || (e.Wd == wd && (e.Mask & unix::IN_ACCESS_));
+    EXPECT_TRUE(accessed) << "a read is an IN_ACCESS";
+
+    auto [r, rmerr] = unix::InotifyRmWatch(in, uint32(wd));
+    EXPECT_FALSE(rmerr) << rmerr;
+    EXPECT_EQ(r, 0);
+    auto removed = events();
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_NE(removed[0].Mask & unix::IN_IGNORED_, 0u);
+    EXPECT_EQ(unix::InotifyRmWatch(in, uint32(wd)).second, unix::EINVAL_);
+
+    EXPECT_EQ(unix::InotifyAddWatch(in, "missing", unix::IN_ACCESS_).second, unix::ENOENT_);
+    EXPECT_FALSE(unix::Close(in));
+
+    auto [plain, perr] = unix::InotifyInit();
+    ASSERT_FALSE(perr) << perr;
+    EXPECT_GE(plain, 0);
+    EXPECT_FALSE(unix::Close(plain));
 }
 
 // go++: CloseRange marks descriptors close-on-exec, or closes them.
