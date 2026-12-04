@@ -17,13 +17,13 @@
 
 namespace gopp::zstd {
 
-const error ErrMagicMismatch = errors::New("invalid input: magic number mismatch");
-const error ErrWindowSizeExceeded = errors::New("window size exceeded");
-const error ErrDecoderSizeExceeded = errors::New("decompressed size exceeds configured limit");
-const error ErrCRCMismatch = errors::New("CRC check failed");
-const error ErrDecoderClosed = errors::New("decoder used after Close");
-const error ErrEncoderClosed = errors::New("encoder used after Close");
-const error ErrDecoderNilInput = errors::New("nil input provided as reader");
+const error ErrMagicMismatch = errors::detail::forever(errors::New("invalid input: magic number mismatch"));
+const error ErrWindowSizeExceeded = errors::detail::forever(errors::New("window size exceeded"));
+const error ErrDecoderSizeExceeded = errors::detail::forever(errors::New("decompressed size exceeds configured limit"));
+const error ErrCRCMismatch = errors::detail::forever(errors::New("CRC check failed"));
+const error ErrDecoderClosed = errors::detail::forever(errors::New("decoder used after Close"));
+const error ErrEncoderClosed = errors::detail::forever(errors::New("encoder used after Close"));
+const error ErrDecoderNilInput = errors::detail::forever(errors::New("nil input provided as reader"));
 
 namespace {
 

@@ -9,7 +9,7 @@
 
 namespace gopp::pflag {
 
-const gopp::error ErrHelp = errors::New("pflag: help requested");
+const gopp::error ErrHelp = gopp::errors::detail::forever(errors::New("pflag: help requested"));
 
 namespace {
 

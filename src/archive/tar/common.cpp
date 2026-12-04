@@ -19,15 +19,15 @@
 
 namespace gopp::tar {
 
-const error ErrHeader = errors::New("archive/tar: invalid tar header");
-const error ErrWriteTooLong = errors::New("archive/tar: write too long");
-const error ErrFieldTooLong = errors::New("archive/tar: header field too long");
-const error ErrWriteAfterClose = errors::New("archive/tar: write after close");
-const error ErrInsecurePath = errors::New("archive/tar: insecure file path");
-const error errMissData = errors::New("archive/tar: sparse file references non-existent data");
-const error errUnrefData = errors::New("archive/tar: sparse file contains unreferenced data");
-const error errWriteHole = errors::New("archive/tar: write non-NUL byte in sparse hole");
-const error errSparseTooLong = errors::New("archive/tar: sparse map too long");
+const error ErrHeader = errors::detail::forever(errors::New("archive/tar: invalid tar header"));
+const error ErrWriteTooLong = errors::detail::forever(errors::New("archive/tar: write too long"));
+const error ErrFieldTooLong = errors::detail::forever(errors::New("archive/tar: header field too long"));
+const error ErrWriteAfterClose = errors::detail::forever(errors::New("archive/tar: write after close"));
+const error ErrInsecurePath = errors::detail::forever(errors::New("archive/tar: insecure file path"));
+const error errMissData = errors::detail::forever(errors::New("archive/tar: sparse file references non-existent data"));
+const error errUnrefData = errors::detail::forever(errors::New("archive/tar: sparse file contains unreferenced data"));
+const error errWriteHole = errors::detail::forever(errors::New("archive/tar: write non-NUL byte in sparse hole"));
+const error errSparseTooLong = errors::detail::forever(errors::New("archive/tar: sparse map too long"));
 
 string headerError::Error() const {
     constexpr std::string_view prefix = "archive/tar: cannot encode header";

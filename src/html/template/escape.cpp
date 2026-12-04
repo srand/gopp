@@ -921,7 +921,7 @@ context escapeTextNode(context c, parse::TextNode* n) {
 }
 
 const gopp::error& escapeOK() {
-    static const gopp::error err = errors::New("template escaped correctly");
+    static const gopp::error err = gopp::errors::detail::forever(errors::New("template escaped correctly"));
     return err;
 }
 

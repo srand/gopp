@@ -757,7 +757,7 @@ private:
 
 }  // namespace
 
-const gopp::error ErrHijacked = errors::New("http: connection has been hijacked");
+const gopp::error ErrHijacked = gopp::errors::detail::forever(errors::New("http: connection has been hijacked"));
 
 gopp::error ResponseController::Flush() {
     if (auto* c = dynamic_cast<internal::responseControl*>(&rw_)) return c->flushError();

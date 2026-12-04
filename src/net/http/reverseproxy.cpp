@@ -299,7 +299,7 @@ void ReverseProxy::handleUpgradeResponse(http::ResponseWriter& rw, http::Request
     // writing half of the other side. Done when both are done, or one
     // fails.
     auto errc = make_chan<gopp::error>(2);
-    static const gopp::error errCopyDone = errors::New("hijacked connection copy complete");
+    static const gopp::error errCopyDone = gopp::errors::detail::forever(errors::New("hijacked connection copy complete"));
     ptr<bufio::Reader> userReader = brw->Reader;  // with what the client sent after its request
     go([userReader, backBody, backConn, errc] {
         auto [_, err] = io::Copy(*backConn, *userReader);

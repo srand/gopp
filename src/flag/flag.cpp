@@ -12,14 +12,14 @@
 
 namespace gopp::flag {
 
-const gopp::error ErrHelp = errors::New("flag: help requested");
+const gopp::error ErrHelp = gopp::errors::detail::forever(errors::New("flag: help requested"));
 
 namespace {
 
 // errParse and errRange: the errors of a value that doesn't parse, or is
 // out of range for its type.
-const gopp::error errParse = errors::New("parse error");
-const gopp::error errRange = errors::New("value out of range");
+const gopp::error errParse = gopp::errors::detail::forever(errors::New("parse error"));
+const gopp::error errRange = gopp::errors::detail::forever(errors::New("value out of range"));
 
 // Go's numError: strconv's errors, as errParse and errRange.
 gopp::error numError(const gopp::error& err) {

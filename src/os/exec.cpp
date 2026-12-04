@@ -33,12 +33,12 @@
 
 namespace gopp::os {
 
-const error ErrProcessDone = errors::New("os: process already finished");
-const error ErrNoHandle = errors::New("os: process handle unavailable");
+const error ErrProcessDone = errors::detail::forever(errors::New("os: process already finished"));
+const error ErrNoHandle = errors::detail::forever(errors::New("os: process handle unavailable"));
 
 namespace {
 
-const error errProcessReleased = errors::New("os: process already released");
+const error errProcessReleased = errors::detail::forever(errors::New("os: process already released"));
 
 // Special values of Process::Pid.
 constexpr int pidUnset = 0;

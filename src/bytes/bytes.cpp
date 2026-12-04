@@ -43,8 +43,8 @@ slice<byte> orCopy(std::span<const byte> s, const std::optional<std::string>& r)
     return r ? copyOf(*r) : slice<byte>::of(s);
 }
 
-const error errNegativeRead = errors::New("bytes.Buffer: reader returned negative count from Read");
-const error errUnreadByte = errors::New("bytes.Buffer: UnreadByte: previous operation was not a successful read");
+const error errNegativeRead = errors::detail::forever(errors::New("bytes.Buffer: reader returned negative count from Read"));
+const error errUnreadByte = errors::detail::forever(errors::New("bytes.Buffer: UnreadByte: previous operation was not a successful read"));
 
 constexpr std::size_t smallBufferSize = 64;
 
@@ -289,7 +289,7 @@ slice<byte> Clone(const slice<byte>& b) {
 
 // Buffer.
 
-const error ErrTooLarge = errors::New("bytes.Buffer: too large");
+const error ErrTooLarge = errors::detail::forever(errors::New("bytes.Buffer: too large"));
 
 std::pair<slice<byte>, error> Buffer::Peek(isize n) const {
     if (Len() < n) return {buf_.Sub(off_), io::EOF_};

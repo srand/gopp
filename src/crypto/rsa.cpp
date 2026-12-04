@@ -11,7 +11,7 @@
 
 namespace gopp::rsa {
 
-const error ErrVerification = errors::New("crypto/rsa: verification error");
+const error ErrVerification = errors::detail::forever(errors::New("crypto/rsa: verification error"));
 
 namespace {
 

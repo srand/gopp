@@ -18,7 +18,7 @@
 
 namespace gopp::multipart {
 
-const error ErrMessageTooLarge = errors::New("multipart: message too large");
+const error ErrMessageTooLarge = errors::detail::forever(errors::New("multipart: message too large"));
 
 namespace {
 

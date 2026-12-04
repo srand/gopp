@@ -31,8 +31,8 @@ bool underlyingErrorIs(const error& err, const error& target) noexcept {
 
 }  // namespace
 
-const error ErrNoDeadline = errors::New("file type does not support deadline");
-const error ErrDeadlineExceeded = error(make_ptr<timeoutError>());
+const error ErrNoDeadline = errors::detail::forever(errors::New("file type does not support deadline"));
+const error ErrDeadlineExceeded = errors::detail::forever(error(make_ptr<timeoutError>()));
 
 string LinkError::Error() const {
     std::string s(Op.view());

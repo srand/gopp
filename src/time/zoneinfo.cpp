@@ -469,7 +469,7 @@ namespace {
 
 constexpr std::size_t maxFileSize = 10 << 20;
 
-const error errBadData = errors::New("malformed time zone information");
+const error errBadData = errors::detail::forever(errors::New("malformed time zone information"));
 
 // Go's dataIO: a reader of big-endian values.
 struct dataIO {
@@ -964,7 +964,7 @@ void initLocal() {
 
 bool containsDotDot(std::string_view s) { return s.find("..") != s.npos; }
 
-const error errLocation = errors::New("time: invalid location name");
+const error errLocation = errors::detail::forever(errors::New("time: invalid location name"));
 
 }  // namespace
 
@@ -1044,7 +1044,7 @@ std::tuple<Rule, std::string, bool> TzsetRule(std::string_view s) {
     return {Rule{r.kind, r.day, r.week, r.mon, r.time}, std::string(rest), ok};
 }
 
-const error ErrLocation = errLocation;
+const error ErrLocation = errors::detail::forever(errLocation);
 
 std::pair<std::string, error> ReadFile(const std::string& name) {
     auto r = readFile(name);

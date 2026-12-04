@@ -23,7 +23,7 @@ static_assert(O_RDONLY_ == O_RDONLY && O_WRONLY_ == O_WRONLY && O_RDWR_ == O_RDW
 
 namespace {
 
-const error errWriteAtInAppendMode = errors::New("os: invalid use of WriteAt on file opened with O_APPEND");
+const error errWriteAtInAppendMode = errors::detail::forever(errors::New("os: invalid use of WriteAt on file opened with O_APPEND"));
 
 using detail::syscallMode;
 

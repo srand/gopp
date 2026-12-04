@@ -19,11 +19,11 @@ enum : int {
     errCodeRecursionDepth = -6,
 };
 
-const error errFieldNumber = errors::New("invalid field number");
-const error errOverflow = errors::New("variable length integer overflow");
-const error errReserved = errors::New("cannot parse reserved wire type");
-const error errEndGroup = errors::New("mismatching end group marker");
-const error errParse = errors::New("parse error");
+const error errFieldNumber = errors::detail::forever(errors::New("invalid field number"));
+const error errOverflow = errors::detail::forever(errors::New("variable length integer overflow"));
+const error errReserved = errors::detail::forever(errors::New("cannot parse reserved wire type"));
+const error errEndGroup = errors::detail::forever(errors::New("mismatching end group marker"));
+const error errParse = errors::detail::forever(errors::New("parse error"));
 
 int consumeFieldValueD(Number num, Type typ, std::span<const byte> b, int depth) {
     switch (typ) {

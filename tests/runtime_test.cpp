@@ -1,4 +1,6 @@
 #include <gopp/chan.hpp>
+#include <gopp/errors.hpp>
+#include <gopp/net.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/time.hpp>
@@ -416,4 +418,60 @@ TEST(Runtime, PreemptOffSwitch) {
                            {"GOPP_TEST_PREEMPT_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
     ASSERT_TRUE(WIFEXITED(status)) << status;
     EXPECT_EQ(WEXITSTATUS(status), 0) << "the fiber was preempted with asyncpreemptoff=1";
+}
+
+namespace {
+
+// Set by ExitWhileFibersUsePackageErrors: the process's last destructors
+// take 200 ms, as mimalloc's may when it gives its memory back, after the
+// destructors of static objects. A fiber that crashes under the exit then
+// reports it, and the process exits with 2, before the main thread ends it
+// with exit's code, which would hide the crash.
+std::atomic<bool> slowExit{false};
+
+[[gnu::destructor]] void exitSlowly() {
+    if (!slowExit.load()) return;
+    auto end = runtime::nanotime() + 200'000'000;
+    while (runtime::nanotime() < end) {
+    }
+}
+
+// Exits while two fibers get net::ErrClosed from a closed listener and
+// check it and its message: Error() calls into ErrClosed's object, a pure
+// virtual call once the object is destroyed.
+[[noreturn]] void exitWhileFibersUseErrClosed() {
+    slowExit = true;
+    auto [ln, err] = net::Listen("tcp", "127.0.0.1:0");
+    if (err) std::_Exit(3);
+    ln->Close();
+    auto started = make_chan<bool>(2);
+    for (int i = 0; i < 2; ++i) {
+        go([ln, started] {
+            for (bool first = true;; first = false) {
+                auto [c, aerr] = ln->Accept();
+                if (!errors::Is(aerr, net::ErrClosed) ||
+                    !aerr.Error().view().ends_with("use of closed network connection"))
+                    std::_Exit(4);
+                if (first) started.send(true);
+            }
+        });
+    }
+    for (int i = 0; i < 2; ++i) started.recv();
+    std::exit(0);
+}
+
+}  // namespace
+
+// A program that exits while fibers still run: exit runs the destructors of
+// static objects under them, as Ms keep running while the process exits.
+// Package-level errors outlive it: fibers that get net::ErrClosed then wrap
+// it, compare with it, print it and free their copies (a use after free of
+// its object, in a closed connection's destructor, at the exit of Jolt's
+// test program; there, the same check crashed every run without
+// errors::detail::forever).
+TEST(Runtime, ExitWhileFibersUsePackageErrors) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    for (int k = 0; k < 10; ++k) {
+        EXPECT_EXIT(exitWhileFibersUseErrClosed(), testing::ExitedWithCode(0), "");
+    }
 }

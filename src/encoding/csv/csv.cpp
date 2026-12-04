@@ -10,7 +10,7 @@ namespace gopp::csv {
 
 namespace {
 
-const error errInvalidDelim = errors::New("csv: invalid field or comment delimiter");
+const error errInvalidDelim = errors::detail::forever(errors::New("csv: invalid field or comment delimiter"));
 
 string errText(const error& err) { return err ? err->Error() : string::fromStatic("<nil>"); }
 
@@ -30,10 +30,10 @@ std::string encodeRune(rune r) {
 
 }  // namespace
 
-const error ErrBareQuote = errors::New("bare \" in non-quoted-field");
-const error ErrQuote = errors::New("extraneous or missing \" in quoted-field");
-const error ErrFieldCount = errors::New("wrong number of fields");
-const error ErrTrailingComma = errors::New("extra delimiter at end of line");
+const error ErrBareQuote = errors::detail::forever(errors::New("bare \" in non-quoted-field"));
+const error ErrQuote = errors::detail::forever(errors::New("extraneous or missing \" in quoted-field"));
+const error ErrFieldCount = errors::detail::forever(errors::New("wrong number of fields"));
+const error ErrTrailingComma = errors::detail::forever(errors::New("extra delimiter at end of line"));
 
 string ParseError::Error() const {
     if (Err == ErrFieldCount) return std::format("record on line {}: {}", Line, errText(Err).view());

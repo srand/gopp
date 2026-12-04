@@ -15,7 +15,7 @@ string CorruptInputError::Error() const { return fmt::Sprint("flate: corrupt inp
 
 namespace {
 
-const error errWriterClosed = errors::New("flate: closed writer");
+const error errWriterClosed = errors::detail::forever(errors::New("flate: closed writer"));
 
 // The decompressor: inflate fed from the buffer of a bufio::Reader, which
 // it consumes only as far as the stream goes.

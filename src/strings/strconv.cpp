@@ -11,8 +11,8 @@
 
 namespace gopp::strconv {
 
-const error ErrRange = errors::New("value out of range");
-const error ErrSyntax = errors::New("invalid syntax");
+const error ErrRange = errors::detail::forever(errors::New("value out of range"));
+const error ErrSyntax = errors::detail::forever(errors::New("invalid syntax"));
 
 string NumError::Error() const { return "strconv." + Func + ": parsing " + Quote(Num) + ": " + Err.Error(); }
 

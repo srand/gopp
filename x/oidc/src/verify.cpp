@@ -35,7 +35,7 @@ struct audience {
 
 // The bound of a jsonTime: 2^62 seconds either way.
 constexpr int64 maxUnix = int64(1) << 62;
-const error errTimeRange = errors::New("oidc: time out of range");
+const error errTimeRange = errors::detail::forever(errors::New("oidc: time out of range"));
 
 // jsonTime: a time in seconds since the epoch, a JSON number (or a string
 // of one, as Go's json.Number takes it). An integer is read as one; other

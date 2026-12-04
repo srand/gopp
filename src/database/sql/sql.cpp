@@ -32,9 +32,9 @@ std::map<std::string, ptr<driver::Driver>, std::less<>>& drivers() {
     return *m;
 }
 
-const error errDbClosed = errors::New("sql: database is closed");
-const error errRowsClosed = errors::New("sql: Rows are closed");
-const error errNoRowsAvailable = errors::New("sql: no Rows available");
+const error errDbClosed = errors::detail::forever(errors::New("sql: database is closed"));
+const error errRowsClosed = errors::detail::forever(errors::New("sql: Rows are closed"));
+const error errNoRowsAvailable = errors::detail::forever(errors::New("sql: no Rows available"));
 
 constexpr int defaultMaxIdleConns = 2;
 constexpr int maxBadConnRetries = 2;
@@ -189,9 +189,9 @@ std::vector<string> Drivers() {
     return names;  // the map is sorted
 }
 
-const error ErrNoRows = errors::New("sql: no rows in result set");
-const error ErrConnDone = errors::New("sql: connection is already closed");
-const error ErrTxDone = errors::New("sql: transaction has already been committed or rolled back");
+const error ErrNoRows = errors::detail::forever(errors::New("sql: no rows in result set"));
+const error ErrConnDone = errors::detail::forever(errors::New("sql: connection is already closed"));
+const error ErrTxDone = errors::detail::forever(errors::New("sql: transaction has already been committed or rolled back"));
 
 // ---------------------------------------------------------------------------
 // closingMutex

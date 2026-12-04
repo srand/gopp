@@ -48,8 +48,8 @@ constexpr byte flagComment = 1 << 4;
 
 }  // namespace
 
-const error ErrChecksum = errors::New("gzip: invalid checksum");
-const error ErrHeader = errors::New("gzip: invalid header");
+const error ErrChecksum = errors::detail::forever(errors::New("gzip: invalid checksum"));
+const error ErrHeader = errors::detail::forever(errors::New("gzip: invalid header"));
 
 // ---------------------------------------------------------------------------
 // Reader
@@ -434,9 +434,9 @@ private:
 
 }  // namespace
 
-const error ErrChecksum = errors::New("zlib: invalid checksum");
-const error ErrDictionary = errors::New("zlib: invalid dictionary");
-const error ErrHeader = errors::New("zlib: invalid header");
+const error ErrChecksum = errors::detail::forever(errors::New("zlib: invalid checksum"));
+const error ErrDictionary = errors::detail::forever(errors::New("zlib: invalid dictionary"));
+const error ErrHeader = errors::detail::forever(errors::New("zlib: invalid header"));
 
 std::pair<ptr<io::ReadCloser>, error> NewReader(ptr<io::Reader> r) { return NewReaderDict(std::move(r), {}); }
 

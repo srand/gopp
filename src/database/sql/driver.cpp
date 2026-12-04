@@ -8,9 +8,9 @@
 
 namespace gopp::sql::driver {
 
-const error ErrSkip = errors::New("driver: skip fast-path; continue as if unimplemented");
-const error ErrBadConn = errors::New("driver: bad connection");
-const error ErrRemoveArgument = errors::New("driver: remove argument from query");
+const error ErrSkip = errors::detail::forever(errors::New("driver: skip fast-path; continue as if unimplemented"));
+const error ErrBadConn = errors::detail::forever(errors::New("driver: bad connection"));
+const error ErrRemoveArgument = errors::detail::forever(errors::New("driver: remove argument from query"));
 
 std::string_view TypeName(const Value& v) noexcept {
     static constexpr std::string_view names[] = {"<nil>", "int64", "float64", "bool", "[]uint8", "string", "time.Time"};

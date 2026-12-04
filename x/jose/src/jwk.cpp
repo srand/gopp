@@ -15,8 +15,8 @@
 
 namespace gopp::jose {
 
-const error ErrUnsupportedKeyType = errors::New("go-jose/go-jose: unsupported key type/format");
-const error ErrUnsupportedEllipticCurve = errors::New("go-jose/go-jose: unsupported/unknown elliptic curve");
+const error ErrUnsupportedKeyType = errors::detail::forever(errors::New("go-jose/go-jose: unsupported key type/format"));
+const error ErrUnsupportedEllipticCurve = errors::detail::forever(errors::New("go-jose/go-jose: unsupported/unknown elliptic curve"));
 int MaxRSAModulusBits = 4096;
 
 namespace internal {

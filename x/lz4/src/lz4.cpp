@@ -16,18 +16,18 @@
 
 namespace gopp::lz4 {
 
-const error ErrInvalidSourceShortBuffer = errors::New("lz4: invalid source or destination buffer too short");
-const error ErrInvalidFrame = errors::New("lz4: bad magic number");
-const error ErrInvalidHeaderChecksum = errors::New("lz4: invalid header checksum");
-const error ErrInvalidBlockChecksum = errors::New("lz4: invalid block checksum");
-const error ErrInvalidFrameChecksum = errors::New("lz4: invalid frame checksum");
-const error ErrOptionInvalidCompressionLevel = errors::New("lz4: invalid compression level");
-const error ErrOptionClosedOrError = errors::New("lz4: cannot apply options on closed or in error object");
-const error ErrOptionInvalidBlockSize = errors::New("lz4: invalid block size");
-const error ErrOptionNotApplicable = errors::New("lz4: option not applicable");
-const error ErrWriterClosed = errors::New("lz4: writer closed");
-const error ErrInvalidContentSize = errors::New("lz4: content size mismatch");
-const error ErrInvalidFrameDescriptor = errors::New("lz4: invalid or unsupported frame descriptor");
+const error ErrInvalidSourceShortBuffer = errors::detail::forever(errors::New("lz4: invalid source or destination buffer too short"));
+const error ErrInvalidFrame = errors::detail::forever(errors::New("lz4: bad magic number"));
+const error ErrInvalidHeaderChecksum = errors::detail::forever(errors::New("lz4: invalid header checksum"));
+const error ErrInvalidBlockChecksum = errors::detail::forever(errors::New("lz4: invalid block checksum"));
+const error ErrInvalidFrameChecksum = errors::detail::forever(errors::New("lz4: invalid frame checksum"));
+const error ErrOptionInvalidCompressionLevel = errors::detail::forever(errors::New("lz4: invalid compression level"));
+const error ErrOptionClosedOrError = errors::detail::forever(errors::New("lz4: cannot apply options on closed or in error object"));
+const error ErrOptionInvalidBlockSize = errors::detail::forever(errors::New("lz4: invalid block size"));
+const error ErrOptionNotApplicable = errors::detail::forever(errors::New("lz4: option not applicable"));
+const error ErrWriterClosed = errors::detail::forever(errors::New("lz4: writer closed"));
+const error ErrInvalidContentSize = errors::detail::forever(errors::New("lz4: content size mismatch"));
+const error ErrInvalidFrameDescriptor = errors::detail::forever(errors::New("lz4: invalid or unsupported frame descriptor"));
 
 namespace {
 

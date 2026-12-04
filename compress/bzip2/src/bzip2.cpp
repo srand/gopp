@@ -110,7 +110,7 @@ private:
 
 bz_stream* stream(void* p) { return static_cast<bz_stream*>(p); }
 
-const error errClosed = errors::New("bzip2: write to a closed Writer");
+const error errClosed = errors::detail::forever(errors::New("bzip2: write to a closed Writer"));
 
 }  // namespace
 

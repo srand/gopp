@@ -8,8 +8,8 @@
 
 namespace gopp::fs {
 
-const error SkipDir = errors::New("skip this directory");
-const error SkipAll = errors::New("skip everything and stop the walk");
+const error SkipDir = errors::detail::forever(errors::New("skip this directory"));
+const error SkipAll = errors::detail::forever(errors::New("skip everything and stop the walk"));
 
 namespace {
 

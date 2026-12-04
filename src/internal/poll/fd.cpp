@@ -23,7 +23,7 @@
 
 namespace gopp::poll {
 
-const error ErrFileClosing = errors::New("use of closed file");
+const error ErrFileClosing = errors::detail::forever(errors::New("use of closed file"));
 
 namespace {
 

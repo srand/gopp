@@ -191,8 +191,8 @@ bool isNilValue(const Value& v) {
     }
 }
 
-const gopp::error errBadComparisonType = errors::New("invalid type for comparison");
-const gopp::error errNoComparison = errors::New("missing argument for comparison");
+const gopp::error errBadComparisonType = gopp::errors::detail::forever(errors::New("invalid type for comparison"));
+const gopp::error errNoComparison = gopp::errors::detail::forever(errors::New("missing argument for comparison"));
 
 std::pair<bool, gopp::error> eq(const Value& a1, std::span<const Value> a2) {
     Value arg1 = indirectInterface(a1);

@@ -166,7 +166,7 @@ struct Transport::impl {
 
 namespace {
 
-const gopp::error errMalformedResponse = errors::New("malformed HTTP response");
+const gopp::error errMalformedResponse = gopp::errors::detail::forever(errors::New("malformed HTTP response"));
 
 // The body of a response. Reading it to the end returns the connection to
 // the pool; closing it early closes the connection, as in Go. Close may
@@ -433,7 +433,7 @@ void Transport::CloseIdleConnections() { impl_->closeIdle(); }
 
 namespace {
 
-const gopp::error errReadOnClosedResBody = errors::New("http: read on closed response body");
+const gopp::error errReadOnClosedResBody = gopp::errors::detail::forever(errors::New("http: read on closed response body"));
 
 // Go's gzipReader: decompresses a response body lazily, on the first Read.
 // Close may come from another fiber while a Read waits for the body: it

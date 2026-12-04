@@ -10,15 +10,15 @@ namespace gopp::jose::jwt {
 
 const error ErrUnmarshalAudience =
     errors::New("go-jose/go-jose/jwt: expected string or array value to unmarshal to Audience");
-const error ErrUnmarshalNumericDate = errors::New("go-jose/go-jose/jwt: expected number value to unmarshal NumericDate");
+const error ErrUnmarshalNumericDate = errors::detail::forever(errors::New("go-jose/go-jose/jwt: expected number value to unmarshal NumericDate"));
 const error ErrInvalidClaims =
     errors::New("go-jose/go-jose/jwt: expected claims to be value convertible into JSON object");
-const error ErrInvalidIssuer = errors::New("go-jose/go-jose/jwt: validation failed, invalid issuer claim (iss)");
-const error ErrInvalidSubject = errors::New("go-jose/go-jose/jwt: validation failed, invalid subject claim (sub)");
-const error ErrInvalidAudience = errors::New("go-jose/go-jose/jwt: validation failed, invalid audience claim (aud)");
-const error ErrInvalidID = errors::New("go-jose/go-jose/jwt: validation failed, invalid ID claim (jti)");
-const error ErrNotValidYet = errors::New("go-jose/go-jose/jwt: validation failed, token not valid yet (nbf)");
-const error ErrExpired = errors::New("go-jose/go-jose/jwt: validation failed, token is expired (exp)");
+const error ErrInvalidIssuer = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, invalid issuer claim (iss)"));
+const error ErrInvalidSubject = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, invalid subject claim (sub)"));
+const error ErrInvalidAudience = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, invalid audience claim (aud)"));
+const error ErrInvalidID = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, invalid ID claim (jti)"));
+const error ErrNotValidYet = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, token not valid yet (nbf)"));
+const error ErrExpired = errors::detail::forever(errors::New("go-jose/go-jose/jwt: validation failed, token is expired (exp)"));
 const error ErrIssuedInTheFuture =
     errors::New("go-jose/go-jose/jwt: validation failed, token issued in the future (iat)");
 

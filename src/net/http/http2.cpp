@@ -25,8 +25,8 @@ void putU32(std::string& out, uint32 v) {
     out.append(b, 4);
 }
 
-const gopp::error errPseudoAfterRegular = errors::New("pseudo header field after regular");
-const gopp::error errMixPseudoHeaderTypes = errors::New("mix of request and response pseudo headers");
+const gopp::error errPseudoAfterRegular = gopp::errors::detail::forever(errors::New("pseudo header field after regular"));
+const gopp::error errMixPseudoHeaderTypes = gopp::errors::detail::forever(errors::New("mix of request and response pseudo headers"));
 
 gopp::error headerFieldNameError(std::string_view name) {
     return errors::New("invalid header field name " + strconv::Quote(name));
@@ -38,8 +38,8 @@ gopp::error headerFieldValueError(std::string_view name) {
 
 }  // namespace
 
-const gopp::error errFrameTooLarge = errors::New("http2: frame too large");
-const gopp::error errClosedPipeWrite = errors::New("write on closed buffer");
+const gopp::error errFrameTooLarge = gopp::errors::detail::forever(errors::New("http2: frame too large"));
+const gopp::error errClosedPipeWrite = gopp::errors::detail::forever(errors::New("write on closed buffer"));
 
 // ---------------------------------------------------------------------------
 // Names

@@ -12,7 +12,7 @@
 
 namespace gopp::pty {
 
-const error ErrUnsupported = errors::New("unsupported");
+const error ErrUnsupported = errors::detail::forever(errors::New("unsupported"));
 
 namespace {
 

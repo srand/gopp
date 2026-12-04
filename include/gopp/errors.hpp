@@ -81,6 +81,19 @@ bool Is(const error& err, const error& target) noexcept;
 namespace detail {
 // The first error in the tree at e, depth first, that match says yes to.
 const errorInterface* find(const errorInterface* e, bool (*match)(const errorInterface*, void*), void* ctx) noexcept;
+
+// A package-level error, Go's var ErrX = errors.New("..."), is made
+// through forever: e, with a reference that is never given back, so that
+// its object is never freed. The process runs the destructors of static
+// objects while it exits, the variable's among them, but fibers still run
+// then and return the error, wrap it and compare with it, as a Go
+// program's goroutines may until it ends: nothing is destroyed at a Go
+// program's exit. (The variable keeps its pointer after its destructor
+// ran: static storage isn't reused.)
+inline error forever(error e) noexcept {
+    if (e) e->addRef();
+    return e;
+}
 }  // namespace detail
 
 // errors.As: the first error in err's tree (its Unwrap chain, and the

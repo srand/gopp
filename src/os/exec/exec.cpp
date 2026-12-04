@@ -24,9 +24,9 @@
 
 namespace gopp::os::exec {
 
-const error ErrNotFound = errors::New("executable file not found in $PATH");
-const error ErrDot = errors::New("cannot run executable found relative to current directory");
-const error ErrWaitDelay = errors::New("exec: WaitDelay expired before I/O complete");
+const error ErrNotFound = errors::detail::forever(errors::New("executable file not found in $PATH"));
+const error ErrDot = errors::detail::forever(errors::New("cannot run executable found relative to current directory"));
+const error ErrWaitDelay = errors::detail::forever(errors::New("exec: WaitDelay expired before I/O complete"));
 
 string Error::message() const { return "exec: " + strconv::Quote(Name) + ": " + Err.Error(); }
 

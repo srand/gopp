@@ -13,7 +13,7 @@
 
 namespace gopp::textproto {
 
-const error errMessageTooLarge = errors::New("message too large");
+const error errMessageTooLarge = errors::detail::forever(errors::New("message too large"));
 
 namespace {
 

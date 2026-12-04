@@ -16,9 +16,9 @@ namespace gopp::oidc {
 
 namespace {
 
-const error errNoAtHash = errors::New("id token did not have an access token hash");
-const error errInvalidAtHash = errors::New("access token hash does not match value in ID token");
-const error errClaimsNotSetValue = errors::New("oidc: claims not set");
+const error errNoAtHash = errors::detail::forever(errors::New("id token did not have an access token hash"));
+const error errInvalidAtHash = errors::detail::forever(errors::New("access token hash does not match value in ID token"));
+const error errClaimsNotSetValue = errors::detail::forever(errors::New("oidc: claims not set"));
 
 // The context key of InsecureIssuerURLContext, and its value.
 const void* const issuerURLKey = &issuerURLKey;
