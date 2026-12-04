@@ -18,7 +18,7 @@ import threading
 import time
 
 from jolt import Alias, BooleanParameter, IntParameter, ListParameter, Parameter, Task, attributes, influence
-from jolt.pkgs import gcc, googletest, liburing, lz4, openssl, postgres, sqlite, ssl, zlib, zstd  # noqa: F401
+from jolt.pkgs import bzip2, gcc, googletest, liburing, lz4, openssl, postgres, sqlite, ssl, xz, zlib, zstd  # noqa: F401
 from jolt.plugins import cxx, golang, googletest, ninja
 from jolt.plugins.googletest import GTestRunner
 
@@ -383,6 +383,47 @@ class GoppLz4(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppXz(GoppProject, cxx.Library):
+    """
+    xz compression (<gopp/xz.hpp>), after ulikunitz/xz, over liblzma. A
+    library of its own, like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/xz"
+    requires = ["gopp", "xz"]
+    incpaths = ["x/xz/include", "x/xz/src"]
+    sources = [
+        "x/xz/include/gopp/*.hpp",
+        "x/xz/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/xz/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
+class GoppBzip2(GoppProject, cxx.Library):
+    """
+    compress/bzip2 (<gopp/compress/bzip2.hpp>), Go's bzip2 reader and a
+    writer, over libbz2. A library of its own, not part of gopp, so that
+    only the programs that use it link libbz2.
+    """
+    name = "gopp/compress/bzip2"
+    requires = ["gopp", "libbzip2"]
+    incpaths = ["compress/bzip2/include", "compress/bzip2/src"]
+    sources = [
+        "compress/bzip2/include/gopp/compress/*.hpp",
+        "compress/bzip2/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("compress/bzip2/include"):
+            artifact.collect("gopp/compress/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppOAuth2(GoppProject, cxx.Library):
     """
     An OAuth 2.0 client (<gopp/oauth2.hpp>) with PKCE and the device flow,
@@ -646,6 +687,8 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/x/vfs:coverage={coverage},leaks={leaks}",
                 "gopp/x/zstd:coverage={coverage},leaks={leaks}",
                 "gopp/x/lz4:coverage={coverage},leaks={leaks}",
+                "gopp/x/xz:coverage={coverage},leaks={leaks}",
+                "gopp/compress/bzip2:coverage={coverage},leaks={leaks}",
                 "gopp/x/sys:coverage={coverage},leaks={leaks}",
                 "gopp/x/term:coverage={coverage},leaks={leaks}",
                 "gopp/x/pty:coverage={coverage},leaks={leaks}", "google/test/main"]
