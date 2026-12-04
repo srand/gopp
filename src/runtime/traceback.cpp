@@ -59,6 +59,14 @@ int __glibcxx_backtrace_pcinfo(backtrace_state*, uintptr_t pc, goppBtFullCb, gop
 void __glibcxx_backtrace_syminfo(backtrace_state*, uintptr_t addr, goppBtSyminfoCb, goppBtErrorCb, void* data);
 int __gcclibcxx_demangle_callback(const char* mangled, void (*callback)(const char*, size_t, void*), void* opaque);
 
+// libgcc's lookup of the unwind table entry of pc (unwind-dw2-fde.h).
+struct goppDwarfEhBases {
+    void* tbase;
+    void* dbase;
+    void* func;
+};
+const void* _Unwind_Find_FDE(void* pc, goppDwarfEhBases* bases);
+
 _Unwind_Reason_Code gopp_fiber_personality(int version, _Unwind_Action actions, _Unwind_Exception_Class cls,
                                            _Unwind_Exception* ue, _Unwind_Context* ctx);
 }
@@ -203,9 +211,23 @@ _Unwind_Reason_Code unwindFrame(_Unwind_Context* ctx, void* arg) {
     return u->s->more ? _URC_END_OF_STACK : _URC_NO_REASON;
 }
 
-// Collects the calling thread's stack.
+// Whether the unwinder finds the unwind tables of the program's code. In a
+// static program crtbeginT.o registers them with libgcc, and libgcc (GCC 13
+// and later) drops them again in a destructor while the process exits:
+// _Unwind_Backtrace then aborts, rather than returning nothing. (A throw
+// then aborts too. --eh-frame-hdr doesn't help with musl: libgcc's lookup
+// through dl_iterate_phdr dereferences a null cache entry, as musl's static
+// dl_iterate_phdr reports no loads, dlpi_adds 0.)
+bool unwindTablesFound() noexcept {
+    goppDwarfEhBases bases;
+    return _Unwind_Find_FDE(reinterpret_cast<void*>(&unwindFrame), &bases) != nullptr;
+}
+
+// Collects the calling thread's stack; nothing if the unwind tables are
+// gone, and the callers walk frame pointers instead.
 void collectHere(stackPcs& s, skipTo kind, uintptr_t key) noexcept {
     s.clear();
+    if (!unwindTablesFound()) return;
     unwindState u{&s, kind, key, false};
     _Unwind_Backtrace(unwindFrame, &u);
 }
@@ -722,11 +744,15 @@ constinit stackPcs selfPcs;
 selfCtx collectSelf(skipTo kind, uintptr_t key, void* uc) noexcept {
     selfCtx c{getm(), currentG(), gettid(), false, &selfPcs};
     collectHere(selfPcs, kind, key);
-    if (selfPcs.n == 0 && uc && c.gp && !c.gp->isThread) {
-        // The unwinder didn't get through the signal frame: walk the
-        // fiber's frame pointers instead.
-        selfPcs.push(ucPc(uc), false);
-        collectFp(selfPcs, ucFp(uc), c.gp->stackLo, c.gp->stackHi);
+    if (selfPcs.n == 0 && c.gp && !c.gp->isThread) {
+        // The unwinder didn't get through the signal frame, or found no
+        // unwind tables: walk the fiber's frame pointers instead.
+        if (uc) {
+            selfPcs.push(ucPc(uc), false);
+            collectFp(selfPcs, ucFp(uc), c.gp->stackLo, c.gp->stackHi);
+        } else {
+            collectFp(selfPcs, reinterpret_cast<uintptr_t>(__builtin_frame_address(0)), c.gp->stackLo, c.gp->stackHi);
+        }
     }
     return c;
 }
@@ -881,6 +907,14 @@ void printFibers(const selfCtx& c, const tracebackSettings& t, bool all, int sel
 
 constinit std::atomic<pid_t> crashing{0};
 
+// An exception being reported whose message isn't in the report yet: it's
+// demangled on the crash stack, after the stack is collected.
+struct pendingExceptionT {
+    const std::type_info* type = nullptr;
+    const char* what = nullptr;
+};
+constinit pendingExceptionT pendingException;
+
 [[noreturn]] void die(const tracebackSettings& t) noexcept {
     out.flush();
     if (t.crash) {
@@ -904,6 +938,18 @@ void crashEnter(skipTo kind, uintptr_t key, void* uc) noexcept {
     pid_t none = 0;
     if (crashing.compare_exchange_strong(none, me)) return;
     if (none == me) {
+        // What the report has so far, the first crash's message at least,
+        // goes out before this one.
+        if (pendingException.type) {
+            out.put("panic: ");
+            out.put(pendingException.type->name());
+            if (pendingException.what) {
+                out.put(": ");
+                out.put(pendingException.what);
+            }
+            out.put('\n');
+        }
+        out.flush();
         static constexpr std::string_view msg = "\nfatal error: unexpected signal during traceback\n";
         [[maybe_unused]] ssize_t r = ::write(2, msg.data(), msg.size());
         die(gotraceback());
@@ -1004,15 +1050,13 @@ struct exceptionMessage {
     const char* what = nullptr;
 };
 
+// Without rethrowing it: a throw needs the unwind tables, which may be gone
+// (unwindTablesFound), and a throw that failed may be what's reported.
 exceptionMessage currentExceptionMessage() noexcept {
     exceptionMessage m;
     m.type = abi::__cxa_current_exception_type();
-    try {
-        throw;
-    } catch (const std::exception& e) {
-        m.what = e.what();
-    } catch (...) {
-    }
+    std::exception_ptr p = std::current_exception();
+    if (auto* e = std::exception_ptr_cast<std::exception>(p)) m.what = e->what();
     return m;
 }
 
@@ -1020,9 +1064,11 @@ exceptionMessage currentExceptionMessage() noexcept {
     crashEnter(skipTo::none, 0, nullptr);
     tracebackSettings t = gotraceback();
     exceptionMessage e = currentExceptionMessage();
+    pendingException = {e.type, e.what};
     selfCtx c = collectSelf(skipTo::none, 0, nullptr);
     c.skipThrow = true;
     onCrashStack([&] {
+        pendingException = {};
         out.put("panic: ");
         if (e.type) {
             // A type's mangled name, unlike a function's, has no "_Z".
@@ -1053,11 +1099,13 @@ exceptionMessage currentExceptionMessage() noexcept {
     uintptr_t fp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
     crashEnter(skipTo::cfa, fp, nullptr);
     tracebackSettings t = gotraceback();
+    // The message first: a second crash while the stacks are collected
+    // or printed still shows it (crashEnter).
+    out.put("panic: ");
+    out.put(msg);
+    out.put('\n');
     selfCtx c = collectSelf(skipTo::cfa, fp, nullptr);
     onCrashStack([&] {
-        out.put("panic: ");
-        out.put(msg);
-        out.put('\n');
         printFibers(c, t, false, t.level);
         die(t);
     });
@@ -1067,11 +1115,11 @@ exceptionMessage currentExceptionMessage() noexcept {
     uintptr_t fp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
     crashEnter(skipTo::cfa, fp, nullptr);
     tracebackSettings t = gotraceback();
+    out.put("fatal error: ");
+    out.put(msg);
+    out.put('\n');
     selfCtx c = collectSelf(skipTo::cfa, fp, nullptr);
     onCrashStack([&] {
-        out.put("fatal error: ");
-        out.put(msg);
-        out.put('\n');
         // The runtime's frames show for the thrower, as in Go's throw.
         printFibers(c, t, true, std::max(t.level, 2));
         die(t);
@@ -1082,13 +1130,15 @@ exceptionMessage currentExceptionMessage() noexcept {
     uintptr_t pc = ucPc(uc);
     crashEnter(skipTo::pc, pc, uc);
     tracebackSettings t = gotraceback();
-    selfCtx c = collectSelf(skipTo::pc, pc, uc);
-    onCrashStack([&] {
-        uintptr_t addr = reinterpret_cast<uintptr_t>(info->si_addr);
-        bool fault = sig == SIGSEGV || sig == SIGBUS;
-        bool all = true;
-        bool regs = false;
-        G* gp = c.gp;
+    // The message first: a second crash while the stacks are collected or
+    // printed still shows it (crashEnter).
+    uintptr_t addr = reinterpret_cast<uintptr_t>(info->si_addr);
+    bool fault = sig == SIGSEGV || sig == SIGBUS;
+    bool all = true;
+    bool regs = false;
+    {
+        G* gp = currentG();
+        M* m = getm();
         if (fault && gp && !gp->isThread && addr < gp->stackLo && addr + 65536 >= gp->stackLo) {
             out.put("runtime: fiber stack exceeds ");
             out.dec(gp->stackHi - gp->stackLo);
@@ -1118,15 +1168,18 @@ exceptionMessage currentExceptionMessage() noexcept {
             out.put(signalName(sig));
             out.put("\nPC=");
             out.hex(pc);
-            if (c.m) {
+            if (m) {
                 out.put(" m=");
-                out.dec(static_cast<uint64_t>(c.m->id));
+                out.dec(static_cast<uint64_t>(m->id));
             }
             out.put(" sigcode=");
             out.dec(static_cast<uint64_t>(static_cast<int64_t>(info->si_code)));
             out.put('\n');
             regs = true;
         }
+    }
+    selfCtx c = collectSelf(skipTo::pc, pc, uc);
+    onCrashStack([&] {
         printFibers(c, t, all, t.level);
         if (regs && t.level > 0) {
             out.put('\n');
