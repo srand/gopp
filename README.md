@@ -151,7 +151,7 @@ all park instead of blocking the thread.
 | `sys/unix`, `term`, `pty` | Linux's system calls beyond `syscall`, terminals and pseudo-terminals (libraries of their own, `gopp/x/sys`, `gopp/x/term` and `gopp/x/pty`; see [x/README.md](x/README.md)). `unix` is golang.org/x/sys/unix's (v0.49.0, `<gopp/sys/unix.hpp>`): `Statx`, `Fstatat`, `UtimesNanoAt`, `Renameat`, `Fadvise`, `InotifyInit1`/`InotifyAddWatch`/`InotifyRmWatch`, `CloseRange`, `FcntlInt`, `Poll`, `Prctl`/`PrctlRetInt`, `Setns`, `PidfdOpen`/`PidfdGetfd`, `Prlimit`, `SchedGetaffinity`/`SchedSetaffinity` with `CPUSet`, the ioctls of terminals and interfaces (`IoctlGetTermios`, `IoctlGetWinsize`, `IoctlIfreq` with `Ifreq`, ...), and seccomp: `SockFprog` filters, `SeccompSetModeFilter` and user notification (`SeccompNotif`, `IoctlSeccompNotifRecv`/`Send`), with syscall's calls under unix's names too. `term` is golang.org/x/term's (v0.41.0): `IsTerminal`, `MakeRaw`/`GetState`/`Restore`, `GetSize` and `ReadPassword`. `pty` is creack/pty's (v1.1.24): `Open`, `Start`/`StartWithSize`, `Setsize`/`Getsize`, with the pty on the poller |
 | `io`, `bufio`, `fmt`, `strconv`, `errors`, `path`, `flag` | The everyday packages, with `io`'s `Pipe` (parking fibers), `MultiReader`, `MultiWriter`, `TeeReader`, `SectionReader`, `OffsetWriter` and `RuneReader`/`RuneScanner` (`bufio::Reader` reads runes too), and `fmt` on `std::format` (`fmt::W(err)` is Go's `%w`; `errors::Join` and `errors::Is`/`As` see wrapped lists), and Go's whole `flag` (`flag::String`/`Int`/... and their Var forms, `Func`/`BoolFunc`, `TextVar`, custom `Value`s, `FlagSet` with `ErrorHandling`, `Visit`/`Lookup`/`Set`, and Go's usage output) |
 
-**Tested against Go's own tests.** 3099 unit tests, 2453 of them ported
+**Tested against Go's own tests.** 3100 unit tests, 2453 of them ported
 from Go: `net/http`'s routing and ServeMux tests, its trailer, `ResponseController` and hijacking tests, its HTTP/2 server, priority and server push tests,
 its file server tests (over HTTP/1.1, HTTPS and HTTP/2), its form, multipart request and `MaxBytesReader` tests, its Transport's gzip tests, `net/http/httputil`'s reverse proxy tests (with WebSocket proxying), `sync/atomic`'s tests, `container/heap`'s and `container/list`'s tests, `regexp`'s and `regexp/syntax`'s tests (with RE2's search tests and the AT&T POSIX tests), `mime`'s,
 `encoding/json`'s scanner, encoding and decoding tests, HPACK's RFC 7541
@@ -281,6 +281,14 @@ The interfaces are in `modules/`, one per header. In module mode
 - **Threads the runtime didn't start can join in.** The main thread, for
   example, can use channels, locks, timers and the network; it blocks the
   thread where a fiber would park.
+- **Returning from `main` destroys static objects under running fibers.**
+  A Go program ends when `main` returns, whatever its goroutines do;
+  returning from C++'s `main` calls `exit`, which runs the destructors of
+  static objects and the atexit handlers while fibers still run on other
+  threads, and a fiber that touches what they destroyed may crash. A
+  program whose fibers may still run ends `main` with `os::Exit(code)`,
+  which flushes C stdio and exits as Go does:
+  `int main() { os::Exit(run()); }`.
 - **Writing to a broken pipe returns EPIPE**, as in Go: the runtime handles
   SIGPIPE, except that a write to a broken standard output or error still
   ends the program with the signal, so `prog | head` exits quietly. A

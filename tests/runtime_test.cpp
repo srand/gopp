@@ -1,6 +1,7 @@
 #include <gopp/chan.hpp>
 #include <gopp/errors.hpp>
 #include <gopp/net.hpp>
+#include <gopp/os.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/time.hpp>
@@ -16,9 +17,11 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -460,6 +463,36 @@ std::atomic<bool> slowExit{false};
     std::exit(0);
 }
 
+// A static object whose destructor marks it destroyed.
+struct exitState {
+    std::atomic<bool> alive{true};
+    ~exitState() { alive = false; }
+};
+exitState exitStateObject;
+
+// Ends with os::Exit(5) while two fibers use exitStateObject, and throw if
+// they find it destroyed, after a buffered write to standard error and with
+// an atexit handler that would say it ran.
+[[noreturn]] void osExitWhileFibersRun() {
+    slowExit = true;
+    static char buf[256];
+    std::setvbuf(stderr, buf, _IOFBF, sizeof buf);
+    std::atexit([] { std::fputs("atexit ran\n", stderr); });
+    auto started = make_chan<bool>(2);
+    for (int i = 0; i < 2; ++i) {
+        go([started] {
+            started.send(true);
+            for (;;) {
+                if (!exitStateObject.alive.load()) throw std::logic_error("a static object was destroyed under a running fiber");
+                runtime::Gosched();
+            }
+        });
+    }
+    for (int i = 0; i < 2; ++i) started.recv();
+    std::fputs("flushed\n", stderr);
+    os::Exit(5);
+}
+
 }  // namespace
 
 // A program that exits while fibers still run: exit runs the destructors of
@@ -473,5 +506,18 @@ TEST(Runtime, ExitWhileFibersUsePackageErrors) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     for (int k = 0; k < 10; ++k) {
         EXPECT_EXIT(exitWhileFibersUseErrClosed(), testing::ExitedWithCode(0), "");
+    }
+}
+
+// os::Exit ends the program as Go's os.Exit, and a Go program's return from
+// main, do, while fibers still run: with its code, after flushing C stdio,
+// and without running atexit handlers or destroying static objects under
+// the fibers. Returning from C++'s main (or std::exit) destroys them while
+// the fibers run on other threads, so a fiber that touches them may crash:
+// programs whose fibers may still run end main with os::Exit.
+TEST(Runtime, OsExitWhileFibersRunDestroysNothing) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    for (int k = 0; k < 5; ++k) {
+        EXPECT_EXIT(osExitWhileFibersRun(), testing::ExitedWithCode(5), "^flushed\n$");
     }
 }
