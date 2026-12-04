@@ -400,6 +400,11 @@ std::pair<Certificate, gopp::error> LoadX509KeyPair(std::string_view certFile, s
 // Conn
 
 struct Conn::impl {
+    // The contexts of the connection's Config, which the SSL_CTX's callbacks
+    // use (alpnSelect, its NextProtos): the connection keeps them, as the
+    // SSL keeps the SSL_CTX, so that a Config freed before the handshake,
+    // with the server that accepted the connection, doesn't free them.
+    std::shared_ptr<detail::context> ctx;
     handshakeHooks hooks;
     SSL* ssl = nullptr;
     BIO* rbio = nullptr;  // network -> OpenSSL
@@ -419,7 +424,7 @@ struct Conn::impl {
     byte inbuf[16 * 1024 + 512];
 
     ~impl() {
-        if (ssl) SSL_free(ssl);  // frees the BIOs
+        if (ssl) SSL_free(ssl);  // frees the BIOs, before ctx
     }
 
     // Writes the pending output of the write BIO to the connection.
@@ -462,6 +467,7 @@ struct Conn::impl {
 Conn::Conn(ptr<net::Conn> conn, const Config& config, bool isClient) : conn_(std::move(conn)), impl_(std::make_unique<impl>()) {
     impl_->isClient = isClient;
     if (!config.ctx_) config.ctx_ = std::make_shared<detail::context>();
+    impl_->ctx = config.ctx_;
     std::string err;
     SSL_CTX* ctx = config.ctx_->get(config, isClient, err);
     if (!ctx) {

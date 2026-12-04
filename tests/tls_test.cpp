@@ -125,6 +125,44 @@ TEST(Tls, ALPN) {
     ln->Close();
 }
 
+// A connection keeps what its Config compiled: the Config may be gone, with
+// the server that accepted the connection, before the handshake, which
+// still chooses the protocol from its NextProtos (a use after free in
+// alpnSelect while Jolt's tests stopped their servers). Other configs made
+// after it take the memory it had, with protocols of their own.
+TEST(Tls, ConnOutlivesItsConfig) {
+    auto [ln, lerr] = net::Listen("tcp", "127.0.0.1:0");
+    ASSERT_FALSE(lerr) << lerr;
+    auto served = make_chan<error>(1);
+    go([ln, served] {
+        auto [raw, aerr] = ln->Accept();
+        if (aerr) {
+            served.send(aerr);
+            return;
+        }
+        ptr<tls::Conn> server;
+        {
+            tls::Config cfg = serverConfig({"h2"});
+            server = tls::Server(raw, cfg);
+        }
+        std::vector<ptr<tls::Conn>> others;
+        for (int i = 0; i < 64; i++) {
+            auto [x, y] = net::Pipe();
+            others.push_back(tls::Server(x, serverConfig({"zz"})));
+        }
+        error herr = server->Handshake();
+        if (!herr) io::Copy(*server, *server);
+        server->Close();
+        served.send(herr);
+    });
+    auto [c, err] = tls::Dial("tcp", ln->Addr()->String().view(), clientConfig({"h2"}));
+    ASSERT_FALSE(err) << err;
+    EXPECT_EQ(c->ConnectionState().NegotiatedProtocol, "h2");
+    c->Close();
+    EXPECT_FALSE(served.recv());
+    ln->Close();
+}
+
 TEST(Tls, Verification) {
     ptr<net::Listener> ln;
     string addr = echoServer(serverConfig(), ln);
