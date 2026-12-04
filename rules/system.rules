@@ -6,10 +6,14 @@ syslib openssl { libs = ["ssl", "crypto"] }
 
 syslib zlib { libs = ["z"] }
 
-# The codecs of x/zstd and x/lz4.
+# The codecs of x/zstd, x/lz4, x/xz and compress/bzip2.
 syslib zstd { libs = ["zstd"] }
 
 syslib lz4 { libs = ["lz4"] }
+
+syslib lzma { libs = ["lzma"] }
+
+syslib bzip2 { libs = ["bz2"] }
 
 # GCC's libbacktrace, which go++'s tracebacks symbolize with.
 syslib stdcxxexp { libs = ["stdc++exp"] }

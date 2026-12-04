@@ -6,7 +6,7 @@ go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 fra
 
 ## Build and test
 
-Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, libzstd, liblz4, googletest), so the host compiler doesn't matter. With `GOPP_TOOLCHAIN=host` in the environment, the `gcc` and `g++` on PATH are used instead of building GCC 16 (they must be GCC 16, for example a Nix shell's); projects that include go++'s `build.jolt` can set it. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
+Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, libzstd, liblz4, liblzma, libbz2, googletest), so the host compiler doesn't matter. With `GOPP_TOOLCHAIN=host` in the environment, the `gcc` and `g++` on PATH are used instead of building GCC 16 (they must be GCC 16, for example a Nix shell's); projects that include go++'s `build.jolt` can set it. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
 
 ```sh
 jolt build gopp                          # the library (libgopp.a + include/gopp/)
@@ -20,7 +20,7 @@ jolt build benchmark                     # go++ vs Go hello server; report/bench
 
 Outputs go to `artifacts/<task_name>/bin/` (`/` in a task name becomes `_`). After `jolt build gopp/tests` you can run the test binary directly, which is faster when you iterate: `artifacts/gopp_tests/bin/gopp_tests --gtest_filter='Suite.Name'`.
 
-Other libraries are separate Jolt tasks: `gopp/sqlite3`, `gopp/postgres`, `gopp/x/jose`, `gopp/x/oauth2`, `gopp/x/oidc`, `gopp/x/protobuf`, `gopp/x/grpc`, `gopp/x/pflag`, `gopp/x/cmd`, `gopp/x/vfs`, `gopp/x/zstd`, `gopp/x/lz4`, `gopp/x/sys`, `gopp/x/term`, `gopp/x/pty` (ports of non-standard Go libraries live in `x/`; see `x/README.md`). `gopp/tests` links all of them.
+Other libraries are separate Jolt tasks: `gopp/sqlite3`, `gopp/postgres`, `gopp/x/jose`, `gopp/x/oauth2`, `gopp/x/oidc`, `gopp/x/protobuf`, `gopp/x/grpc`, `gopp/x/pflag`, `gopp/x/cmd`, `gopp/x/vfs`, `gopp/x/zstd`, `gopp/x/lz4`, `gopp/x/xz`, `gopp/compress/bzip2`, `gopp/x/sys`, `gopp/x/term`, `gopp/x/pty` (ports of non-standard Go libraries live in `x/`; see `x/README.md`). `gopp/tests` links all of them.
 
 After you add a public header or change a header's `#include`s, regenerate the module interfaces with `python3 modules/generate.py` from the repo root.
 
@@ -36,7 +36,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
   - `uring.cpp`: per-thread io_uring for file calls
   - `timer.cpp`, `sema.cpp`, `stack.cpp`, `signal.cpp`
   - `traceback.cpp`: Go-style fiber stack dumps on crashes
-- `drivers/` (`sqlite3`, `postgres`) and `x/` (`jose`, `oauth2`, `oidc`) are separate libraries, each with its own `include/` and `src/`. A new one needs:
+- `drivers/` (`sqlite3`, `postgres`), `x/` (`jose`, `oauth2`, `oidc`, ...) and `compress/bzip2/` (Go's compress/bzip2 over libbz2, kept out of `gopp` so that only its users link libbz2) are separate libraries, each with its own `include/` and `src/`. A new one needs:
   - its own task in `build.jolt`, with a `publish` that collects its headers
   - an entry in the `Tests` task's `requires`, `incpaths` and `sources`
   - for `x/`, a row in `x/README.md`

@@ -126,6 +126,28 @@ task gopp.lz4 {
   export headers { incpaths = ["x/lz4/include"] }
 }
 
+# xz compression (x/xz), after ulikunitz/xz, over liblzma.
+task gopp.xz {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp, syslib.lzma]
+  cxx.sources = glob("x/xz/src/*.cpp")
+  cxx.headers = glob("x/xz/include/gopp/*.hpp")
+  export headers { incpaths = ["x/xz/include"] }
+}
+
+# compress/bzip2: Go's bzip2 reader and a writer, over libbz2. A library of
+# its own, not part of gopp, so that only the programs that use it link
+# libbz2.
+task gopp.bzip2 {
+  use rule.cxx.library
+  use preset.gopp.cxx
+  requires    = [gopp, syslib.bzip2]
+  cxx.sources = glob("compress/bzip2/src/*.cpp")
+  cxx.headers = glob("compress/bzip2/include/gopp/compress/*.hpp")
+  export headers { incpaths = ["compress/bzip2/include"] }
+}
+
 # protoc-gen-gopp, the protoc plugin that generates go++ messages and gRPC
 # services from .proto files.
 task gopp.protoc_gen_gopp {
@@ -136,8 +158,6 @@ task gopp.protoc_gen_gopp {
   cxx.sources = glob("x/protobuf/cmd/protoc-gen-gopp/*.cpp")
 }
 
-# gopp.zstd and gopp.lz4 aren't here: the Nix shell that builds Jolt has
-# no libzstd or liblz4 for them to link.
 task gopp.all {
-  requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.sys, gopp.term, gopp.pty, gopp.protoc_gen_gopp]
+  requires = [gopp, gopp.protobuf, gopp.grpc, gopp.pflag, gopp.cmd, gopp.sys, gopp.term, gopp.pty, gopp.zstd, gopp.lz4, gopp.xz, gopp.bzip2, gopp.protoc_gen_gopp]
 }
