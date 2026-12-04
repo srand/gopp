@@ -8,7 +8,7 @@ namespace gopp::vfs {
 
 namespace {
 
-const error errInvalidCharacter = errors::New("http: invalid character in file path");
+const error errInvalidCharacter = errors::detail::forever(errors::New("http: invalid character in file path"));
 
 // A vfs::File as an http::File (in Go, every afero.File is one).
 class httpFile final : public http::File {

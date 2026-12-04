@@ -36,15 +36,15 @@ struct temporaryError final : errorInterface {
 
 }  // namespace
 
-const error errNoSuchHost = make_ptr<notFoundError>("no such host");
-const error errUnknownPort = make_ptr<notFoundError>("unknown port");
-const error errLameReferral = errors::New("lame referral");
-const error errCannotUnmarshalDNSMessage = errors::New("cannot unmarshal DNS message");
-const error errCannotMarshalDNSMessage = errors::New("cannot marshal DNS message");
-const error errServerMisbehaving = errors::New("server misbehaving");
-const error errInvalidDNSResponse = errors::New("invalid DNS response");
-const error errNoAnswerFromDNSServer = errors::New("no answer from DNS server");
-const error errServerTemporarilyMisbehaving = make_ptr<temporaryError>("server misbehaving");
+const error errNoSuchHost = errors::detail::forever(make_ptr<notFoundError>("no such host"));
+const error errUnknownPort = errors::detail::forever(make_ptr<notFoundError>("unknown port"));
+const error errLameReferral = errors::detail::forever(errors::New("lame referral"));
+const error errCannotUnmarshalDNSMessage = errors::detail::forever(errors::New("cannot unmarshal DNS message"));
+const error errCannotMarshalDNSMessage = errors::detail::forever(errors::New("cannot marshal DNS message"));
+const error errServerMisbehaving = errors::detail::forever(errors::New("server misbehaving"));
+const error errInvalidDNSResponse = errors::detail::forever(errors::New("invalid DNS response"));
+const error errNoAnswerFromDNSServer = errors::detail::forever(errors::New("no answer from DNS server"));
+const error errServerTemporarilyMisbehaving = errors::detail::forever(make_ptr<temporaryError>("server misbehaving"));
 const char* const errMalformedDNSRecordsDetail = "DNS response contained records which contain invalid names";
 
 bool isTemporaryError(const error& err) {

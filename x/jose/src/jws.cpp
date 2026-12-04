@@ -13,13 +13,13 @@
 
 namespace gopp::jose {
 
-const error ErrCryptoFailure = errors::New("go-jose/go-jose: error in cryptographic primitive");
-const error ErrUnsupportedAlgorithm = errors::New("go-jose/go-jose: unknown/unsupported algorithm");
-const error ErrNotSupported = errors::New("go-jose/go-jose: compact serialization not supported for object");
-const error ErrUnprotectedNonce = errors::New("go-jose/go-jose: Nonce parameter included in unprotected header");
-const error ErrUnsupportedCriticalHeader = errors::New("go-jose/go-jose: unsupported critical header");
-const error ErrNotPublic = errors::New("go-jose/go-jose: public key was unexpectedly not public");
-const error ErrJWKSKidNotFound = errors::New("go-jose/go-jose: JWK with matching kid not found in JWK Set");
+const error ErrCryptoFailure = errors::detail::forever(errors::New("go-jose/go-jose: error in cryptographic primitive"));
+const error ErrUnsupportedAlgorithm = errors::detail::forever(errors::New("go-jose/go-jose: unknown/unsupported algorithm"));
+const error ErrNotSupported = errors::detail::forever(errors::New("go-jose/go-jose: compact serialization not supported for object"));
+const error ErrUnprotectedNonce = errors::detail::forever(errors::New("go-jose/go-jose: Nonce parameter included in unprotected header"));
+const error ErrUnsupportedCriticalHeader = errors::detail::forever(errors::New("go-jose/go-jose: unsupported critical header"));
+const error ErrNotPublic = errors::detail::forever(errors::New("go-jose/go-jose: public key was unexpectedly not public"));
+const error ErrJWKSKidNotFound = errors::detail::forever(errors::New("go-jose/go-jose: JWK with matching kid not found in JWK Set"));
 
 string ErrUnexpectedSignatureAlgorithm::Error() const {
     // Go's %q of the algorithm and of the list of them.
@@ -33,8 +33,8 @@ string ErrUnexpectedSignatureAlgorithm::Error() const {
 
 namespace internal {
 
-const error errEmptyInput = errors::New("go-jose/go-jose: empty input");
-const error errInvalidVerificationKey = errors::New("go-jose/go-jose: invalid verification key");
+const error errEmptyInput = errors::detail::forever(errors::New("go-jose/go-jose: empty input"));
+const error errInvalidVerificationKey = errors::detail::forever(errors::New("go-jose/go-jose: invalid verification key"));
 
 // ---------------------------------------------------------------------------
 // rawHeader

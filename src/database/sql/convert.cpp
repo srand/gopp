@@ -13,8 +13,8 @@ namespace gopp::sql {
 
 namespace detail {
 
-const error errNilPtr = errors::New("destination pointer is nil");
-const error errUint64HighBit = errors::New("uint64 values with high bit set are not supported");
+const error errNilPtr = errors::detail::forever(errors::New("destination pointer is nil"));
+const error errUint64HighBit = errors::detail::forever(errors::New("uint64 values with high bit set are not supported"));
 
 namespace {
 

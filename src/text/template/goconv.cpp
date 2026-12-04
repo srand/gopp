@@ -15,8 +15,8 @@ namespace gopp::text::tmpl::detail {
 
 namespace {
 
-const gopp::error errSyntax = errors::New("invalid syntax");
-const gopp::error errRange = errors::New("value out of range");
+const gopp::error errSyntax = gopp::errors::detail::forever(errors::New("invalid syntax"));
+const gopp::error errRange = gopp::errors::detail::forever(errors::New("value out of range"));
 
 gopp::error numError(std::string_view fn, std::string_view s, const gopp::error& e) {
     return errors::New("strconv." + string(fn) + ": parsing " + string(quote(s)) + ": " + e.Error());

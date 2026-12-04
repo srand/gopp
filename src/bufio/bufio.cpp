@@ -7,10 +7,10 @@
 
 namespace gopp::bufio {
 
-const error ErrBufferFull = errors::New("bufio: buffer full");
-const error ErrNegativeCount = errors::New("bufio: negative count");
-const error ErrInvalidUnreadByte = errors::New("bufio: invalid use of UnreadByte");
-const error ErrInvalidUnreadRune = errors::New("bufio: invalid use of UnreadRune");
+const error ErrBufferFull = errors::detail::forever(errors::New("bufio: buffer full"));
+const error ErrNegativeCount = errors::detail::forever(errors::New("bufio: negative count"));
+const error ErrInvalidUnreadByte = errors::detail::forever(errors::New("bufio: invalid use of UnreadByte"));
+const error ErrInvalidUnreadRune = errors::detail::forever(errors::New("bufio: invalid use of UnreadRune"));
 
 namespace {
 constexpr int maxConsecutiveEmptyReads = 100;

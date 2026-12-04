@@ -400,7 +400,7 @@ std::pair<ptr<driver::Rows>, error> conn::QueryContext(ptr<context::Context> ctx
 
 namespace {
 
-const error errConnClosed = errors::New("sqlite connection is already closed");
+const error errConnClosed = errors::detail::forever(errors::New("sqlite connection is already closed"));
 
 std::string trimSpace(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);

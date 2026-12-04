@@ -163,10 +163,10 @@ enum indexType { indexedTrue, indexedFalse, indexedNever };
 
 }  // namespace
 
-const gopp::error errNeedMore = errors::New("need more data");
-const gopp::error errVarintOverflow = decodingError("varint integer overflow");
-const gopp::error errStringLength = errors::New("hpack: string too long");
-const gopp::error errInvalidHuffman = errors::New("hpack: invalid Huffman-encoded data");
+const gopp::error errNeedMore = gopp::errors::detail::forever(errors::New("need more data"));
+const gopp::error errVarintOverflow = gopp::errors::detail::forever(decodingError("varint integer overflow"));
+const gopp::error errStringLength = gopp::errors::detail::forever(errors::New("hpack: string too long"));
+const gopp::error errInvalidHuffman = gopp::errors::detail::forever(errors::New("hpack: invalid Huffman-encoded data"));
 
 string HeaderField::String() const {
     return "header field " + strconv::Quote(name) + " = " + strconv::Quote(value) + (sensitive ? " (sensitive)" : "");

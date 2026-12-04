@@ -9,15 +9,15 @@
 
 namespace gopp::mime {
 
-const error ErrInvalidMediaParameter = errors::New("mime: invalid media parameter");
+const error ErrInvalidMediaParameter = errors::detail::forever(errors::New("mime: invalid media parameter"));
 
 namespace {
 
-const error errNoMediaType = errors::New("mime: no media type");
-const error errNoSlashAfterFirstToken = errors::New("mime: expected slash after first token");
-const error errNoTokenAfterSlash = errors::New("mime: expected token after slash");
-const error errUnexpectedContentAfterMediaSubtype = errors::New("mime: unexpected content after media subtype");
-const error errDuplicateParamName = errors::New("mime: duplicate parameter name");
+const error errNoMediaType = errors::detail::forever(errors::New("mime: no media type"));
+const error errNoSlashAfterFirstToken = errors::detail::forever(errors::New("mime: expected slash after first token"));
+const error errNoTokenAfterSlash = errors::detail::forever(errors::New("mime: expected token after slash"));
+const error errUnexpectedContentAfterMediaSubtype = errors::detail::forever(errors::New("mime: unexpected content after media subtype"));
+const error errDuplicateParamName = errors::detail::forever(errors::New("mime: duplicate parameter name"));
 
 // RFC 1521's tspecials.
 bool isTspecial(unsigned char c) noexcept {

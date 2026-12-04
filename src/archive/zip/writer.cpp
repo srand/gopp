@@ -9,8 +9,8 @@
 
 namespace gopp::zip {
 
-const error errLongName = errors::New("zip: FileHeader.Name too long");
-const error errLongExtra = errors::New("zip: FileHeader.Extra too long");
+const error errLongName = errors::detail::forever(errors::New("zip: FileHeader.Name too long"));
+const error errLongExtra = errors::detail::forever(errors::New("zip: FileHeader.Extra too long"));
 
 namespace {
 

@@ -51,7 +51,7 @@ struct rootImpl {
     bool closed = false;  // set when closed
 };
 
-const error errPathEscapes = errors::New("path escapes from parent");
+const error errPathEscapes = errors::detail::forever(errors::New("path escapes from parent"));
 
 }  // namespace detail
 

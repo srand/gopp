@@ -50,7 +50,7 @@ std::string lower(std::string_view s) {
     return r;
 }
 
-const error errStmtConnClosed = errors::New("sqlite statement with already closed database connection");
+const error errStmtConnClosed = errors::detail::forever(errors::New("sqlite statement with already closed database connection"));
 
 }  // namespace
 

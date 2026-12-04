@@ -7,12 +7,12 @@ namespace gopp::binary {
 namespace detail {
 
 error errBufferTooSmall() {
-    static const error err = errors::New("buffer too small");
+    static const error err = errors::detail::forever(errors::New("buffer too small"));
     return err;
 }
 
 error errOverflow() {
-    static const error err = errors::New("binary: varint overflows a 64-bit integer");
+    static const error err = errors::detail::forever(errors::New("binary: varint overflows a 64-bit integer"));
     return err;
 }
 

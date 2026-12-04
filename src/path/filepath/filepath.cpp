@@ -10,11 +10,11 @@
 
 namespace gopp::filepath {
 
-const error ErrBadPattern = errors::New("syntax error in pattern");
+const error ErrBadPattern = errors::detail::forever(errors::New("syntax error in pattern"));
 
 namespace {
 
-const error errInvalidPath = errors::New("invalid path");
+const error errInvalidPath = errors::detail::forever(errors::New("invalid path"));
 
 bool isPathSeparator(char c) noexcept { return c == Separator; }
 

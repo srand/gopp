@@ -19,10 +19,10 @@
 
 namespace gopp::zip {
 
-const error ErrFormat = errors::New("zip: not a valid zip file");
-const error ErrAlgorithm = errors::New("zip: unsupported compression algorithm");
-const error ErrChecksum = errors::New("zip: checksum error");
-const error ErrInsecurePath = errors::New("zip: insecure file path");
+const error ErrFormat = errors::detail::forever(errors::New("zip: not a valid zip file"));
+const error ErrAlgorithm = errors::detail::forever(errors::New("zip: unsupported compression algorithm"));
+const error ErrChecksum = errors::detail::forever(errors::New("zip: checksum error"));
+const error ErrInsecurePath = errors::detail::forever(errors::New("zip: insecure file path"));
 
 namespace {
 

@@ -19,11 +19,11 @@ constexpr std::size_t bufSize = 64 << 10;
 constexpr int64 defaultReaderDictCap = 128 << 20;
 constexpr int64 defaultWriterDictCap = 8 << 20;
 
-const error errHeaderMagic = errors::New("xz: invalid header magic bytes");
-const error errInvalidFlags = errors::New("xz: invalid flags");
-const error errHeaderChecksum = errors::New("xz: invalid checksum for file header");
-const error errUnexpectedData = errors::New("xz: unexpected data after stream");
-const error errClosed = errors::New("xz: writer already closed");
+const error errHeaderMagic = errors::detail::forever(errors::New("xz: invalid header magic bytes"));
+const error errInvalidFlags = errors::detail::forever(errors::New("xz: invalid flags"));
+const error errHeaderChecksum = errors::detail::forever(errors::New("xz: invalid checksum for file header"));
+const error errUnexpectedData = errors::detail::forever(errors::New("xz: unexpected data after stream"));
+const error errClosed = errors::detail::forever(errors::New("xz: writer already closed"));
 
 lzma_stream* stream(void* p) { return static_cast<lzma_stream*>(p); }
 

@@ -28,11 +28,11 @@ constexpr uint32 defaultMaxHeaderListSize = 10 << 20;
 constexpr uint32 initialMaxConcurrentStreams = 100;
 constexpr std::size_t maxBodyChunk = 16 << 10;
 
-const gopp::error errClientConnClosed = errors::New("http2: client conn is closed");
-const gopp::error errFromPeer = errors::New("received from peer");
-const gopp::error errRequestCanceled = errors::New("net/http: request canceled");
-const gopp::error errTimeoutHeaders = errors::New("http2: timeout awaiting response headers");
-const gopp::error errClosedBody = errors::New("http2: response body closed");
+const gopp::error errClientConnClosed = gopp::errors::detail::forever(errors::New("http2: client conn is closed"));
+const gopp::error errFromPeer = gopp::errors::detail::forever(errors::New("received from peer"));
+const gopp::error errRequestCanceled = gopp::errors::detail::forever(errors::New("net/http: request canceled"));
+const gopp::error errTimeoutHeaders = gopp::errors::detail::forever(errors::New("http2: timeout awaiting response headers"));
+const gopp::error errClosedBody = gopp::errors::detail::forever(errors::New("http2: response body closed"));
 
 struct wrappedUnusable : errorInterface {
     gopp::error cause;

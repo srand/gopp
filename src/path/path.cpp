@@ -8,7 +8,7 @@
 
 namespace gopp::path {
 
-const error ErrBadPattern = errors::New("syntax error in pattern");
+const error ErrBadPattern = errors::detail::forever(errors::New("syntax error in pattern"));
 
 namespace {
 

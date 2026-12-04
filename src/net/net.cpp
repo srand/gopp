@@ -18,9 +18,9 @@
 
 namespace gopp::net {
 
-const error ErrClosed = errors::New("use of closed network connection");
-const error ErrWriteToConnected = errors::New("use of WriteTo with pre-connected connection");
-const error errMissingAddress = errors::New("missing address");
+const error ErrClosed = errors::detail::forever(errors::New("use of closed network connection"));
+const error ErrWriteToConnected = errors::detail::forever(errors::New("use of WriteTo with pre-connected connection"));
+const error errMissingAddress = errors::detail::forever(errors::New("missing address"));
 
 namespace {
 
@@ -40,8 +40,8 @@ struct timeoutError final : errorInterface {
 
 }  // namespace
 
-const error errCanceled = make_ptr<canceledError>();
-const error errTimeout = make_ptr<timeoutError>();
+const error errCanceled = errors::detail::forever(make_ptr<canceledError>());
+const error errTimeout = errors::detail::forever(make_ptr<timeoutError>());
 
 error mapErr(const error& err) {
     if (err == context::Canceled) return errCanceled;

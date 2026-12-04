@@ -5,11 +5,11 @@
 
 namespace gopp::fs {
 
-const error ErrInvalid = errors::New("invalid argument");
-const error ErrPermission = errors::New("permission denied");
-const error ErrExist = errors::New("file already exists");
-const error ErrNotExist = errors::New("file does not exist");
-const error ErrClosed = errors::New("file already closed");
+const error ErrInvalid = errors::detail::forever(errors::New("invalid argument"));
+const error ErrPermission = errors::detail::forever(errors::New("permission denied"));
+const error ErrExist = errors::detail::forever(errors::New("file already exists"));
+const error ErrNotExist = errors::detail::forever(errors::New("file does not exist"));
+const error ErrClosed = errors::detail::forever(errors::New("file already closed"));
 
 string FileMode::String() const {
     constexpr std::string_view str = "dalTLDpSugct?";

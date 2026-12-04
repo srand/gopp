@@ -23,9 +23,9 @@ namespace gopp::net {
 
 namespace {
 
-const error errInvalidInterfaceIndex = errors::New("invalid network interface index");
-const error errInvalidInterfaceName = errors::New("invalid network interface name");
-const error errNoSuchInterface = errors::New("no such network interface");
+const error errInvalidInterfaceIndex = errors::detail::forever(errors::New("invalid network interface index"));
+const error errInvalidInterfaceName = errors::detail::forever(errors::New("invalid network interface name"));
+const error errNoSuchInterface = errors::detail::forever(errors::New("no such network interface"));
 
 error routeError(error err) {
     auto e = make_ptr<OpError>();

@@ -253,16 +253,16 @@ std::string_view StatusText(int code) noexcept {
     }
 }
 
-const gopp::error ErrServerClosed = errors::New("http: Server closed");
-const gopp::error ErrBodyNotAllowed = errors::New("http: request method or response status code does not allow body");
-const gopp::error ErrNotSupported = errors::New("feature not supported");
-const gopp::error ErrContentLength = errors::New("http: wrote more than the declared Content-Length");
-const gopp::error ErrBodyReadAfterClose = errors::New("http: invalid Read on closed Body");
-const gopp::error ErrHandlerTimeout = errors::New("http: Handler timeout");
-const gopp::error ErrAbortHandler = errors::New("net/http: abort Handler");
+const gopp::error ErrServerClosed = gopp::errors::detail::forever(errors::New("http: Server closed"));
+const gopp::error ErrBodyNotAllowed = gopp::errors::detail::forever(errors::New("http: request method or response status code does not allow body"));
+const gopp::error ErrNotSupported = gopp::errors::detail::forever(errors::New("feature not supported"));
+const gopp::error ErrContentLength = gopp::errors::detail::forever(errors::New("http: wrote more than the declared Content-Length"));
+const gopp::error ErrBodyReadAfterClose = gopp::errors::detail::forever(errors::New("http: invalid Read on closed Body"));
+const gopp::error ErrHandlerTimeout = gopp::errors::detail::forever(errors::New("http: Handler timeout"));
+const gopp::error ErrAbortHandler = gopp::errors::detail::forever(errors::New("net/http: abort Handler"));
 
 namespace internal {
-const gopp::error errHeaderTooLarge = errors::New("http: request header too large");
+const gopp::error errHeaderTooLarge = gopp::errors::detail::forever(errors::New("http: request header too large"));
 }
 
 // ---------------------------------------------------------------------------

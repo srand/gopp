@@ -16,13 +16,13 @@ namespace gopp::http {
 namespace {
 
 // Dir.Open's error for names the system can't represent (a NUL byte).
-const gopp::error errInvalidUnsafePath = errors::New("http: invalid or unsafe file path");
+const gopp::error errInvalidUnsafePath = gopp::errors::detail::forever(errors::New("http: invalid or unsafe file path"));
 // ServeContent's size error: the Seeker's own error isn't sent to users.
-const gopp::error errSeeker = errors::New("seeker can't seek");
+const gopp::error errSeeker = gopp::errors::detail::forever(errors::New("seeker can't seek"));
 // parseRange's error when no range starts within the content.
-const gopp::error errNoOverlap = errors::New("invalid range: failed to overlap");
-const gopp::error errMissingSeek = errors::New("io.File missing Seek method");
-const gopp::error errMissingReadDir = errors::New("io.File directory missing ReadDir method");
+const gopp::error errNoOverlap = gopp::errors::detail::forever(errors::New("invalid range: failed to overlap"));
+const gopp::error errMissingSeek = gopp::errors::detail::forever(errors::New("io.File missing Seek method"));
+const gopp::error errMissingReadDir = gopp::errors::detail::forever(errors::New("io.File directory missing ReadDir method"));
 
 // The fs.ReadDirFile side of a File: dirList prefers ReadDir to Readdir,
 // which stats every entry. Dir's and FS's files have it.

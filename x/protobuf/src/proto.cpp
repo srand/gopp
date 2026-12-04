@@ -2,7 +2,7 @@
 
 namespace gopp::proto {
 
-const error Error = errors::New("proto: error");
+const error Error = errors::detail::forever(errors::New("proto: error"));
 
 std::pair<slice<byte>, error> Marshal(const Message& m) { return MarshalAppend(slice<byte>(), m); }
 

@@ -25,26 +25,26 @@ constexpr uint16 headerBitRA = 1 << 7;   // recursion available
 constexpr uint16 headerBitAD = 1 << 5;   // authentic data
 constexpr uint16 headerBitCD = 1 << 4;   // checking disabled
 
-const error errBaseLen = errors::New("insufficient data for base length type");
-const error errCalcLen = errors::New("insufficient data for calculated length type");
-const error errReserved = errors::New("segment prefix is reserved");
-const error errTooManyPtr = errors::New("too many pointers (>10)");
-const error errInvalidPtr = errors::New("invalid pointer");
-const error errInvalidName = errors::New("invalid dns name");
-const error errNilResouceBody = errors::New("nil resource body");
-const error errResourceLen = errors::New("insufficient data for resource body length");
-const error errSegTooLong = errors::New("segment length too long");
-const error errNameTooLong = errors::New("name too long");
-const error errZeroSegLen = errors::New("zero length segment");
-const error errResTooLong = errors::New("resource length too long");
-const error errTooManyQuestions = errors::New("too many Questions to pack (>65535)");
-const error errTooManyAnswers = errors::New("too many Answers to pack (>65535)");
-const error errTooManyAuthorities = errors::New("too many Authorities to pack (>65535)");
-const error errTooManyAdditionals = errors::New("too many Additionals to pack (>65535)");
-const error errNonCanonicalName = errors::New("name is not in canonical format (it must end with a .)");
-const error errStringTooLong = errors::New("character string exceeds maximum length (255)");
-const error errParamOutOfOrder = errors::New("parameter out of order");
-const error errTooLongSVCBValue = errors::New("value too long (>65535 bytes)");
+const error errBaseLen = errors::detail::forever(errors::New("insufficient data for base length type"));
+const error errCalcLen = errors::detail::forever(errors::New("insufficient data for calculated length type"));
+const error errReserved = errors::detail::forever(errors::New("segment prefix is reserved"));
+const error errTooManyPtr = errors::detail::forever(errors::New("too many pointers (>10)"));
+const error errInvalidPtr = errors::detail::forever(errors::New("invalid pointer"));
+const error errInvalidName = errors::detail::forever(errors::New("invalid dns name"));
+const error errNilResouceBody = errors::detail::forever(errors::New("nil resource body"));
+const error errResourceLen = errors::detail::forever(errors::New("insufficient data for resource body length"));
+const error errSegTooLong = errors::detail::forever(errors::New("segment length too long"));
+const error errNameTooLong = errors::detail::forever(errors::New("name too long"));
+const error errZeroSegLen = errors::detail::forever(errors::New("zero length segment"));
+const error errResTooLong = errors::detail::forever(errors::New("resource length too long"));
+const error errTooManyQuestions = errors::detail::forever(errors::New("too many Questions to pack (>65535)"));
+const error errTooManyAnswers = errors::detail::forever(errors::New("too many Answers to pack (>65535)"));
+const error errTooManyAuthorities = errors::detail::forever(errors::New("too many Authorities to pack (>65535)"));
+const error errTooManyAdditionals = errors::detail::forever(errors::New("too many Additionals to pack (>65535)"));
+const error errNonCanonicalName = errors::detail::forever(errors::New("name is not in canonical format (it must end with a .)"));
+const error errStringTooLong = errors::detail::forever(errors::New("character string exceeds maximum length (255)"));
+const error errParamOutOfOrder = errors::detail::forever(errors::New("parameter out of order"));
+const error errTooLongSVCBValue = errors::detail::forever(errors::New("value too long (>65535 bytes)"));
 
 // Go's nestedError: an error with the context of where it happened.
 struct nestedError final : errorInterface {
@@ -454,8 +454,8 @@ std::tuple<ptr<ResourceBody>, int, error> unpackResourceBody(const slice<byte>& 
 
 }  // namespace
 
-const error ErrNotStarted = errors::New("parsing/packing of this type isn't available yet");
-const error ErrSectionDone = errors::New("parsing/packing of this section has completed");
+const error ErrNotStarted = errors::detail::forever(errors::New("parsing/packing of this type isn't available yet"));
+const error ErrSectionDone = errors::detail::forever(errors::New("parsing/packing of this section has completed"));
 
 string TypeString(Type t) {
     switch (t) {

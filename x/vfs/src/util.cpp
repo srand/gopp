@@ -17,11 +17,11 @@
 
 namespace gopp::vfs {
 
-const error ErrFileClosed = errors::New("File is closed");
-const error ErrOutOfRange = errors::New("out of range");
-const error ErrTooLarge = errors::New("too large");
-const error ErrNoSymlink = errors::New("symlink not supported");
-const error ErrNoReadlink = errors::New("readlink not supported");
+const error ErrFileClosed = errors::detail::forever(errors::New("File is closed"));
+const error ErrOutOfRange = errors::detail::forever(errors::New("out of range"));
+const error ErrTooLarge = errors::detail::forever(errors::New("too large"));
+const error ErrNoSymlink = errors::detail::forever(errors::New("symlink not supported"));
+const error ErrNoReadlink = errors::detail::forever(errors::New("readlink not supported"));
 
 // ---------------------------------------------------------------------------
 // File

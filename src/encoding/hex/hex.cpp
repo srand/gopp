@@ -30,7 +30,7 @@ std::span<const byte> viewBytes(const byte* p, std::size_t n) { return {p, n}; }
 
 }  // namespace
 
-const error ErrLength = errors::New("encoding/hex: odd length hex string");
+const error ErrLength = errors::detail::forever(errors::New("encoding/hex: odd length hex string"));
 
 string InvalidByteError::Error() const {
     // fmt's %#U: U+0067 'g', without the quoted character if it isn't printable.

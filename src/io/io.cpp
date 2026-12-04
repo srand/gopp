@@ -7,12 +7,12 @@
 
 namespace gopp::io {
 
-const error EOF_ = errors::New("EOF");
-const error ErrUnexpectedEOF = errors::New("unexpected EOF");
-const error ErrShortWrite = errors::New("short write");
-const error ErrShortBuffer = errors::New("short buffer");
-const error ErrNoProgress = errors::New("multiple Read calls return no data or error");
-const error ErrClosedPipe = errors::New("io: read/write on closed pipe");
+const error EOF_ = errors::detail::forever(errors::New("EOF"));
+const error ErrUnexpectedEOF = errors::detail::forever(errors::New("unexpected EOF"));
+const error ErrShortWrite = errors::detail::forever(errors::New("short write"));
+const error ErrShortBuffer = errors::detail::forever(errors::New("short buffer"));
+const error ErrNoProgress = errors::detail::forever(errors::New("multiple Read calls return no data or error"));
+const error ErrClosedPipe = errors::detail::forever(errors::New("io: read/write on closed pipe"));
 
 std::pair<isize, error> WriteString(Writer& w, std::string_view s) { return w.Write(as_bytes(s)); }
 
@@ -194,8 +194,8 @@ std::pair<isize, error> StringReader::ReadAt(std::span<byte> p, int64 off) {
 // SectionReader, OffsetWriter
 
 namespace {
-const error errWhence = errors::New("Seek: invalid whence");
-const error errOffset = errors::New("Seek: invalid offset");
+const error errWhence = errors::detail::forever(errors::New("Seek: invalid whence"));
+const error errOffset = errors::detail::forever(errors::New("Seek: invalid offset"));
 }  // namespace
 
 SectionReader::SectionReader(ptr<ReaderAt> r, int64 off, int64 n) : r_(std::move(r)), base_(off), off_(off), n_(n) {

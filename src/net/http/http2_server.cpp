@@ -23,8 +23,8 @@ namespace gopp::http {
 
 namespace http2 {
 
-const gopp::error ErrRecursivePush = errors::New("http2: recursive push not allowed");
-const gopp::error ErrPushLimitReached = errors::New("http2: push would exceed peer's SETTINGS_MAX_CONCURRENT_STREAMS");
+const gopp::error ErrRecursivePush = gopp::errors::detail::forever(errors::New("http2: recursive push not allowed"));
+const gopp::error ErrPushLimitReached = gopp::errors::detail::forever(errors::New("http2: push would exceed peer's SETTINGS_MAX_CONCURRENT_STREAMS"));
 
 namespace {
 
@@ -40,11 +40,11 @@ const time::Duration prefaceTimeout = 10 * time::Second;
 const time::Duration firstSettingsTimeout = 2 * time::Second;
 const time::Duration goAwayTimeout = time::Second;
 
-const gopp::error errClientDisconnected = errors::New("client disconnected");
-const gopp::error errClosedBody = errors::New("body closed by handler");
-const gopp::error errHandlerComplete = errors::New("http2: request body closed due to handler exiting");
-const gopp::error errStreamClosed = errors::New("http2: stream closed");
-const gopp::error errTooMuchData = errors::New("http2: handler wrote more than declared Content-Length");
+const gopp::error errClientDisconnected = gopp::errors::detail::forever(errors::New("client disconnected"));
+const gopp::error errClosedBody = gopp::errors::detail::forever(errors::New("body closed by handler"));
+const gopp::error errHandlerComplete = gopp::errors::detail::forever(errors::New("http2: request body closed due to handler exiting"));
+const gopp::error errStreamClosed = gopp::errors::detail::forever(errors::New("http2: stream closed"));
+const gopp::error errTooMuchData = gopp::errors::detail::forever(errors::New("http2: handler wrote more than declared Content-Length"));
 
 enum class streamState { idle, open, halfClosedLocal, halfClosedRemote, closed };
 

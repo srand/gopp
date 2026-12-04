@@ -184,7 +184,7 @@ bool match(std::string_view s1, std::string_view s2) {
     return true;
 }
 
-const error errBad = errors::New("bad value for field");  // placeholder not passed to user
+const error errBad = errors::detail::forever(errors::New("bad value for field"));  // placeholder not passed to user
 
 // Go's lookup: the index of the name in tab that val starts with.
 template <std::size_t N>
@@ -648,7 +648,7 @@ std::pair<std::string_view, error> skip(std::string_view value, std::string_view
     return {value, nullptr};
 }
 
-const error errLeadingInt = errors::New("time: bad [0-9]*");  // never printed
+const error errLeadingInt = errors::detail::forever(errors::New("time: bad [0-9]*"));  // never printed
 
 // Go's leadingInt: the leading digits of s.
 std::pair<uint64, error> leadingInt(std::string_view& s) {
@@ -665,7 +665,7 @@ std::pair<uint64, error> leadingInt(std::string_view& s) {
     return {x, nullptr};
 }
 
-const error errAtoi = errors::New("time: invalid number");
+const error errAtoi = errors::detail::forever(errors::New("time: invalid number"));
 
 // Go's atoi.
 std::pair<int, error> atoi(std::string_view s) {

@@ -17,8 +17,8 @@ struct deadlineExceededError final : errorInterface {
 
 }  // namespace
 
-const error Canceled = errors::New("context canceled");
-const error DeadlineExceeded = error(make_ptr<deadlineExceededError>());
+const error Canceled = errors::detail::forever(errors::New("context canceled"));
+const error DeadlineExceeded = errors::detail::forever(error(make_ptr<deadlineExceededError>()));
 
 namespace {
 

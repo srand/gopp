@@ -9,7 +9,7 @@ namespace gopp::os {
 
 namespace detail {
 
-const error errPatternHasSeparator = errors::New("pattern contains path separator");
+const error errPatternHasSeparator = errors::detail::forever(errors::New("pattern contains path separator"));
 
 }  // namespace detail
 

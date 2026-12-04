@@ -9,9 +9,9 @@
 
 namespace gopp::http {
 
-const gopp::error ErrNotMultipart = errors::New("request Content-Type isn't multipart/form-data");
-const gopp::error ErrMissingBoundary = errors::New("no multipart boundary param in Content-Type");
-const gopp::error ErrMissingFile = errors::New("http: no such file");
+const gopp::error ErrNotMultipart = gopp::errors::detail::forever(errors::New("request Content-Type isn't multipart/form-data"));
+const gopp::error ErrMissingBoundary = gopp::errors::detail::forever(errors::New("no multipart boundary param in Content-Type"));
+const gopp::error ErrMissingFile = gopp::errors::detail::forever(errors::New("http: no such file"));
 
 namespace {
 

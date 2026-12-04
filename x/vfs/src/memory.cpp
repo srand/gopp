@@ -15,9 +15,9 @@ namespace mem {
 
 namespace {
 
-const error errNotDir = errors::New("not a dir");
-const error errReadOnly = errors::New("file handle is read only");
-const error errNegativeOffset = errors::New("negative offset");
+const error errNotDir = errors::detail::forever(errors::New("not a dir"));
+const error errReadOnly = errors::detail::forever(errors::New("file handle is read only"));
+const error errNegativeOffset = errors::detail::forever(errors::New("negative offset"));
 
 }  // namespace
 
