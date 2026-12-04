@@ -403,7 +403,11 @@ int Getpagesize() noexcept;
 const std::vector<string>& Args();
 void SetArgs(int argc, char** argv);
 
-// os.Exit: exits at once, without running destructors.
+// os.Exit: exits at once with code, after flushing C stdio, without running
+// destructors or atexit handlers; fibers still running end with the
+// process. Ending main with it exits as a Go program's return from main
+// does: returning from C++'s main runs the destructors of static objects
+// while fibers may still run on other threads, and use them.
 [[noreturn]] void Exit(int code);
 
 // ---------------------------------------------------------------------------
