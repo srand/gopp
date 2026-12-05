@@ -190,6 +190,18 @@ error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string
     return errOf(blocking([&] { return ::renameat(olddirfd, o.c_str(), newdirfd, n.c_str()); }));
 }
 
+std::pair<int, error> Lgetxattr(std::string_view path, std::string_view attr, std::span<byte> dest) {
+    std::string p, a;
+    if (!cstr(path, p) || !cstr(attr, a)) return {-1, EINVAL_};
+    return intOf(blocking([&] { return ::syscall(SYS_lgetxattr, p.c_str(), a.c_str(), dest.empty() ? nullptr : dest.data(), dest.size()); }));
+}
+
+error Lsetxattr(std::string_view path, std::string_view attr, std::span<const byte> data, int flags) {
+    std::string p, a;
+    if (!cstr(path, p) || !cstr(attr, a)) return EINVAL_;
+    return errOf(blocking([&] { return ::syscall(SYS_lsetxattr, p.c_str(), a.c_str(), data.empty() ? nullptr : data.data(), data.size(), flags); }));
+}
+
 std::pair<int, error> Openat2(int dirfd, std::string_view path, const OpenHow* how) {
     std::string p;
     if (!cstr(path, p)) return {-1, EINVAL_};

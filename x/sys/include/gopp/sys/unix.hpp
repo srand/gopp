@@ -599,6 +599,13 @@ constexpr uint32 Minor(uint64 dev) noexcept {
 // may be AT_SYMLINK_NOFOLLOW_.
 gopp::error UtimesNanoAt(int dirfd, std::string_view path, std::span<const Timespec> ts, int flags);
 
+// unix.Lgetxattr and Lsetxattr: an extended attribute of path, without
+// following a symbolic link there. Lgetxattr reads the value into dest and
+// returns its size; with an empty dest, the size only. It fails with the
+// errno ENODATA if path has no such attribute.
+std::pair<int, gopp::error> Lgetxattr(std::string_view path, std::string_view attr, std::span<byte> dest);
+gopp::error Lsetxattr(std::string_view path, std::string_view attr, std::span<const byte> data, int flags);
+
 // unix.Renameat
 gopp::error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string_view newpath);
 
