@@ -1033,3 +1033,61 @@ TEST(XSysUnix, BindSendtoRecvfrom) {
     unix::Close(r);
     unix::Close(w);
 }
+
+namespace {
+
+// Whether err is how FICLONE_ says the file system can't clone: tmpfs and
+// ext4 can't, Btrfs and XFS can.
+bool cloneUnsupported(const error& err) {
+    return err == unix::EOPNOTSUPP_ || err == unix::EXDEV_ || err == unix::EINVAL_ || err == unix::ENOTTY_;
+}
+
+std::string readAll(const std::string& p) {
+    auto [b, err] = os::ReadFile(p);
+    return err ? std::string() : out(b);
+}
+
+}  // namespace
+
+// go++: IoctlFileClone makes a file share another's blocks where the file
+// system can (a reflink), and says it can't elsewhere, leaving the file as
+// it was; the clone is a file of its own, which a write doesn't share.
+TEST(XSysUnix, IoctlFileClone) {
+    TempDir dir;
+    const std::string src = join(dir, "src"), dst = join(dir, "dst");
+    ASSERT_FALSE(os::WriteFile(src, as_bytes(std::string_view("cloned content\n")), 0644));
+    auto [in, err] = os::Open(src);
+    ASSERT_FALSE(err) << err;
+    auto [outf, cerr] = os::Create(dst);
+    ASSERT_FALSE(cerr) << cerr;
+    error ferr = unix::IoctlFileClone(int(outf->Fd()), int(in->Fd()));
+    ASSERT_FALSE(outf->Close());
+    ASSERT_FALSE(in->Close());
+    if (ferr) {
+        EXPECT_TRUE(cloneUnsupported(ferr)) << ferr;
+        EXPECT_EQ(readAll(dst), "");
+        GTEST_SKIP() << dir.path() << "'s file system can't clone files: " << ferr;
+    }
+    EXPECT_EQ(readAll(dst), "cloned content\n");
+    ASSERT_FALSE(os::WriteFile(dst, as_bytes(std::string_view("changed\n")), 0644));
+    EXPECT_EQ(readAll(src), "cloned content\n");
+}
+
+// go++: IoctlFileClone and IoctlFileCloneRange on a descriptor that isn't
+// open fail with EBADF, and a range of a file onto itself fails, as an
+// overlap where the file system clones and as unsupported where it can't.
+TEST(XSysUnix, IoctlFileCloneErrors) {
+    EXPECT_EQ(unix::IoctlFileClone(-1, -1), unix::EBADF_);
+    TempDir dir;
+    const std::string p = join(dir, "f");
+    ASSERT_FALSE(os::WriteFile(p, as_bytes(std::string_view("x")), 0644));
+    auto [f, err] = os::OpenFile(p, os::O_RDWR_, 0);
+    ASSERT_FALSE(err) << err;
+    unix::FileCloneRange r;
+    r.Src_fd = -1;
+    EXPECT_EQ(unix::IoctlFileCloneRange(int(f->Fd()), &r), unix::EBADF_);
+    r.Src_fd = int64(f->Fd());
+    error same = unix::IoctlFileCloneRange(int(f->Fd()), &r);
+    EXPECT_TRUE(same && cloneUnsupported(same)) << same;
+    ASSERT_FALSE(f->Close());
+}

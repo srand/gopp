@@ -332,6 +332,9 @@ inline constexpr uintptr SIOCGIFINDEX_ = 0x8933;
 inline constexpr uintptr TCSETSW_ = 0x5403;
 inline constexpr uintptr TCSETSF_ = 0x5404;
 inline constexpr uintptr TIOCGPTPEER_ = 0x5441;
+// The ioctls of IoctlFileClone and IoctlFileCloneRange (<linux/fs.h>).
+inline constexpr uintptr FICLONE_ = 0x40049409;
+inline constexpr uintptr FICLONERANGE_ = 0x4020940d;
 
 // The dirfd and flags of the *at calls.
 inline constexpr int AT_FDCWD_ = -0x64;
@@ -817,6 +820,23 @@ std::pair<Ifreq, gopp::error> NewIfreq(std::string_view name);
 //     ifr.SetUint16(ifr.Uint16() | unix::IFF_UP_ | unix::IFF_RUNNING_);
 //     err = unix::IoctlIfreq(s, unix::SIOCSIFFLAGS_, &ifr);
 gopp::error IoctlIfreq(int fd, uintptr req, Ifreq* value);
+
+// unix.IoctlFileClone: makes the file destFd refers to share the blocks of
+// srcFd's (FICLONE_, a reflink), where both lie on one file system that
+// can, such as Btrfs and XFS. EOPNOTSUPP_ where the file system can't,
+// EXDEV_ across file systems, EINVAL_ for a file that isn't a regular one.
+gopp::error IoctlFileClone(int destFd, int srcFd);
+
+// unix.FileCloneRange: struct file_clone_range, for IoctlFileCloneRange.
+struct FileCloneRange {
+    int64 Src_fd = 0;
+    uint64 Src_offset = 0;
+    uint64 Src_length = 0;  // 0: to the end of the source
+    uint64 Dest_offset = 0;
+};
+
+// unix.IoctlFileCloneRange: IoctlFileClone of a range (FICLONERANGE_).
+gopp::error IoctlFileCloneRange(int destFd, const FileCloneRange* value);
 
 // ---------------------------------------------------------------------------
 // seccomp(2): BPF filters and user notification (<linux/filter.h>,
