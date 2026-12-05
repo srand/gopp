@@ -751,6 +751,50 @@ gopp::error PivotRoot(std::string_view newroot, std::string_view putold);
 // is for ioctls such as unix::IoctlIfreq.
 std::pair<int, gopp::error> Socket(int domain, int typ, int proto);
 
+// syscall.Sockaddr: a socket's address, for Bind, Sendto and Recvfrom:
+// a SockaddrInet4, SockaddrInet6 or SockaddrUnix.
+class Sockaddr : public object {
+public:
+    // The address as the kernel's struct sockaddr, written to buf (at least
+    // 112 bytes, a sockaddr_un); its length, or 0 if it can't be one.
+    virtual uint32 raw(std::span<byte> buf) const = 0;
+};
+
+// syscall.SockaddrInet4
+class SockaddrInet4 : public Sockaddr {
+public:
+    int Port = 0;
+    std::array<byte, 4> Addr{};
+    uint32 raw(std::span<byte> buf) const override;
+};
+
+// syscall.SockaddrInet6
+class SockaddrInet6 : public Sockaddr {
+public:
+    int Port = 0;
+    uint32 ZoneId = 0;
+    std::array<byte, 16> Addr{};
+    uint32 raw(std::span<byte> buf) const override;
+};
+
+// syscall.SockaddrUnix: a path, or an abstract name that starts with '@'.
+class SockaddrUnix : public Sockaddr {
+public:
+    string Name;
+    uint32 raw(std::span<byte> buf) const override;
+};
+
+// syscall.Bind: binds the socket fd to sa (bind(2)).
+gopp::error Bind(int fd, const Sockaddr& sa);
+
+// syscall.Recvfrom: receives a datagram, or what's there, into p; the
+// number of bytes and the sender's address (nil if it has none of the
+// three kinds). A blocking call unless fd is non-blocking.
+std::tuple<int, ptr<Sockaddr>, gopp::error> Recvfrom(int fd, std::span<byte> p, int flags);
+
+// syscall.Sendto: sends p to to (sendto(2)).
+gopp::error Sendto(int fd, std::span<const byte> p, int flags, const Sockaddr& to);
+
 // syscall.Exec: replaces this program with argv0, run with argv and the
 // environment envv (execve(2)). Returns only on failure.
 gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span<const string> envv);
