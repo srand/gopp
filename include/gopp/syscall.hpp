@@ -335,6 +335,10 @@ struct ProcAttr {
 // a stack of its own, and makes only system calls until it execs; an
 // error it meets on the way comes back through a close-on-exec pipe, as
 // in Go. If attr->Sys->PidFD is set, it receives a pidfd of the child.
+// Unlike Go, a child that clones into a new user namespace, and waits for
+// the parent to write its ID mappings, isn't a copy of the process either:
+// it is made with CLONE_VM alone, and the parent returns once it has
+// exec'd. Only CLONE_NEWTIME, which can't share memory, makes a copy.
 std::pair<int, gopp::error> ForkExec(std::string_view argv0, std::span<const string> argv, const ProcAttr* attr);
 
 // syscall.ForkLock: held for writing while a process is started, so that

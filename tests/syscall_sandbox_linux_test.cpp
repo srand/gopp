@@ -9,6 +9,7 @@
 // what the command leaves behind (os/signal's SIGCHLD and Wait4) and kills
 // it (Kill(-1, ...)). Not a port of Go's tests: Go has none of this shape.
 #include "go_helper.hpp"
+#include "syscall/exec_linux.hpp"
 
 #include <gopp/errors.hpp>
 #include <gopp/fmt.hpp>
@@ -19,10 +20,12 @@
 #include <gopp/path/filepath.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/sys/unix.hpp>
+#include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
 
 #include <gtest/gtest.h>
+#include <sched.h>
 
 #include <string>
 #include <vector>
@@ -169,6 +172,10 @@ const bool helpersRegistered = [] {
         must(serr, "start sleep");
     });
     go_helper::registerHelper("sandboxsleep", [](const std::vector<std::string>&) { time::Sleep(time::Hour); });
+    // Its uid and gid, for the clone tests below.
+    go_helper::registerHelper("sandboxids", [](const std::vector<std::string>&) {
+        fmt::Print("uid {} gid {}\n", os::Getuid(), os::Getgid());
+    });
     return true;
 }();
 
@@ -207,4 +214,108 @@ TEST(SyscallSandbox, ReexecInitInNewNamespaces) {
               "if lo up\n"
               "pid in the namespace\n"
               "command exited 0; reaped 1\n");
+}
+
+// A child that clones into a new user namespace waits for its parent to
+// write its ID maps, so it can't be a vfork child; go++ makes it with
+// CLONE_VM alone, so that a large process isn't copied for it (unlike Go,
+// which forks), and keeps its stack until it has exec'd or exited.
+namespace {
+
+// The sandboxids helper, started with sys: its output, the error, whether
+// it started, and the clone flags ForkExec used.
+struct idsRun {
+    std::string out;
+    error err;
+    unsigned long flags = 0;
+    bool started = false;
+};
+idsRun runIds(const syscall::SysProcAttr& sys) {
+    auto cmd = go_helper::helperCommand("sandboxids", {});
+    cmd->SysProcAttr = sys;
+    auto [out, err] = cmd->CombinedOutput();
+    return {std::string(asStringView(out)), err, syscall::detail::lastCloneFlags.load(), cmd->ProcessState != nullptr};
+}
+
+syscall::SysProcAttr mappedRoot(uintptr cloneflags) {
+    syscall::SysProcAttr sys;
+    sys.Cloneflags = cloneflags;
+    sys.UidMappings = {{.ContainerID = 0, .HostID = os::Getuid(), .Size = 1}};
+    sys.GidMappings = {{.ContainerID = 0, .HostID = os::Getgid(), .Size = 1}};
+    return sys;
+}
+
+}  // namespace
+
+TEST(SyscallSandbox, ANewUserNamespaceSharesTheParentsMemory) {
+    idsRun r = runIds(mappedRoot(syscall::CLONE_NEWUSER_ | syscall::CLONE_NEWPID_ | syscall::CLONE_NEWNS_));
+    if (r.err && !r.started && notSupported(r.err)) GTEST_SKIP() << "user namespaces: " << r.err;
+    ASSERT_FALSE(r.err) << r.err << ": " << r.out;
+    EXPECT_EQ(r.out, "uid 0 gid 0\n");
+    EXPECT_NE(r.flags & CLONE_VM, 0u) << "not a copy of this process";
+    EXPECT_EQ(r.flags & CLONE_VFORK, 0u) << "the parent writes the maps while the child waits";
+}
+
+TEST(SyscallSandbox, AChildThatUnsharesItsUserNamespaceIsAVforkChild) {
+    syscall::SysProcAttr sys = mappedRoot(0);
+    sys.Unshareflags = syscall::CLONE_NEWUSER_;
+    idsRun r = runIds(sys);
+    if (r.err && !r.started && notSupported(r.err)) GTEST_SKIP() << "user namespaces: " << r.err;
+    ASSERT_FALSE(r.err) << r.err << ": " << r.out;
+    EXPECT_EQ(r.out, "uid 0 gid 0\n");
+    EXPECT_EQ(r.flags & (CLONE_VM | CLONE_VFORK), static_cast<unsigned long>(CLONE_VM | CLONE_VFORK))
+        << "it writes its own maps: the parent needn't run meanwhile";
+}
+
+TEST(SyscallSandbox, AChildInANewUserNamespaceThatCantExecReportsWhy) {
+    syscall::SysProcAttr sys = mappedRoot(syscall::CLONE_NEWUSER_);
+    syscall::ProcAttr attr;
+    attr.Sys = &sys;
+    std::vector<string> argv = {string("/nonexistent/program")};
+    // Many times: the child's stack must outlive it each time.
+    for (int k = 0; k < 50; k++) {
+        auto [pid, err] = syscall::ForkExec("/nonexistent/program", argv, &attr);
+        if (k == 0 && err && !errors::Is(err, syscall::ENOENT_) && notSupported(err)) GTEST_SKIP() << "user namespaces: " << err;
+        ASSERT_TRUE(errors::Is(err, syscall::ENOENT_)) << err;
+        EXPECT_EQ(pid, 0);
+    }
+    // No child of the failed starts left unreaped.
+    syscall::WaitStatus ws;
+    auto [w, werr] = syscall::Wait4(-1, &ws, syscall::WNOHANG_, nullptr);
+    EXPECT_TRUE(werr || w == 0) << "a child was left: " << w;
+}
+
+TEST(SyscallSandbox, MapsTheParentCantWriteFailTheStart) {
+    if (os::Getuid() == 0) GTEST_SKIP() << "root may map any user";
+    syscall::SysProcAttr sys;
+    sys.Cloneflags = syscall::CLONE_NEWUSER_;
+    // Another user than this one: an unprivileged parent can't map it.
+    sys.UidMappings = {{.ContainerID = 0, .HostID = os::Getuid() + 1, .Size = 1}};
+    idsRun r = runIds(sys);
+    ASSERT_TRUE(r.err) << r.out;
+    EXPECT_FALSE(r.started);
+    EXPECT_NE(r.flags & CLONE_VM, 0u);
+}
+
+TEST(SyscallSandbox, ManyChildrenInNewUserNamespacesAtOnce) {
+    syscall::SysProcAttr sys = mappedRoot(syscall::CLONE_NEWUSER_ | syscall::CLONE_NEWNS_);
+    if (idsRun r = runIds(sys); r.err && !r.started && notSupported(r.err)) GTEST_SKIP() << "user namespaces: " << r.err;
+    constexpr int n = 32;
+    std::vector<std::string> outs(n);
+    std::vector<error> errs(n);
+    sync::WaitGroup wg;
+    for (int k = 0; k < n; k++) {
+        wg.Go([&, k] {
+            auto cmd = go_helper::helperCommand("sandboxids", {});
+            cmd->SysProcAttr = sys;
+            auto [out, err] = cmd->CombinedOutput();
+            outs[k] = std::string(asStringView(out));
+            errs[k] = err;
+        });
+    }
+    wg.Wait();
+    for (int k = 0; k < n; k++) {
+        EXPECT_FALSE(errs[k]) << k << ": " << errs[k];
+        EXPECT_EQ(outs[k], "uid 0 gid 0\n") << k;
+    }
 }

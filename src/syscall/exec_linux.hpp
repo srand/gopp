@@ -1,6 +1,8 @@
 // Internals of fork and exec, for the os package.
 #pragma once
 
+#include <atomic>
+
 namespace gopp::syscall::detail {
 
 // A system call without errno: the result, or -errno.
@@ -13,5 +15,9 @@ bool checkClonePidfd();
 // A test hook (Go's export_linux_test ForceClone3): start children with
 // clone3 even when clone would do.
 extern bool forceClone3;
+
+// A test hook: the clone flags of the last child ForkExec started, without
+// its exit signal.
+extern std::atomic<unsigned long> lastCloneFlags;
 
 }  // namespace gopp::syscall::detail
