@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <linux/filter.h>
+#include <linux/fs.h>
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
 #include <net/if.h>
@@ -442,6 +443,17 @@ std::pair<Ifreq, error> NewIfreq(std::string_view name) {
 }
 
 error IoctlIfreq(int fd, uintptr req, Ifreq* value) { return errOf(ioctlPtr(fd, req, value)); }
+
+static_assert(FICLONE_ == FICLONE && FICLONERANGE_ == FICLONERANGE);
+static_assert(sizeof(FileCloneRange) == sizeof(struct file_clone_range) &&
+              offsetof(FileCloneRange, Dest_offset) == offsetof(struct file_clone_range, dest_offset));
+
+// x/sys's ioctlFileClone passes the source descriptor by value.
+error IoctlFileClone(int destFd, int srcFd) { return errOf(ioctlVal(destFd, FICLONE_, static_cast<uintptr>(srcFd))); }
+
+error IoctlFileCloneRange(int destFd, const FileCloneRange* value) {
+    return errOf(ioctlPtr(destFd, FICLONERANGE_, const_cast<FileCloneRange*>(value)));
+}
 
 // ---------------------------------------------------------------------------
 // seccomp
