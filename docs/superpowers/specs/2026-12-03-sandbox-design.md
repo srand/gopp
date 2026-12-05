@@ -45,8 +45,9 @@ sandbox with the functions Go has (in `syscall` or `x/sys/unix`):
 ### Why not more `SysProcAttr` fields
 
 - **The child can't run ordinary code.** go++'s `ForkExec` makes the child
-  with `clone(CLONE_VM|CLONE_VFORK)` (or a plain `clone` when it waits for
-  ID maps), and the child may make only raw system calls until `exec`: no
+  with `clone(CLONE_VM|CLONE_VFORK)` (or `clone(CLONE_VM)` without
+  `CLONE_VFORK` when it waits for the parent to write its ID maps), and the
+  child may make only raw system calls until `exec`: no
   allocation, no locks, no runtime, no errno. A sandbox's setup is a
   program: it creates directories and mount points, resolves symbolic
   links, skips paths a parent mount already shows, sorts mounts, and

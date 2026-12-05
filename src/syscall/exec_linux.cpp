@@ -2,7 +2,13 @@
 //
 // The child is made with clone(CLONE_VM|CLONE_VFORK): it shares this
 // process's memory, and the calling thread is suspended until the child
-// execs or exits, so that nothing is copied. The child runs on a stack of
+// execs or exits, so that nothing is copied. A child that clones into a new
+// user namespace waits for the parent to write its ID mappings, so the
+// parent can't be suspended: it is made with CLONE_VM alone, and the
+// parent keeps the child's stack until the child has exec'd or exited (the
+// error pipe's end of file, or its exit status). Only a child that enters a
+// new time namespace, which can't share its parent's memory, is a copy of
+// the process (a fork). The child runs on a stack of
 // its own and makes only raw system calls until exec: no locks, no
 // allocation, no errno, as other threads may hold the C library's locks.
 // The calling thread blocks all signals around the clone, and the child
@@ -419,13 +425,27 @@ struct cloneArgsK {
     uint64_t cgroup;
 };
 
+// The child's stack, unmapped when this goes out of scope: once the child
+// no longer runs on it (it exec'd, or exited and was reaped), as a child
+// made with CLONE_VM but not CLONE_VFORK runs beside its parent.
+struct childStack {
+    void* p = nullptr;
+    childStack() = default;
+    childStack(const childStack&) = delete;
+    childStack& operator=(const childStack&) = delete;
+    ~childStack() {
+        if (p) ::munmap(p, childStackSize);
+    }
+};
+
 // Makes a child running child_main(args) with clone(2), or clone3(2) if
-// clone3 isn't null (its flags, pidfd and cgroup set); returns its pid, or
-// -errno. Signals are blocked around it.
-long cloneChild(childArgs& args, int flags, int* pidfd, cloneArgsK* clone3) {
+// clone3 isn't null (its flags, pidfd and cgroup set), on a stack it maps
+// into stackOut; returns its pid, or -errno. Signals are blocked around it.
+long cloneChild(childArgs& args, unsigned long flags, int* pidfd, cloneArgsK* clone3, childStack& stackOut) {
     void* stack = ::mmap(nullptr, childStackSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK,
                          -1, 0);
     if (stack == MAP_FAILED) return -errno;
+    stackOut.p = stack;
     sigset_t all, old;
     sigfillset(&all);
     long pid;
@@ -440,13 +460,12 @@ long cloneChild(childArgs& args, int flags, int* pidfd, cloneArgsK* clone3) {
             clone3->stackSize = childStackSize;
             pid = gopp_clone3_trampoline(clone3, sizeof(*clone3), childMain, &args);
         } else {
-            pid = ::clone(childMain, static_cast<char*>(stack) + childStackSize, flags, &args, pidfd, nullptr,
-                          nullptr);
+            pid = ::clone(childMain, static_cast<char*>(stack) + childStackSize, static_cast<int>(flags), &args, pidfd,
+                          nullptr, nullptr);
             if (pid < 0) pid = -errno;
         }
         pthread_sigmask(SIG_SETMASK, &old, nullptr);
     }
-    ::munmap(stack, childStackSize);
     return pid;
 }
 
@@ -493,6 +512,7 @@ int writeUidGidMappings(long pid, const SysProcAttr& sys, const std::string& uid
 namespace detail {
 
 bool forceClone3 = false;
+std::atomic<unsigned long> lastCloneFlags{0};
 
 bool checkClonePidfd() {
     // A child that exits at once, without an exit signal, as in Go: a
@@ -565,17 +585,27 @@ std::pair<int, gopp::error> ForkExec(std::string_view argv0, std::span<const str
     std::vector<gid_t> groups;
     if (sys->Credential) groups.assign(sys->Credential->Groups.begin(), sys->Credential->Groups.end());
 
-    // The ID mappings, and what the child writes after unshare.
+    // The ID mappings, and what the child writes after unshare. The parent
+    // writes them while the child waits, unless the child unshares its user
+    // namespace and writes its own.
     bool mappings = !sys->UidMappings.empty() || !sys->GidMappings.empty();
+    bool parentMaps = mappings && (sys->Unshareflags & CLONE_NEWUSER_) == 0;
     std::string uidmap = formatIDMappings(sys->UidMappings);
     std::string gidmap = formatIDMappings(sys->GidMappings);
     std::string setgroups = sys->GidMappingsEnableSetgroups ? "allow" : "deny";
 
     uint64_t flags = sys->Cloneflags;
-    // With CLONE_VFORK the parent would wait for the child, while the
-    // child waits for the parent's mappings (Go would hang there); a new
-    // user namespace rules it out anyway.
-    if (((sys->Cloneflags | sys->Unshareflags) & CLONE_NEWUSER_) == 0 && !mappings) flags |= CLONE_VFORK | CLONE_VM;
+    // Nothing of this process copied: CLONE_VM. With CLONE_VFORK the parent
+    // would wait for the child, while the child waits for the parent's
+    // mappings; such a child runs beside its parent until it execs, and
+    // the parent keeps its stack meanwhile (childStack). Go copies the
+    // process for any new user namespace, whose page tables a large process
+    // takes long to copy. A new time namespace can't share the parent's
+    // memory: the kernel refuses CLONE_VM with CLONE_NEWTIME.
+    if ((flags & CLONE_NEWTIME_) == 0) {
+        flags |= CLONE_VM;
+        if (!parentMaps && (flags & CLONE_NEWUSER_) == 0) flags |= CLONE_VFORK;
+    }
     if (sys->PidFD) flags |= CLONE_PIDFD;
     int pidfd = -1;
     // Whether to use clone3: CLONE_INTO_CGROUP and CLONE_NEWTIME need it.
@@ -627,31 +657,33 @@ std::pair<int, gopp::error> ForkExec(std::string_view argv0, std::span<const str
     args.pipe = p[1];
     // Another pipe for parent to child communication for synchronizing
     // writing of User ID/Group ID mappings.
-    if (mappings && ::pipe2(args.mapPipe, O_CLOEXEC) < 0) {
+    if (parentMaps && ::pipe2(args.mapPipe, O_CLOEXEC) < 0) {
         int e = errno;
         ForkLock.Unlock();
         ::close(p[0]);
         ::close(p[1]);
         return {0, errnoError(e)};
     }
-    long pid = cloneChild(args, clone3 ? 0 : static_cast<int>(flags | SIGCHLD), &pidfd, clone3 ? &*clone3 : nullptr);
+    detail::lastCloneFlags.store(static_cast<unsigned long>(clone3 ? clone3->flags : flags), std::memory_order_relaxed);
+    childStack stack;
+    long pid = cloneChild(args, clone3 ? 0 : static_cast<unsigned long>(flags | SIGCHLD), &pidfd,
+                          clone3 ? &*clone3 : nullptr, stack);
     ForkLock.Unlock();
     ::close(p[1]);
     if (pid < 0) {
         ::close(p[0]);
-        if (mappings) {
+        if (parentMaps) {
             ::close(args.mapPipe[0]);
             ::close(args.mapPipe[1]);
         }
         return {0, errnoError(static_cast<int>(-pid))};
     }
 
-    if (mappings) {
+    if (parentMaps) {
         ::close(args.mapPipe[0]);
-        // The uid/gid mappings are written after fork, or by the child
-        // after unshare(2) of its user namespace.
-        int err2 = 0;
-        if ((sys->Unshareflags & CLONE_NEWUSER_) == 0) err2 = writeUidGidMappings(pid, *sys, uidmap, gidmap);
+        // The uid/gid mappings are written after the clone; a child that
+        // unshares its user namespace writes its own after unshare(2).
+        int err2 = writeUidGidMappings(pid, *sys, uidmap, gidmap);
         while (::write(args.mapPipe[1], &err2, sizeof(err2)) < 0 && errno == EINTR) {
         }
         ::close(args.mapPipe[1]);
