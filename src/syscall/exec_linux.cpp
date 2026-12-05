@@ -178,7 +178,9 @@ struct childArgs {
     const gid_t* groups;
     long ngroups;
     long ppid;
-    const sigset_t* oldmask;  // the mask to restore
+    // The mask to restore, held here: a child made without CLONE_VFORK
+    // reads it after cloneChild has returned.
+    sigset_t oldmask;
     // The ID mappings: the pipe the parent reports writing them on, -1
     // without; and what the child writes after unshare(CLONE_NEWUSER).
     int mapPipe[2];
@@ -259,7 +261,7 @@ struct capData {
             rawSyscall(SYS_rt_sigaction, s, reinterpret_cast<long>(&dfl), 0, 8, 0, 0);
         }
     }
-    rawSyscall(SYS_rt_sigprocmask, SIG_SETMASK, reinterpret_cast<long>(a->oldmask), 0, 8, 0, 0);
+    rawSyscall(SYS_rt_sigprocmask, SIG_SETMASK, reinterpret_cast<long>(&a->oldmask), 0, 8, 0, 0);
 
     if (sys->Unshareflags != 0) {
         CHILD_CALL(SYS_unshare, static_cast<long>(sys->Unshareflags), 0, 0, 0, 0, 0);
@@ -450,11 +452,12 @@ long cloneChild(childArgs& args, unsigned long flags, int* pidfd, cloneArgsK* cl
     sigfillset(&all);
     long pid;
     {
-        // The thread is suspended until the child execs: a blocking call.
+        // With CLONE_VFORK the thread is suspended until the child execs: a
+        // blocking call.
         // Go's runtime_BeforeFork blocks the signals.
         runtime::blockingCall b;
         pthread_sigmask(SIG_SETMASK, &all, &old);
-        args.oldmask = &old;
+        args.oldmask = old;
         if (clone3) {
             clone3->stack = reinterpret_cast<uint64_t>(stack);
             clone3->stackSize = childStackSize;

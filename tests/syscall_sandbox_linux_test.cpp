@@ -297,6 +297,30 @@ TEST(SyscallSandbox, MapsTheParentCantWriteFailTheStart) {
     EXPECT_NE(r.flags & CLONE_VM, 0u);
 }
 
+// The child's signal mask is the parent's, as for any other child: the
+// child, which runs beside the parent, restores it after the parent has
+// written its maps, from memory that is still the child's to read.
+TEST(SyscallSandbox, AChildInANewUserNamespaceGetsTheParentsSignalMask) {
+    auto [grep, lerr] = os::exec::LookPath("grep");
+    if (lerr) GTEST_SKIP() << "no grep: " << lerr;
+    auto blocked = [&](const syscall::SysProcAttr& sys) -> std::pair<std::string, error> {
+        auto cmd = os::exec::Command(grep.str(), "SigBlk", "/proc/self/status");
+        cmd->SysProcAttr = sys;
+        auto [out, err] = cmd->CombinedOutput();
+        return {std::string(asStringView(out)), err};
+    };
+    auto [want, werr] = blocked(syscall::SysProcAttr{});
+    ASSERT_FALSE(werr) << werr << ": " << want;
+    ASSERT_TRUE(want.starts_with("SigBlk:")) << want;
+    syscall::SysProcAttr sys = mappedRoot(syscall::CLONE_NEWUSER_ | syscall::CLONE_NEWNS_);
+    if (auto [out, err] = blocked(sys); err && notSupported(err)) GTEST_SKIP() << "user namespaces: " << err;
+    for (int k = 0; k < 20; k++) {
+        auto [got, err] = blocked(sys);
+        ASSERT_FALSE(err) << err << ": " << got;
+        EXPECT_EQ(got, want) << k;
+    }
+}
+
 TEST(SyscallSandbox, ManyChildrenInNewUserNamespacesAtOnce) {
     syscall::SysProcAttr sys = mappedRoot(syscall::CLONE_NEWUSER_ | syscall::CLONE_NEWNS_);
     if (idsRun r = runIds(sys); r.err && !r.started && notSupported(r.err)) GTEST_SKIP() << "user namespaces: " << r.err;
