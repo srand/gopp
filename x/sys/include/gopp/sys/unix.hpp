@@ -107,6 +107,13 @@ using syscall::SetNonblock;
 using syscall::Setpgid;
 using syscall::Setrlimit;
 using syscall::Setsid;
+using syscall::Bind;
+using syscall::Recvfrom;
+using syscall::Sendto;
+using syscall::Sockaddr;
+using syscall::SockaddrInet4;
+using syscall::SockaddrInet6;
+using syscall::SockaddrUnix;
 using syscall::Socket;
 using syscall::Socketpair;
 using syscall::Stat;
@@ -592,6 +599,26 @@ gopp::error UtimesNanoAt(int dirfd, std::string_view path, std::span<const Times
 // unix.Renameat
 gopp::error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string_view newpath);
 
+// unix.OpenHow: how Openat2 opens a file (struct open_how).
+struct OpenHow {
+    uint64 Flags = 0;
+    uint64 Mode = 0;
+    uint64 Resolve = 0;
+};
+
+// OpenHow's Resolve: how Openat2 resolves the path.
+inline constexpr uint64 RESOLVE_NO_XDEV_ = 0x1;
+inline constexpr uint64 RESOLVE_NO_MAGICLINKS_ = 0x2;
+inline constexpr uint64 RESOLVE_NO_SYMLINKS_ = 0x4;
+inline constexpr uint64 RESOLVE_BENEATH_ = 0x8;
+inline constexpr uint64 RESOLVE_IN_ROOT_ = 0x10;
+inline constexpr uint64 RESOLVE_CACHED_ = 0x20;
+
+// unix.Openat2: openat2(2), the descriptor of path relative to dirfd,
+// opened as how says; with RESOLVE_IN_ROOT_, dirfd is the root that path
+// and the symbolic links on its way resolve in.
+std::pair<int, gopp::error> Openat2(int dirfd, std::string_view path, const OpenHow* how);
+
 // unix.Fadvise: posix_fadvise(2), advice (FADV_DONTNEED_, ...) about the
 // bytes [offset, offset+length) of fd (to the end if length is 0).
 gopp::error Fadvise(int fd, int64 offset, int64 length, int advice);
@@ -652,6 +679,24 @@ gopp::error Setns(int fd, int nstype);
 // of the descriptor targetfd of the process that pidfd refers to.
 std::pair<int, gopp::error> PidfdOpen(int pid, int flags);
 std::pair<int, gopp::error> PidfdGetfd(int pidfd, int targetfd, int flags);
+
+// unix.Iovec and RemoteIovec: a buffer of this process, and one of
+// another process's memory, for ProcessVMReadv.
+struct Iovec {
+    byte* Base = nullptr;
+    uint64 Len = 0;
+};
+struct RemoteIovec {
+    uintptr Base = 0;
+    int Len = 0;
+};
+
+// unix.ProcessVMReadv: process_vm_readv(2), reads the memory of the process
+// pid at remoteIov into localIov; the number of bytes read, which stops
+// short at the first remote buffer that isn't wholly readable. Needs the
+// right to trace pid.
+std::pair<int, gopp::error> ProcessVMReadv(int pid, std::span<const Iovec> localIov,
+                                           std::span<const RemoteIovec> remoteIov, uint64 flags);
 
 // unix.Gettid
 int Gettid() noexcept;

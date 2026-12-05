@@ -2,19 +2,20 @@
 // names: syscall_unix_test.go (TestRlimit, TestDup, TestPoll, TestFstatat,
 // TestFchmodat, TestMkdev, TestPipe, TestRenameat, TestUtimesNanoAt),
 // syscall_linux_test.go (TestIoctlIfreq, TestPrctlRetInt,
-// TestSchedSetaffinity, TestStatx, TestFaccessat), dup3_test.go,
+// TestSchedSetaffinity, TestStatx, TestFaccessat, TestOpenat2), dup3_test.go,
 // pipe2_test.go and ifreq_linux_test.go (the tests of the exported API;
 // TestIfreqWithData and TestIfreqAlignment check unexported parts).
 //
 // Adapted: TestPrctlRetInt sets PR_SET_NO_NEW_PRIVS in a helper process,
 // as go++ has no runtime.LockOSThread to give it a throwaway thread.
 // Left out: the tests of calls go++'s unix doesn't have (Epoll, Timerfd,
-// Pselect, Openat2, ...), and those of other systems.
+// Pselect, ...), and those of other systems.
 //
 // Then go++'s own tests: Prctl, Setns, CloseRange, the pidfd calls,
-// Fadvise, inotify, the terminal ioctls, and seccomp filters and user
-// notification (in helper processes, as they last for the life of a
-// process).
+// ProcessVMReadv, Fadvise, inotify, the terminal ioctls, seccomp filters
+// and user notification (in helper processes, as they last for the life
+// of a process), and syscall's Bind, Sendto and Recvfrom, which unix
+// shares.
 #include "go_helper.hpp"
 #include "go_os_test_util.hpp"
 
@@ -923,4 +924,112 @@ TEST(XSysUnix, Setns) {
     std::string s = out(o);
     if (s.starts_with(skipPrefix)) GTEST_SKIP() << s;
     EXPECT_EQ(s, "ok");
+}
+
+TEST(GoXSysUnix, Openat2) {
+    unix::OpenHow how{.Flags = uint64(unix::O_RDONLY_)};
+    auto [fd, err] = unix::Openat2(unix::AT_FDCWD_, ".", &how);
+    if (err) {
+        if (err == unix::ENOSYS_ || err == unix::EPERM_) GTEST_SKIP() << "openat2: " << err << " (old kernel? need Linux >= 5.6)";
+        FAIL() << "openat2: " << err;
+    }
+    ASSERT_FALSE(unix::Close(fd)) << "close";
+
+    // prepare
+    TempDir tempDir;
+    std::string subdir = join(tempDir, "dir");
+    ASSERT_FALSE(os::Mkdir(subdir, 0755));
+    std::string symlink = join(subdir, "symlink");
+    ASSERT_FALSE(os::Symlink("../", symlink));
+
+    auto [dirfd, oerr] = unix::Open(subdir, unix::O_RDONLY_, 0);
+    ASSERT_FALSE(oerr) << "open(" << subdir << "): " << oerr;
+
+    // openat2 with no extra flags -- should succeed
+    std::tie(fd, err) = unix::Openat2(dirfd, "symlink", &how);
+    EXPECT_FALSE(err) << "Openat2 should succeed, got " << err;
+    ASSERT_FALSE(unix::Close(fd)) << "close";
+
+    // open with RESOLVE_BENEATH, should result in EXDEV
+    how.Resolve = unix::RESOLVE_BENEATH_;
+    std::tie(fd, err) = unix::Openat2(dirfd, "symlink", &how);
+    if (!err) unix::Close(fd);
+    EXPECT_EQ(err, unix::EXDEV_) << "Openat2 should fail with EXDEV, got " << err;
+    unix::Close(dirfd);
+}
+
+// go++: with RESOLVE_IN_ROOT_, an absolute symbolic link resolves in the
+// directory given as the root.
+TEST(XSysUnix, Openat2InRoot) {
+    TempDir root;
+    ASSERT_FALSE(os::MkdirAll(join(root, "etc"), 0755));
+    ASSERT_FALSE(os::WriteFile(join(root, "etc/inside"), std::string_view("in"), 0644));
+    ASSERT_FALSE(os::Symlink("/etc/inside", join(root, "link")));
+    auto [rootfd, oerr] = unix::Open(std::string(root), unix::O_PATH_ | unix::O_CLOEXEC_, 0);
+    ASSERT_FALSE(oerr) << oerr;
+    unix::OpenHow how{.Flags = uint64(unix::O_RDONLY_ | unix::O_CLOEXEC_), .Resolve = unix::RESOLVE_IN_ROOT_};
+    auto [fd, err] = unix::Openat2(rootfd, "/link", &how);
+    if (err == unix::ENOSYS_ || err == unix::EPERM_) GTEST_SKIP() << "openat2: " << err;
+    ASSERT_FALSE(err) << err;
+    byte b[8]{};
+    auto [n, rerr] = unix::Read(fd, b);
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(b), std::size_t(n)), "in");
+    unix::Close(fd);
+    // And "..", however many, stays in it.
+    std::tie(fd, err) = unix::Openat2(rootfd, "../../../../etc/inside", &how);
+    EXPECT_FALSE(err) << err;
+    if (!err) unix::Close(fd);
+    unix::Close(rootfd);
+}
+
+// go++: ProcessVMReadv reads this process's own memory, and stops at an
+// address that isn't mapped.
+TEST(XSysUnix, ProcessVMReadv) {
+    std::string src = "hello, process_vm_readv";
+    std::array<byte, 64> dst{};
+    unix::Iovec local[] = {{.Base = dst.data(), .Len = dst.size()}};
+    unix::RemoteIovec remote[] = {{.Base = reinterpret_cast<uintptr>(src.data()), .Len = int(src.size())}};
+    auto [n, err] = unix::ProcessVMReadv(unix::Getpid(), local, remote, 0);
+    if (err == unix::ENOSYS_ || err == unix::EPERM_) GTEST_SKIP() << "process_vm_readv: " << err;
+    ASSERT_FALSE(err) << err;
+    EXPECT_EQ(n, int(src.size()));
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(dst.data()), std::size_t(n)), src);
+
+    unix::RemoteIovec bad[] = {{.Base = 8, .Len = 8}};
+    auto [n2, err2] = unix::ProcessVMReadv(unix::Getpid(), local, bad, 0);
+    EXPECT_EQ(err2, syscall::errnoError(EFAULT)) << n2;
+}
+
+// go++: a datagram sent with Sendto to a socket bound with Bind comes in
+// through Recvfrom, with the sender's address.
+TEST(XSysUnix, BindSendtoRecvfrom) {
+    auto [r, err] = unix::Socket(unix::AF_INET_, unix::SOCK_DGRAM_ | unix::SOCK_CLOEXEC_, 0);
+    ASSERT_FALSE(err) << err;
+    unix::SockaddrInet4 at;
+    at.Addr = {127, 0, 0, 1};
+    // A port of its own: go++'s syscall has no Getsockname to ask for the
+    // one the kernel would choose.
+    error berr;
+    for (int i = 0; i < 100; i++) {
+        at.Port = 20000 + (unix::Getpid() + i * 7919) % 30000;
+        if (!(berr = unix::Bind(r, at))) break;
+    }
+    ASSERT_FALSE(berr) << berr;
+    auto [w, werr] = unix::Socket(unix::AF_INET_, unix::SOCK_DGRAM_ | unix::SOCK_CLOEXEC_, 0);
+    ASSERT_FALSE(werr) << werr;
+    ASSERT_FALSE(unix::Sendto(w, as_bytes(std::string_view("ping")), 0, at));
+    byte buf[16]{};
+    auto [n, from, rerr] = unix::Recvfrom(r, buf, 0);
+    ASSERT_FALSE(rerr) << rerr;
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(buf), std::size_t(n)), "ping");
+    auto* in4 = dynamic_cast<unix::SockaddrInet4*>(from.get());
+    ASSERT_TRUE(in4);
+    EXPECT_EQ(in4->Addr, (std::array<byte, 4>{127, 0, 0, 1}));
+    EXPECT_NE(in4->Port, 0);
+    // An address that isn't one: a port out of range.
+    unix::SockaddrInet4 bad;
+    bad.Port = 70000;
+    EXPECT_EQ(unix::Sendto(w, as_bytes(std::string_view("x")), 0, bad), unix::EINVAL_);
+    unix::Close(r);
+    unix::Close(w);
 }

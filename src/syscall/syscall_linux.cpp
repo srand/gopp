@@ -13,6 +13,9 @@
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
@@ -25,6 +28,7 @@
 
 #include <cerrno>
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -584,6 +588,109 @@ gopp::error PivotRoot(std::string_view newroot, std::string_view putold) {
 
 std::pair<int, gopp::error> Socket(int domain, int typ, int proto) {
     return intOf(rawSys([&] { return ::socket(domain, typ, proto); }));
+}
+
+uint32 SockaddrInet4::raw(std::span<byte> buf) const {
+    if (Port < 0 || Port > 0xffff || buf.size() < sizeof(sockaddr_in)) return 0;
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(static_cast<uint16_t>(Port));
+    std::memcpy(&sa.sin_addr, Addr.data(), Addr.size());
+    std::memcpy(buf.data(), &sa, sizeof sa);
+    return sizeof sa;
+}
+
+uint32 SockaddrInet6::raw(std::span<byte> buf) const {
+    if (Port < 0 || Port > 0xffff || buf.size() < sizeof(sockaddr_in6)) return 0;
+    sockaddr_in6 sa{};
+    sa.sin6_family = AF_INET6;
+    sa.sin6_port = htons(static_cast<uint16_t>(Port));
+    sa.sin6_scope_id = ZoneId;
+    std::memcpy(&sa.sin6_addr, Addr.data(), Addr.size());
+    std::memcpy(buf.data(), &sa, sizeof sa);
+    return sizeof sa;
+}
+
+uint32 SockaddrUnix::raw(std::span<byte> buf) const {
+    sockaddr_un sa{};
+    std::string_view name = Name.view();
+    // As Go's: the name, NUL-terminated unless it fills sun_path; an
+    // abstract name's '@' is a NUL byte.
+    if (name.size() > sizeof sa.sun_path || buf.size() < sizeof sa) return 0;
+    sa.sun_family = AF_UNIX;
+    std::memcpy(sa.sun_path, name.data(), name.size());
+    if (!name.empty() && name[0] == '@') sa.sun_path[0] = 0;
+    uint32 n = static_cast<uint32>(offsetof(sockaddr_un, sun_path) + name.size());
+    if (!name.empty() && name[0] != '@' && name.size() < sizeof sa.sun_path) n++;  // the NUL
+    std::memcpy(buf.data(), &sa, sizeof sa);
+    return n;
+}
+
+namespace {
+
+// The Sockaddr of a struct sockaddr the kernel filled in; nil for another
+// family.
+ptr<Sockaddr> anyToSockaddr(const sockaddr_storage& ss, socklen_t len) {
+    switch (ss.ss_family) {
+    case AF_INET: {
+        if (len < sizeof(sockaddr_in)) return nullptr;
+        const auto* in = reinterpret_cast<const sockaddr_in*>(&ss);
+        auto sa = make_ptr<SockaddrInet4>();
+        sa->Port = ntohs(in->sin_port);
+        std::memcpy(sa->Addr.data(), &in->sin_addr, sa->Addr.size());
+        return sa;
+    }
+    case AF_INET6: {
+        if (len < sizeof(sockaddr_in6)) return nullptr;
+        const auto* in = reinterpret_cast<const sockaddr_in6*>(&ss);
+        auto sa = make_ptr<SockaddrInet6>();
+        sa->Port = ntohs(in->sin6_port);
+        sa->ZoneId = in->sin6_scope_id;
+        std::memcpy(sa->Addr.data(), &in->sin6_addr, sa->Addr.size());
+        return sa;
+    }
+    case AF_UNIX: {
+        const auto* un = reinterpret_cast<const sockaddr_un*>(&ss);
+        auto sa = make_ptr<SockaddrUnix>();
+        std::size_t n = len > offsetof(sockaddr_un, sun_path) ? len - offsetof(sockaddr_un, sun_path) : 0;
+        std::string name(un->sun_path, std::min(n, sizeof un->sun_path));
+        if (!name.empty() && name[0] == 0) {
+            name[0] = '@';  // an abstract name
+        } else if (auto nul = name.find('\0'); nul != std::string::npos) {
+            name.resize(nul);
+        }
+        sa->Name = string(name);
+        return sa;
+    }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+gopp::error Bind(int fd, const Sockaddr& sa) {
+    sockaddr_storage ss{};
+    std::span<byte> buf(reinterpret_cast<byte*>(&ss), sizeof ss);
+    uint32 n = sa.raw(buf);
+    if (n == 0) return EINVAL_;
+    return errOf(rawSys([&] { return ::bind(fd, reinterpret_cast<const sockaddr*>(&ss), n); }));
+}
+
+std::tuple<int, ptr<Sockaddr>, gopp::error> Recvfrom(int fd, std::span<byte> p, int flags) {
+    sockaddr_storage ss{};
+    socklen_t len = sizeof ss;
+    long r = blockingSys([&] { return ::recvfrom(fd, p.data(), p.size(), flags, reinterpret_cast<sockaddr*>(&ss), &len); });
+    if (r < 0) return {0, nullptr, errnoError(static_cast<int>(-r))};
+    return {static_cast<int>(r), anyToSockaddr(ss, len), nullptr};
+}
+
+gopp::error Sendto(int fd, std::span<const byte> p, int flags, const Sockaddr& to) {
+    sockaddr_storage ss{};
+    std::span<byte> buf(reinterpret_cast<byte*>(&ss), sizeof ss);
+    uint32 n = to.raw(buf);
+    if (n == 0) return EINVAL_;
+    long r = blockingSys([&] { return ::sendto(fd, p.data(), p.size(), flags, reinterpret_cast<const sockaddr*>(&ss), n); });
+    return errOf(r);
 }
 
 gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span<const string> envv) {

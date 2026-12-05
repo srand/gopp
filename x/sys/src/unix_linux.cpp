@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <linux/filter.h>
+#include <linux/openat2.h>
 #include <linux/seccomp.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -16,6 +17,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <termios.h>
@@ -71,6 +73,9 @@ static_assert(SECCOMP_IOCTL_NOTIF_RECV_ == SECCOMP_IOCTL_NOTIF_RECV &&
               SECCOMP_IOCTL_NOTIF_ADDFD_ == SECCOMP_IOCTL_NOTIF_ADDFD);
 
 // The structs are the kernel's.
+static_assert(sizeof(OpenHow) == sizeof(struct open_how) && RESOLVE_IN_ROOT_ == RESOLVE_IN_ROOT &&
+              RESOLVE_NO_MAGICLINKS_ == RESOLVE_NO_MAGICLINKS && RESOLVE_BENEATH_ == RESOLVE_BENEATH);
+static_assert(sizeof(Iovec) == sizeof(struct iovec) && sizeof(RemoteIovec) == sizeof(struct iovec));
 static_assert(sizeof(Statx_t) == sizeof(struct statx) && offsetof(Statx_t, Mtime) == offsetof(struct statx, stx_mtime) &&
               offsetof(Statx_t, Dev_minor) == offsetof(struct statx, stx_dev_minor));
 static_assert(sizeof(PollFd) == sizeof(struct pollfd));
@@ -184,6 +189,12 @@ error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string
     return errOf(blocking([&] { return ::renameat(olddirfd, o.c_str(), newdirfd, n.c_str()); }));
 }
 
+std::pair<int, error> Openat2(int dirfd, std::string_view path, const OpenHow* how) {
+    std::string p;
+    if (!cstr(path, p)) return {-1, EINVAL_};
+    return intOf(blocking([&] { return ::syscall(SYS_openat2, dirfd, p.c_str(), how, sizeof(OpenHow)); }));
+}
+
 error Fadvise(int fd, int64 offset, int64 length, int advice) {
     // posix_fadvise returns the error rather than setting errno.
     int e;
@@ -279,6 +290,14 @@ std::pair<int, error> PidfdOpen(int pid, int flags) {
 
 std::pair<int, error> PidfdGetfd(int pidfd, int targetfd, int flags) {
     return intOf(raw([&] { return ::syscall(SYS_pidfd_getfd, pidfd, targetfd, static_cast<unsigned>(flags)); }));
+}
+
+std::pair<int, error> ProcessVMReadv(int pid, std::span<const Iovec> localIov, std::span<const RemoteIovec> remoteIov,
+                                     uint64 flags) {
+    return intOf(raw([&] {
+        return ::syscall(SYS_process_vm_readv, pid, localIov.data(), localIov.size(), remoteIov.data(),
+                         remoteIov.size(), static_cast<unsigned long>(flags));
+    }));
 }
 
 int Gettid() noexcept { return static_cast<int>(::syscall(SYS_gettid)); }
