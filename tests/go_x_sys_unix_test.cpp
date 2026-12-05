@@ -1091,3 +1091,26 @@ TEST(XSysUnix, IoctlFileCloneErrors) {
     EXPECT_TRUE(same && cloneUnsupported(same)) << same;
     ASSERT_FALSE(f->Close());
 }
+
+TEST(XSysUnix, Xattrs) {
+    TempDir tempDir;
+    std::string f = join(tempDir, "f");
+    ASSERT_FALSE(os::WriteFile(f, std::string_view("x"), 0644));
+    if (error err = unix::Lsetxattr(f, "user.gopp.test", as_bytes(std::string_view("y")), 0)) {
+        if (err == unix::ENOTSUP_ || err == unix::EOPNOTSUPP_) GTEST_SKIP() << "user xattrs aren't supported here: " << err;
+        FAIL() << "lsetxattr: " << err;
+    }
+    auto [size, serr] = unix::Lgetxattr(f, "user.gopp.test", {});
+    ASSERT_FALSE(serr) << serr;
+    EXPECT_EQ(size, 1);
+    std::array<byte, 16> buf{};
+    auto [n, gerr] = unix::Lgetxattr(f, "user.gopp.test", buf);
+    ASSERT_FALSE(gerr) << gerr;
+    ASSERT_EQ(n, 1);
+    EXPECT_EQ(static_cast<char>(buf[0]), 'y');
+    auto [m, merr] = unix::Lgetxattr(f, "user.gopp.missing", buf);
+    EXPECT_EQ(m, -1);
+    const auto* e = errors::As<syscall::Errno>(merr);
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->Code, 61);  // ENODATA
+}
