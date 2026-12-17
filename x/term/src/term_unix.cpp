@@ -1,5 +1,6 @@
 // golang.org/x/term v0.41.0: term.go, term_unix.go and terminal.go's
-// readPasswordLine, for Linux.
+// readPasswordLine, for Linux. Windows' is term_windows.cpp.
+#if !defined(_WIN32)
 #include <gopp/term.hpp>
 
 #include <gopp/io.hpp>
@@ -104,3 +105,5 @@ std::pair<slice<byte>, error> ReadPassword(int fd) {
 }
 
 }  // namespace gopp::term
+
+#endif  // !_WIN32
