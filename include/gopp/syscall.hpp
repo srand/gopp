@@ -121,7 +121,11 @@ extern const error ENOTDIR_;
 extern const error EPERM_;
 extern const error EPIPE_;
 extern const error ESRCH_;
+extern const error EADDRINUSE_;
 extern const error EADDRNOTAVAIL_;
+extern const error EAFNOSUPPORT_;
+extern const error ECONNREFUSED_;
+extern const error ECONNRESET_;
 extern const error EBUSY_;
 extern const error ELOOP_;
 extern const error ENAMETOOLONG_;
@@ -150,6 +154,41 @@ struct Signal {
 
     friend constexpr bool operator==(Signal a, Signal b) noexcept { return a.value == b.value; }
     friend std::ostream& operator<<(std::ostream& os, Signal s) { return os << s.String(); }
+};
+
+// syscall.Sockaddr: a socket's address, for Bind, Sendto and Recvfrom:
+// a SockaddrInet4, SockaddrInet6 or SockaddrUnix.
+class Sockaddr : public object {
+public:
+    // The address as the system's struct sockaddr, written to buf (at
+    // least 112 bytes, a sockaddr_un); its length, or 0 if it can't be
+    // one.
+    virtual uint32 raw(std::span<byte> buf) const = 0;
+};
+
+// syscall.SockaddrInet4
+class SockaddrInet4 : public Sockaddr {
+public:
+    int Port = 0;
+    std::array<byte, 4> Addr{};
+    uint32 raw(std::span<byte> buf) const override;
+};
+
+// syscall.SockaddrInet6
+class SockaddrInet6 : public Sockaddr {
+public:
+    int Port = 0;
+    uint32 ZoneId = 0;
+    std::array<byte, 16> Addr{};
+    uint32 raw(std::span<byte> buf) const override;
+};
+
+// syscall.SockaddrUnix: a path, or an abstract name that starts with '@'
+// (Linux).
+class SockaddrUnix : public Sockaddr {
+public:
+    string Name;
+    uint32 raw(std::span<byte> buf) const override;
 };
 
 #if defined(_WIN32)
@@ -569,6 +608,118 @@ int Getpagesize() noexcept;
 // syscall.EscapeArg: arg quoted for a command line, as the C runtime's
 // argument parsing (CommandLineToArgvW) reads it back.
 string EscapeArg(std::string_view arg);
+
+
+// ---------------------------------------------------------------------------
+// Winsock (Go's syscall_windows.go and types_windows.go, and
+// internal/syscall/windows's WSASocket). A socket is a Handle (a SOCKET);
+// the calls start Winsock (WSAStartup, version 2.2) once, on first use, as
+// Go's internal/poll.InitWSA does when net is initialized. Their errors
+// are Winsock's codes (WSAECONNREFUSED, 10061, ...) as Errnos.
+
+inline constexpr int AF_UNSPEC_ = 0;
+inline constexpr int AF_UNIX_ = 1;
+inline constexpr int AF_INET_ = 2;
+inline constexpr int AF_INET6_ = 23;
+inline constexpr int SOCK_STREAM_ = 1;
+inline constexpr int SOCK_DGRAM_ = 2;
+inline constexpr int SOCK_RAW_ = 3;
+inline constexpr int SOCK_SEQPACKET_ = 5;
+inline constexpr int IPPROTO_IP_ = 0;
+inline constexpr int IPPROTO_TCP_ = 6;
+inline constexpr int IPPROTO_UDP_ = 17;
+inline constexpr int IPPROTO_IPV6_ = 0x29;
+inline constexpr int SOL_SOCKET_ = 0xffff;
+inline constexpr int SO_REUSEADDR_ = 4;
+inline constexpr int SO_KEEPALIVE_ = 8;
+inline constexpr int SO_DONTROUTE_ = 16;
+inline constexpr int SO_BROADCAST_ = 32;
+inline constexpr int SO_LINGER_ = 128;
+inline constexpr int SO_RCVBUF_ = 0x1002;
+inline constexpr int SO_SNDBUF_ = 0x1001;
+inline constexpr int SO_ERROR_ = 0x1007;
+inline constexpr int SO_TYPE_ = 0x1008;
+inline constexpr int SO_UPDATE_ACCEPT_CONTEXT_ = 0x700b;
+inline constexpr int SO_UPDATE_CONNECT_CONTEXT_ = 0x7010;
+inline constexpr int IPV6_V6ONLY_ = 0x1b;
+inline constexpr int TCP_NODELAY_ = 0x01;
+inline constexpr int SOMAXCONN_ = 0x7fffffff;
+inline constexpr int SHUT_RD_ = 0;
+inline constexpr int SHUT_WR_ = 1;
+inline constexpr int SHUT_RDWR_ = 2;
+// WSASocket's flags.
+inline constexpr uint32 WSA_FLAG_OVERLAPPED_ = 0x01;
+inline constexpr uint32 WSA_FLAG_NO_HANDLE_INHERIT_ = 0x80;
+
+// Winsock's errors Go names.
+extern const error WSAEINVAL_;          // 10022
+extern const error WSAEMSGSIZE_;        // 10040
+extern const error WSAEAFNOSUPPORT_;    // 10047
+extern const error WSAEADDRINUSE_;      // 10048
+extern const error WSAEADDRNOTAVAIL_;   // 10049
+extern const error WSAENETUNREACH_;     // 10051
+extern const error WSAENOTCONN_;        // 10057
+extern const error WSAETIMEDOUT_;       // 10060
+extern const error WSAECONNREFUSED_;    // 10061
+extern const error WSAEHOSTUNREACH_;    // 10065
+
+// syscall.WSAStartup: starts Winsock for this process (versions as
+// MAKEWORD(major, minor)). The calls below do it themselves.
+gopp::error WSAStartup(uint32 verreq);
+
+// syscall.Socket: socket(2)'s counterpart, a socket whose handle is
+// inheritable, as Windows makes them. net uses WSASocket.
+std::pair<Handle, gopp::error> Socket(int domain, int typ, int proto);
+// internal/syscall/windows.WSASocket (WSASocket is a macro of
+// <winsock2.h>): WSASocketW with flags
+// (WSA_FLAG_OVERLAPPED_, WSA_FLAG_NO_HANDLE_INHERIT_). Where Windows lacks
+// WSA_FLAG_NO_HANDLE_INHERIT_ (before Windows 7 SP1), the socket is made
+// without it and then made uninheritable (SetHandleInformation), as Go
+// did.
+std::pair<Handle, gopp::error> WSASocket_(int domain, int typ, int proto, uint32 flags);
+// syscall.Closesocket
+gopp::error Closesocket(Handle s);
+// syscall.Bind, Connect (a blocking call), Listen and Shutdown.
+gopp::error Bind(Handle s, const Sockaddr& sa);
+gopp::error Connect(Handle s, const Sockaddr& sa);
+gopp::error Listen(Handle s, int backlog);
+gopp::error Shutdown(Handle s, int how);
+// syscall.Getsockname and Getpeername.
+std::pair<ptr<Sockaddr>, gopp::error> Getsockname(Handle s);
+std::pair<ptr<Sockaddr>, gopp::error> Getpeername(Handle s);
+// syscall.Setsockopt and Getsockopt with the option's bytes, and
+// SetsockoptInt and GetsockoptInt for an int option.
+gopp::error Setsockopt(Handle s, int level, int opt, std::span<const byte> value);
+std::pair<int, gopp::error> Getsockopt(Handle s, int level, int opt, std::span<byte> value);
+gopp::error SetsockoptInt(Handle s, int level, int opt, int value);
+std::pair<int, gopp::error> GetsockoptInt(Handle s, int level, int opt);
+// syscall.WSAIoctl, without overlapped I/O: the bytes written to out.
+std::pair<uint32, gopp::error> WSAIoctl(Handle s, uint32 code, std::span<const byte> in, std::span<byte> out);
+
+// syscall.RawSockaddrAny: room for any socket address (a
+// SOCKADDR_STORAGE), as Winsock fills it in.
+struct RawSockaddrAny {
+    alignas(8) std::array<byte, 128> Raw{};
+    // The Sockaddr it holds (its first len bytes); EAFNOSUPPORT_ for an
+    // address of another family.
+    std::pair<ptr<syscall::Sockaddr>, gopp::error> Sockaddr(int len = 128) const;
+};
+
+// syscall.LoadConnectEx: finds the ConnectEx and AcceptEx extension
+// functions (WSAIoctl's SIO_GET_EXTENSION_FUNCTION_POINTER), once.
+gopp::error LoadConnectEx();
+// syscall.ConnectEx: starts an overlapped connect of the bound socket s
+// to sa; overlapped is the OVERLAPPED of the call. Returns its error
+// (ERROR_IO_PENDING_ while it goes on).
+gopp::error ConnectEx(Handle s, const Sockaddr& sa, void* overlapped);
+// syscall.AcceptEx: starts an overlapped accept on ls into the new
+// socket as, with no data: buf gets the local and remote addresses, each
+// in addrlen bytes (16 more than a RawSockaddrAny). recvd gets the bytes
+// received.
+gopp::error AcceptEx(Handle ls, Handle as, std::span<byte> buf, uint32 addrlen, uint32* recvd, void* overlapped);
+// syscall.GetAcceptExSockaddrs: the local and remote addresses in the
+// buffer of an AcceptEx that completed.
+std::pair<ptr<Sockaddr>, ptr<Sockaddr>> GetAcceptExSockaddrs(std::span<const byte> buf, uint32 addrlen);
 
 #else  // Linux
 
@@ -1179,39 +1330,6 @@ gopp::error PivotRoot(std::string_view newroot, std::string_view putold);
 // SOCK_CLOEXEC_, ...). net's Dial and Listen are what programs use; this
 // is for ioctls such as unix::IoctlIfreq.
 std::pair<int, gopp::error> Socket(int domain, int typ, int proto);
-
-// syscall.Sockaddr: a socket's address, for Bind, Sendto and Recvfrom:
-// a SockaddrInet4, SockaddrInet6 or SockaddrUnix.
-class Sockaddr : public object {
-public:
-    // The address as the kernel's struct sockaddr, written to buf (at least
-    // 112 bytes, a sockaddr_un); its length, or 0 if it can't be one.
-    virtual uint32 raw(std::span<byte> buf) const = 0;
-};
-
-// syscall.SockaddrInet4
-class SockaddrInet4 : public Sockaddr {
-public:
-    int Port = 0;
-    std::array<byte, 4> Addr{};
-    uint32 raw(std::span<byte> buf) const override;
-};
-
-// syscall.SockaddrInet6
-class SockaddrInet6 : public Sockaddr {
-public:
-    int Port = 0;
-    uint32 ZoneId = 0;
-    std::array<byte, 16> Addr{};
-    uint32 raw(std::span<byte> buf) const override;
-};
-
-// syscall.SockaddrUnix: a path, or an abstract name that starts with '@'.
-class SockaddrUnix : public Sockaddr {
-public:
-    string Name;
-    uint32 raw(std::span<byte> buf) const override;
-};
 
 // syscall.Bind: binds the socket fd to sa (bind(2)).
 gopp::error Bind(int fd, const Sockaddr& sa);
