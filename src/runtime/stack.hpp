@@ -11,6 +11,17 @@ namespace gopp::runtime {
 
 std::size_t stackSize() noexcept;
 
+// The operating system's part (os_linux.cpp, os_windows.cpp): the page
+// size, and a new stack of size bytes with a guard below it, whose lowest
+// usable address it returns.
+std::size_t physPageSize() noexcept;
+void* sysStackAlloc(std::size_t size) noexcept;
+#if defined(_WIN32)
+// The start of the reservation of the stack whose lowest usable address
+// is lo: the TIB's DeallocationStack while the stack runs.
+void* stackReservation(void* lo) noexcept;
+#endif
+
 struct G;
 
 // Go's stackalloc and stackfree: gives gp a stack of stackSize() bytes,

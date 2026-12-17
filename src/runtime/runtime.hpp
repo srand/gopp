@@ -9,15 +9,22 @@
 
 #include <gopp/runtime.hpp>
 
+#if !defined(_WIN32)
 #include <signal.h>
+#endif
 #include <sys/types.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
 #include <string_view>
 #include <vector>
+
+#if defined(_WIN32)
+struct _EXCEPTION_POINTERS;  // <windows.h>'s EXCEPTION_POINTERS
+#endif
 
 namespace gopp::runtime {
 
@@ -42,6 +49,34 @@ inline void cpuRelax() noexcept {
 // Locks for runtime internals. They block the thread, are held only for
 // short sections and never across a fiber switch.
 
+// ---------------------------------------------------------------------------
+// Waiting on a word (futexes): futex(2) on Linux, WaitOnAddress on Windows
+// (os_windows.cpp).
+
+#if defined(_WIN32)
+void futexsleep(std::atomic<uint32_t>* addr, uint32_t val) noexcept;
+void futexwakeup(std::atomic<uint32_t>* addr) noexcept;
+#endif
+
+// Blocks while a holds old (std::atomic::wait).
+inline void waitWhile(std::atomic<uint32_t>& a, uint32_t old, std::memory_order mo) noexcept {
+#if defined(_WIN32)
+    futexsleep(&a, old);
+    std::atomic_thread_fence(mo == std::memory_order_relaxed ? std::memory_order_relaxed : std::memory_order_acquire);
+#else
+    a.wait(old, mo);
+#endif
+}
+
+// Wakes one thread blocked in waitWhile on a (std::atomic::notify_one).
+inline void wakeOne(std::atomic<uint32_t>& a) noexcept {
+#if defined(_WIN32)
+    futexwakeup(&a);
+#else
+    a.notify_one();
+#endif
+}
+
 class lockT {
 public:
     void lock() noexcept {
@@ -51,7 +86,7 @@ public:
     }
 
     void unlock() noexcept {
-        if (s_.exchange(0, std::memory_order_release) == 2) s_.notify_one();
+        if (s_.exchange(0, std::memory_order_release) == 2) wakeOne(s_);
     }
 
 private:
@@ -236,6 +271,9 @@ struct M {
     // preempted is set while the M runs its fiber without the P it lost,
     // and only this M's thread touches it.
     pid_t tid = 0;
+#if defined(_WIN32)
+    void* thread = nullptr;  // the thread's HANDLE, for SuspendThread
+#endif
     std::atomic<P*> preemptP{nullptr};
     std::atomic<uint32_t> preemptTick{0};
     std::atomic<P*> retaken{nullptr};
@@ -302,6 +340,35 @@ void injectglist(glist& list) noexcept;
 uint32_t fastrand() noexcept;
 
 void ensureInit() noexcept;
+
+// ---------------------------------------------------------------------------
+// The operating system's threads (os_linux.cpp, os_windows.cpp), after
+// Go's os_linux.go and os_windows.go.
+
+// The calling thread's id: gettid on Linux, GetCurrentThreadId on Windows.
+pid_t gettid() noexcept;
+// Starts a detached thread that runs fn(arg) on a stack of size bytes;
+// dies with failure if it can't (Go's newosproc).
+void newosproc(void* (*fn)(void*), void* arg, std::size_t size, const char* failure) noexcept;
+// Sets up the calling thread as m's (Go's minit).
+void minit(M* m) noexcept;
+// The number of CPUs the process may run on (Go's getproccount).
+int getproccount() noexcept;
+// The wall clock: seconds and nanoseconds since the Unix epoch (Go's
+// walltime).
+void walltime(int64_t& sec, int32_t& nsec) noexcept;
+// Yields the thread's CPU (Go's osyield).
+void osyield() noexcept;
+// Sleeps the thread for ns nanoseconds (Go's usleep), for sysmon.
+void usleep(int64_t ns) noexcept;
+// Asks mp's thread to give up its P (Go's preemptM): SIGURG on Linux,
+// whose handler calls preemptHandoff; on Windows the thread is suspended
+// and preemptHandoff runs on its behalf.
+void preemptM(M* mp) noexcept;
+// Gives up m's P if sysmon asked for it and its fiber is outside the
+// runtime (proc.cpp). Runs on m's thread in a signal handler, or with it
+// suspended: atomics only, no locks.
+void preemptHandoff(M* m) noexcept;
 
 // Whether the calling fiber's P has other fibers to run: in its run queue,
 // or the global one. False outside fibers.
@@ -410,9 +477,19 @@ bool isMainThread(pid_t t) noexcept;
 [[noreturn]] void dopanic(std::string_view msg) noexcept;
 // The same for "fatal error: msg", which prints all fibers.
 [[noreturn]] void dofatal(const char* msg) noexcept;
+#if defined(_WIN32)
+// The report of a fatal exception (an access violation, a division by
+// zero, a stack overflow, ...): Windows' crash signals. ep is an
+// EXCEPTION_POINTERS*.
+[[noreturn]] void crashException(::_EXCEPTION_POINTERS* ep) noexcept;
+// The report of a C++ exception no frame handles; ue is its
+// _Unwind_Exception.
+[[noreturn]] void crashCxxException(void* ue) noexcept;
+#else
 // The handler of the crash signals: SIGSEGV, SIGBUS, SIGFPE, SIGILL,
 // SIGTRAP, SIGABRT, SIGSYS and SIGQUIT.
 [[noreturn]] void crashSignal(int sig, siginfo_t* info, void* uc) noexcept;
+#endif
 // The traceback's part of the SIGURG handler: answers a request to print
 // the stack of this thread. Async-signal-safe.
 void tracebackSignal(void* uc) noexcept;

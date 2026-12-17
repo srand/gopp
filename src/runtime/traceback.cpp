@@ -21,10 +21,21 @@
 // running on another thread, and a thread the runtime didn't start, are
 // sent SIGURG with a request: the handler collects its own stack for the
 // reporting thread, and stays in the handler until the process exits.
+//
+// Windows: stacks are walked with RtlVirtualUnwind over the .pdata unwind
+// tables (x64 GCC's frame pointer needn't point at the saved one), a
+// parked fiber's from the registers its context switch saved, and another
+// running thread's suspended, from its context; crashes are exceptions,
+// reported by the unhandled-exception filter of signal_windows.cpp (see
+// crashException). An exception that escapes a fiber is reported from
+// runFiberFn's frame in the search phase, by an SEH handler of its own.
 #include "context.hpp"
 #include "runtime.hpp"
 
+#include "stack.hpp"
+
 #include <cxxabi.h>
+#if !defined(_WIN32)
 #include <link.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -32,6 +43,7 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#endif
 #include <unwind.h>
 
 #include <algorithm>
@@ -65,15 +77,73 @@ struct goppDwarfEhBases {
     void* dbase;
     void* func;
 };
+#if defined(_WIN32)
+// runFiberFn's SEH handler (see runFiberFn).
+int gopp_fiber_seh(void* record, void* frame, void* context, void* dispatch);
+#else
 const void* _Unwind_Find_FDE(void* pc, goppDwarfEhBases* bases);
 
 _Unwind_Reason_Code gopp_fiber_personality(int version, _Unwind_Action actions, _Unwind_Exception_Class cls,
                                            _Unwind_Exception* ue, _Unwind_Context* ctx);
+#endif
 }
+
+#if defined(_WIN32)
+#include "windows.hpp"
+#endif
 
 namespace gopp::runtime {
 
 namespace {
+
+// ---------------------------------------------------------------------------
+// The operating system
+
+#if defined(_WIN32)
+
+// Writes to standard error; returns the bytes written, or -1.
+long writeStderr(const char* p, size_t n) noexcept {
+    DWORD w = 0;
+    if (!::WriteFile(::GetStdHandle(STD_ERROR_HANDLE), p, static_cast<DWORD>(n), &w, nullptr)) return -1;
+    return static_cast<long>(w);
+}
+
+void sleepMs(long ms) noexcept { ::Sleep(static_cast<DWORD>(ms)); }
+
+void* mapMemory(size_t bytes) noexcept { return ::VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); }
+
+void unmapMemory(void* p, size_t) noexcept { ::VirtualFree(p, 0, MEM_RELEASE); }
+
+[[noreturn]] void exitNow(int code) noexcept {
+    ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(code));
+    __builtin_unreachable();
+}
+
+#else
+
+long writeStderr(const char* p, size_t n) noexcept {
+    for (;;) {
+        ssize_t w = ::write(2, p, n);
+        if (w < 0 && errno == EINTR) continue;
+        return static_cast<long>(w);
+    }
+}
+
+void sleepMs(long ms) noexcept {
+    struct timespec ts{0, ms * 1'000'000};
+    ::nanosleep(&ts, nullptr);
+}
+
+void* mapMemory(size_t bytes) noexcept {
+    void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? nullptr : p;
+}
+
+void unmapMemory(void* p, size_t bytes) noexcept { ::munmap(p, bytes); }
+
+[[noreturn]] void exitNow(int code) noexcept { ::_exit(code); }
+
+#endif
 
 // ---------------------------------------------------------------------------
 // Output to standard error, without stdio.
@@ -85,11 +155,8 @@ struct writer {
     void flush() noexcept {
         size_t off = 0;
         while (off < n) {
-            ssize_t w = ::write(2, buf + off, n - off);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                break;
-            }
+            long w = writeStderr(buf + off, n - off);
+            if (w <= 0) break;
             off += static_cast<size_t>(w);
         }
         n = 0;
@@ -187,6 +254,83 @@ enum class skipTo {
     cfa,  // to the frames whose canonical frame address is above this one
 };
 
+#if defined(_WIN32)
+
+// Walks the stack from the registers in ctx with RtlVirtualUnwind, within
+// [lo, hi) if hi isn't 0. The first frame is at ctx's pc, interrupted
+// there if interrupted (not a return address). A function without unwind
+// information is a leaf, whose return address is at the stack pointer:
+// only the first frame may be one, since everything else made a call.
+void collectCtx(stackPcs& s, CONTEXT ctx, skipTo kind, uintptr_t key, uintptr_t lo, uintptr_t hi,
+                bool interrupted) noexcept {
+    bool started = kind == skipTo::none;
+    for (int depth = 0; depth < 1024 && !s.more; depth++) {
+        uintptr_t pc = ctx.Rip;
+        if (pc == 0) break;
+        if (hi && (ctx.Rsp < lo || ctx.Rsp >= hi)) break;
+        bool ret = depth > 0 || !interrupted;
+        DWORD64 imageBase = 0;
+        // A return address's call is before it: look up the call, which
+        // matters at a function's last byte.
+        PRUNTIME_FUNCTION fn = ::RtlLookupFunctionEntry(ret ? pc - 1 : pc, &imageBase, nullptr);
+        CONTEXT next = ctx;
+        if (fn) {
+            void* handlerData = nullptr;
+            DWORD64 establisher = 0;
+            ::RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, pc, fn, &next, &handlerData, &establisher, nullptr);
+        } else {
+            if (depth > 0) break;
+            next.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
+            next.Rsp = ctx.Rsp + 8;
+        }
+        if (!started) {
+            switch (kind) {
+            case skipTo::none: started = true; break;
+            case skipTo::pc: started = pc == key; break;
+            case skipTo::cfa: started = next.Rsp > key; break;
+            }
+        }
+        if (started) s.push(pc, ret);
+        if (next.Rsp <= ctx.Rsp && depth > 0) break;  // not making progress
+        ctx = next;
+    }
+}
+
+// Collects the calling thread's stack.
+[[gnu::noinline]] void collectHere(stackPcs& s, skipTo kind, uintptr_t key) noexcept {
+    s.clear();
+    CONTEXT ctx;
+    ::RtlCaptureContext(&ctx);
+    collectCtx(s, ctx, kind, key, 0, 0, true);
+}
+
+// The registers that a fiber's context switch saved (context.cpp), as
+// they are when the switch returns into mcall.
+CONTEXT parkedContext(G* gp) noexcept {
+    CONTEXT c{};
+    const auto* sp = static_cast<const uint64_t*>(gp->ctx);
+    c.R15 = sp[24];
+    c.R14 = sp[25];
+    c.R13 = sp[26];
+    c.R12 = sp[27];
+    c.Rdi = sp[28];
+    c.Rsi = sp[29];
+    c.Rbx = sp[30];
+    c.Rbp = sp[31];
+    c.Rip = sp[32];
+    c.Rsp = reinterpret_cast<uintptr_t>(sp + 33);
+    return c;
+}
+
+// The stack of a fiber that is switched out.
+void collectParked(stackPcs& s, G* gp) noexcept {
+    s.clear();
+    if (!gp->ctx) return;
+    collectCtx(s, parkedContext(gp), skipTo::none, 0, gp->stackLo, gp->stackHi, false);
+}
+
+#else
+
 struct unwindState {
     stackPcs* s;
     skipTo kind;
@@ -281,6 +425,15 @@ uintptr_t ucSp(void* uc) noexcept {
 #endif
 }
 
+// The stack of a fiber that is switched out, from the frame pointer mcall
+// left.
+void collectParked(stackPcs& s, G* gp) noexcept {
+    s.clear();
+    collectFp(s, gp->schedFp, gp->stackLo, gp->stackHi);
+}
+
+#endif
+
 // The calling fiber or pseudo-G, without creating one.
 G* currentG() noexcept {
     M* m = getm();
@@ -295,7 +448,17 @@ void btError(void*, const char*, int) {}  // missing debug information: names co
 constinit backtrace_state* btState = nullptr;
 
 backtrace_state* bt() noexcept {
+#if defined(_WIN32)
+    // libbacktrace finds no executable by itself on Windows: it's named.
+    static char self[MAX_PATH];
+    if (!btState) {
+        DWORD k = ::GetModuleFileNameA(nullptr, self, sizeof(self));
+        if (k == 0 || k >= sizeof(self)) return nullptr;
+        btState = __glibcxx_backtrace_create_state(self, 1, btError, nullptr);
+    }
+#else
     if (!btState) btState = __glibcxx_backtrace_create_state(nullptr, 1, btError, nullptr);
+#endif
     return btState;
 }
 
@@ -351,9 +514,45 @@ void lookup(uintptr_t pc) noexcept {
         __glibcxx_backtrace_pcinfo(bt(), pc, pcinfoCb, btError, nullptr);
         __glibcxx_backtrace_syminfo(bt(), pc, syminfoCb, btError, nullptr);
     }
+#if defined(_WIN32)
+    if (info.symval) {
+        info.start = info.symval;
+    } else {
+        DWORD64 imageBase = 0;
+        PRUNTIME_FUNCTION fn = ::RtlLookupFunctionEntry(pc, &imageBase, nullptr);
+        info.start = fn ? imageBase + fn->BeginAddress : 0;
+    }
+#else
     info.start = info.symval ? info.symval
                              : reinterpret_cast<uintptr_t>(_Unwind_FindEnclosingFunction(reinterpret_cast<void*>(pc)));
+#endif
 }
+
+#if defined(_WIN32)
+
+char exePath[MAX_PATH];
+
+// Writes " (C:\path\prog.exe+0x1400012ab)", for a pc that has no source:
+// the address that addr2line -e prog.exe takes, at the image base the
+// program was linked for (it may be loaded elsewhere, with ASLR).
+void putModule(uintptr_t pc) noexcept {
+    HMODULE mod = nullptr;
+    if (!::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<LPCSTR>(pc), &mod))
+        return;
+    DWORD k = ::GetModuleFileNameA(mod, exePath, sizeof(exePath));
+    exePath[k < sizeof(exePath) ? k : 0] = '\0';
+    auto base = reinterpret_cast<uintptr_t>(mod);
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    out.put(" (");
+    out.put(exePath[0] ? exePath : "?");
+    out.put('+');
+    out.hex(pc - base + nt->OptionalHeader.ImageBase);
+    out.put(')');
+}
+
+#else
 
 // The object file a pc is in, and the address in it that addr2line takes:
 // the pc less the load bias, which is 0 for a program that isn't PIE.
@@ -407,6 +606,8 @@ void putModule(uintptr_t pc) noexcept {
     out.put(')');
 }
 
+#endif
+
 // The directory of the runtime's sources, from gentry's file, to hide
 // their frames: inlined calls carry their plain names, not the namespace.
 // Paths may be relative to where go++ was built, so a file there counts
@@ -443,6 +644,8 @@ constexpr std::string_view startFrames[] = {
     "_start", "start_thread", "clone", "clone3", "__clone", "__clone3", "__clone_internal",
     "execute_native_thread_routine",
     "libc_start_main_stage2", "_start_c", "start", "start_c11",
+    // MinGW's CRT and Windows'.
+    "__tmainCRTStartup", "mainCRTStartup", "WinMainCRTStartup", "BaseThreadInitThunk", "RtlUserThreadStart",
 };
 
 // The files of libstdc++'s call plumbing, between a std::thread,
@@ -467,12 +670,17 @@ bool isThrowFrame(std::string_view sym, uintptr_t start) noexcept {
         for (uintptr_t f : {reinterpret_cast<uintptr_t>(&abi::__cxa_throw), reinterpret_cast<uintptr_t>(&abi::__cxa_rethrow),
                             reinterpret_cast<uintptr_t>(&_Unwind_RaiseException),
                             reinterpret_cast<uintptr_t>(&_Unwind_Resume_or_Rethrow),
+#if defined(_WIN32)
+                            reinterpret_cast<uintptr_t>(&gopp_fiber_seh)}) {
+#else
                             reinterpret_cast<uintptr_t>(&gopp_fiber_personality)}) {
+#endif
             if (start == f) return true;
         }
     }
     return sym.starts_with("_Unwind_") || sym == "__cxa_throw" || sym == "__cxa_rethrow" ||
            sym == "__cxa_call_terminate" || sym == "__gxx_personality_v0" || sym == "gopp_fiber_personality" ||
+           sym == "__gxx_personality_seh0" || sym == "_GCC_specific_handler" || sym == "gopp_fiber_seh" ||
            sym.starts_with("_ZSt17rethrow_exception") || sym == "_ZSt9terminatev" ||
            sym.starts_with("_ZN10__cxxabiv111__terminate");
 }
@@ -743,6 +951,15 @@ constinit stackPcs selfPcs;
 
 selfCtx collectSelf(skipTo kind, uintptr_t key, void* uc) noexcept {
     selfCtx c{getm(), currentG(), gettid(), false, &selfPcs};
+#if defined(_WIN32)
+    // An exception's context: its registers where it happened.
+    if (uc) {
+        selfPcs.clear();
+        collectCtx(selfPcs, *static_cast<CONTEXT*>(uc), skipTo::none, 0, 0, 0, true);
+    } else {
+        collectHere(selfPcs, kind, key);
+    }
+#else
     collectHere(selfPcs, kind, key);
     if (selfPcs.n == 0 && c.gp && !c.gp->isThread) {
         // The unwinder didn't get through the signal frame, or found no
@@ -754,6 +971,7 @@ selfCtx collectSelf(skipTo kind, uintptr_t key, void* uc) noexcept {
             collectFp(selfPcs, reinterpret_cast<uintptr_t>(__builtin_frame_address(0)), c.gp->stackLo, c.gp->stackHi);
         }
     }
+#endif
     return c;
 }
 
@@ -784,13 +1002,41 @@ struct stackRequest {
 };
 
 constinit stackRequest req;
+
+#if defined(_WIN32)
+
+// Windows: suspends thread tid, which runs gp, and walks its stack from
+// its registers into req.pcs, as Go's tracebacks of other Ms do. Returns
+// whether it got the stack.
+bool requestStack(pid_t tid, G* gp) noexcept {
+    req.moved = false;
+    req.pcs.clear();
+    HANDLE th = ::OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, static_cast<DWORD>(tid));
+    if (!th) return false;
+    bool ok = false;
+    if (::SuspendThread(th) != static_cast<DWORD>(-1)) {
+        alignas(16) CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_FULL;
+        if (::GetThreadContext(th, &ctx)) {
+            if (!gp->isThread) {
+                M* m = __atomic_load_n(&gp->m, __ATOMIC_RELAXED);
+                req.moved = !m || m->tid != tid || ctx.Rsp < gp->stackLo || ctx.Rsp >= gp->stackHi;
+            }
+            if (!req.moved)
+                collectCtx(req.pcs, ctx, skipTo::none, 0, gp->isThread ? 0 : gp->stackLo,
+                           gp->isThread ? 0 : gp->stackHi, true);
+            ok = true;
+        }
+        ::ResumeThread(th);
+    }
+    ::CloseHandle(th);
+    return ok;
+}
+
+#else
+
 // A thread took the request and didn't finish: it may still write.
 constinit bool reqBroken = false;
-
-void sleepMs(long ms) noexcept {
-    struct timespec ts{0, ms * 1'000'000};
-    ::nanosleep(&ts, nullptr);
-}
 
 // Asks thread tid, which runs gp, for its stack. Returns whether it answered.
 bool requestStack(pid_t tid, G* gp) noexcept {
@@ -837,6 +1083,8 @@ bool answerRequest(skipTo kind, uintptr_t key, void* uc) noexcept {
     return true;
 }
 
+#endif
+
 constexpr std::string_view unavailable = "\tfiber running on other thread; stack unavailable\n";
 
 constinit stackPcs otherPcs;
@@ -860,8 +1108,7 @@ void printOther(const selfCtx& c, G* gp, int level) noexcept {
             printFrames(req.pcs, {level, fiber, false});
         }
     } else if (gp->schedFp) {
-        otherPcs.clear();
-        collectFp(otherPcs, gp->schedFp, gp->stackLo, gp->stackHi);
+        collectParked(otherPcs, gp);
         printFrames(otherPcs, {level, true, false});
     }
     if (fiber) printCreatedBy(gp);
@@ -879,8 +1126,8 @@ void printOthers(const selfCtx& c, int level) noexcept {
     size_t n = 0;
     for (G* gp = allgs(); gp; gp = gp->alllink) n++;
     size_t bytes = (n * sizeof(G*) + 4095) & ~size_t{4095};
-    void* mem = n ? ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
-    if (mem == MAP_FAILED) {
+    void* mem = n ? mapMemory(bytes) : nullptr;
+    if (!mem) {
         for (G* gp = allgs(); gp; gp = gp->alllink)
             if (gp != c.gp) printOther(c, gp, level);
         return;
@@ -891,7 +1138,7 @@ void printOthers(const selfCtx& c, int level) noexcept {
     std::sort(v, v + k, printOrder);
     for (size_t i = 0; i < k; i++)
         if (v[i] != c.gp) printOther(c, v[i], level);
-    ::munmap(mem, bytes);
+    unmapMemory(mem, bytes);
 }
 
 void printFibers(const selfCtx& c, const tracebackSettings& t, bool all, int selfLevel) noexcept {
@@ -917,6 +1164,11 @@ constinit pendingExceptionT pendingException;
 
 [[noreturn]] void die(const tracebackSettings& t) noexcept {
     out.flush();
+#if defined(_WIN32)
+    // GOTRACEBACK=crash: a fail-fast exception, which Windows Error
+    // Reporting records with a dump, as Go's crash does on Windows.
+    if (t.crash) ::RaiseFailFastException(nullptr, nullptr, 0);
+#else
     if (t.crash) {
         struct sigaction dfl{};
         dfl.sa_handler = SIG_DFL;
@@ -928,7 +1180,8 @@ constinit pendingExceptionT pendingException;
         ::pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
         ::syscall(SYS_tgkill, ::getpid(), gettid(), SIGABRT);
     }
-    ::_exit(2);
+#endif
+    exitNow(2);
 }
 
 // Takes the right to report. A thread that crashes while another reports
@@ -951,11 +1204,13 @@ void crashEnter(skipTo kind, uintptr_t key, void* uc) noexcept {
         }
         out.flush();
         static constexpr std::string_view msg = "\nfatal error: unexpected signal during traceback\n";
-        [[maybe_unused]] ssize_t r = ::write(2, msg.data(), msg.size());
+        [[maybe_unused]] long r = writeStderr(msg.data(), msg.size());
         die(gotraceback());
     }
     for (;;) {
+#if !defined(_WIN32)
         answerRequest(kind, key, uc);
+#endif
         sleepMs(1);
     }
 }
@@ -965,19 +1220,33 @@ void crashEnter(skipTo kind, uintptr_t key, void* uc) noexcept {
 template <typename F>
 [[noreturn]] void onCrashStack(F&& report) noexcept {
     constexpr std::size_t size = 1 << 20;
+#if defined(_WIN32)
+    void* p = sysStackAlloc(size);  // with the layout the TIB's fields describe
+#else
     void* p = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-    if (p != MAP_FAILED) {
+    if (p == MAP_FAILED) p = nullptr;
+#endif
+    if (p) {
         auto run = [](void* arg) {
             (*static_cast<std::remove_reference_t<F>*>(arg))();
-            ::_exit(2);
+            exitNow(2);
         };
         void* crashing;
-        switchContext(&crashing, makeContext(static_cast<char*>(p) + size, run, &report));
+        switchContext(&crashing, makeContext(p, static_cast<char*>(p) + size, run, &report));
     } else {
         report();
     }
-    ::_exit(2);
+    exitNow(2);
 }
+
+void putReg(std::string_view name, uint64_t v) noexcept {
+    out.put(name);
+    for (size_t i = name.size(); i < 7; i++) out.put(' ');
+    out.hex(v);
+    out.put('\n');
+}
+
+#if !defined(_WIN32)
 
 std::string_view signalName(int sig) noexcept {
     switch (sig) {
@@ -1004,13 +1273,6 @@ void putSignalLine(int sig, const siginfo_t* info, uintptr_t pc) noexcept {
     out.put(" pc=");
     out.hex(pc);
     out.put("]\n");
-}
-
-void putReg(std::string_view name, uint64_t v) noexcept {
-    out.put(name);
-    for (size_t i = name.size(); i < 7; i++) out.put(' ');
-    out.hex(v);
-    out.put('\n');
 }
 
 void dumpregs(void* uc) noexcept {
@@ -1043,6 +1305,8 @@ void dumpregs(void* uc) noexcept {
     putReg("fault", u->uc_mcontext.faultAddress);
 #endif
 }
+
+#endif
 
 // The message of the exception being handled: its type and what().
 struct exceptionMessage {
@@ -1126,6 +1390,157 @@ exceptionMessage currentExceptionMessage() noexcept {
     });
 }
 
+#if defined(_WIN32)
+
+namespace {
+
+void putExceptionLine(const EXCEPTION_RECORD* r, uintptr_t pc) noexcept {
+    // Go's "[signal 0xc0000005 code=0x0 addr=0x0 pc=0x...]".
+    out.put("[signal ");
+    out.hex(r->ExceptionCode);
+    out.put(" code=");
+    out.hex(r->NumberParameters > 0 ? r->ExceptionInformation[0] : 0);
+    out.put(" addr=");
+    out.hex(r->NumberParameters > 1 ? r->ExceptionInformation[1] : 0);
+    out.put(" pc=");
+    out.hex(pc);
+    out.put("]\n");
+}
+
+void dumpregs(const CONTEXT* c) noexcept {
+    static constexpr struct {
+        std::string_view name;
+        DWORD64 CONTEXT::* reg;
+    } regs[] = {
+        {"rax", &CONTEXT::Rax}, {"rbx", &CONTEXT::Rbx}, {"rcx", &CONTEXT::Rcx}, {"rdx", &CONTEXT::Rdx},
+        {"rdi", &CONTEXT::Rdi}, {"rsi", &CONTEXT::Rsi}, {"rbp", &CONTEXT::Rbp}, {"rsp", &CONTEXT::Rsp},
+        {"r8", &CONTEXT::R8},   {"r9", &CONTEXT::R9},   {"r10", &CONTEXT::R10}, {"r11", &CONTEXT::R11},
+        {"r12", &CONTEXT::R12}, {"r13", &CONTEXT::R13}, {"r14", &CONTEXT::R14}, {"r15", &CONTEXT::R15},
+        {"rip", &CONTEXT::Rip},
+    };
+    for (const auto& r : regs) putReg(r.name, c->*r.reg);
+    putReg("rflags", c->EFlags);
+    putReg("cs", c->SegCs);
+    putReg("fs", c->SegFs);
+    putReg("gs", c->SegGs);
+}
+
+}  // namespace
+
+// A fatal exception (signal_windows.cpp), after Go's winthrow and
+// sigpanic: what Linux reports for SIGSEGV, SIGFPE and the others.
+[[noreturn]] void crashException(EXCEPTION_POINTERS* ep) noexcept {
+    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
+    CONTEXT* uc = ep->ContextRecord;
+    uintptr_t pc = uc->Rip;
+    crashEnter(skipTo::pc, pc, uc);
+    tracebackSettings t = gotraceback();
+    bool all = true;
+    bool regs = false;
+    {
+        G* gp = currentG();
+        M* m = getm();
+        DWORD code = r->ExceptionCode;
+        uintptr_t addr = r->NumberParameters > 1 ? r->ExceptionInformation[1] : 0;
+        if (code == EXCEPTION_STACK_OVERFLOW && gp && !gp->isThread) {
+            out.put("runtime: fiber stack exceeds ");
+            out.dec(gp->stackHi - gp->stackLo);
+            out.put("-byte limit\nruntime: sp=");
+            out.hex(uc->Rsp);
+            out.put(" stack=[");
+            out.hex(gp->stackLo);
+            out.put(", ");
+            out.hex(gp->stackHi);
+            out.put("]\nfatal error: stack overflow\n");
+        } else if (code == EXCEPTION_STACK_OVERFLOW) {
+            out.put("fatal error: stack overflow\n");
+        } else if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR) && addr < 0x1000) {
+            out.put("panic: runtime error: invalid memory address or nil pointer dereference\n");
+            putExceptionLine(r, pc);
+            all = false;
+        } else if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR) {
+            out.put("unexpected fault address ");
+            out.hex(addr);
+            out.put("\nfatal error: fault\n");
+            putExceptionLine(r, pc);
+        } else if (code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW ||
+                   (code >= EXCEPTION_FLT_DENORMAL_OPERAND && code <= EXCEPTION_FLT_UNDERFLOW)) {
+            out.put(code == EXCEPTION_INT_DIVIDE_BY_ZERO ? "panic: runtime error: integer divide by zero\n"
+                    : code == EXCEPTION_INT_OVERFLOW     ? "panic: runtime error: integer overflow\n"
+                                                         : "panic: runtime error: floating point error\n");
+            putExceptionLine(r, pc);
+            all = false;
+        } else {
+            // Go's "Exception 0xc000001d 0x0 0x0 0x7ff6..." and the pc.
+            out.put("Exception ");
+            out.hex(code);
+            for (DWORD i = 0; i < 2; i++) {
+                out.put(' ');
+                out.hex(i < r->NumberParameters ? r->ExceptionInformation[i] : 0);
+            }
+            out.put(' ');
+            out.hex(reinterpret_cast<uintptr_t>(r->ExceptionAddress));
+            out.put("\nPC=");
+            out.hex(pc);
+            if (m) {
+                out.put(" m=");
+                out.dec(static_cast<uint64_t>(m->id));
+            }
+            out.put('\n');
+            regs = true;
+        }
+    }
+    selfCtx c = collectSelf(skipTo::pc, pc, uc);
+    onCrashStack([&] {
+        printFibers(c, t, all, t.level);
+        if (regs && t.level > 0) {
+            out.put('\n');
+            dumpregs(uc);
+        }
+        die(t);
+    });
+}
+
+// An uncaught C++ exception that the unhandled-exception filter sees: the
+// stack is as it was at the throw.
+[[noreturn]] void crashCxxException(void* ue) noexcept {
+    __cxxabiv1::__cxa_begin_catch(ue);
+    reportException();
+}
+
+void tracebackSignal(void*) noexcept {}
+
+// An exception that reaches this frame in the search phase of SEH's
+// dispatch has no handler in the fiber: gopp_fiber_seh, the frame's
+// exception handler, reports it from there, before any destructor runs,
+// with the stack as it was at the throw, as Linux's personality routine
+// does. runFiberFn is in assembly so that its frame can have a handler
+// of its own (.seh_handler): GCC's own frames have GCC's.
+asm(R"(
+    .text
+    .globl  gopp_run_fiber_fn
+    .def    gopp_run_fiber_fn; .scl 2; .type 32; .endef
+    .p2align 4
+    .seh_proc gopp_run_fiber_fn
+    .seh_handler gopp_fiber_seh, @except
+gopp_run_fiber_fn:
+    pushq   %rbp
+    .seh_pushreg %rbp
+    movq    %rsp, %rbp
+    .seh_setframe %rbp, 0
+    subq    $32, %rsp
+    .seh_stackalloc 32
+    .seh_endprologue
+    callq   gopp_call_fiber_fn
+    nop
+    movq    %rbp, %rsp
+    popq    %rbp
+    ret
+    .seh_endproc
+)");
+
+#else
+
 [[noreturn]] void crashSignal(int sig, siginfo_t* info, void* uc) noexcept {
     uintptr_t pc = ucPc(uc);
     crashEnter(skipTo::pc, pc, uc);
@@ -1197,17 +1612,26 @@ void tracebackSignal(void* uc) noexcept {
     for (;;) ::pause();
 }
 
+#endif
+
 // An exception that reaches this frame in the unwinder's search phase has
 // no handler in the fiber: gopp_fiber_personality reports it from there,
 // before any destructor runs, with the stack as it was at the throw. A
 // noexcept frame would not do: GCC unwinds through cleanups to it before
 // calling std::terminate. The call isn't a tail call, so that this frame
 // stays on the stack.
+#if defined(_WIN32)
+extern "C" void gopp_run_fiber_fn(G* gp);
+extern "C" [[gnu::used]] void gopp_call_fiber_fn(G* gp) { gp->fn(); }
+
+void runFiberFn(G* gp) { gopp_run_fiber_fn(gp); }
+#else
 [[gnu::noinline]] void runFiberFn(G* gp) {
     asm volatile(".cfi_personality 0x1b, gopp_fiber_personality");
     gp->fn();
     asm volatile("");
 }
+#endif
 
 [[noreturn]] void terminateHandler() noexcept {
     // __cxa_throw calls std::terminate without unwinding when no frame
@@ -1215,6 +1639,19 @@ void tracebackSignal(void* uc) noexcept {
     if (std::current_exception()) reportException();
     dofatal("std::terminate called without an active exception");
 }
+
+#if defined(_WIN32)
+
+// The stack a thread keeps for the handler of its stack overflow (Linux's
+// alternate signal stack): fibers have their own, below their guard page.
+void ensureSigaltstack() noexcept {
+    ULONG size = 64 * 1024;
+    ::SetThreadStackGuarantee(&size);
+}
+
+void releaseSigaltstack() noexcept {}
+
+#else
 
 namespace {
 
@@ -1249,7 +1686,25 @@ void releaseSigaltstack() noexcept {
     tlsAltstack = nullptr;
 }
 
+#endif
+
 }  // namespace gopp::runtime
+
+#if defined(_WIN32)
+
+// runFiberFn's frame's handler. GCC's C++ exceptions are raised as
+// STATUS_GCC_THROW, with the _Unwind_Exception as their first parameter
+// (libgcc's unwind-seh.c).
+extern "C" [[gnu::used]] int gopp_fiber_seh(void* record, void*, void*, void*) {
+    auto* r = static_cast<EXCEPTION_RECORD*>(record);
+    constexpr DWORD statusGccThrow = 0x20474343;
+    if ((r->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND)) || r->ExceptionCode != statusGccThrow ||
+        r->NumberParameters < 1)
+        return ExceptionContinueSearch;
+    gopp::runtime::crashCxxException(reinterpret_cast<void*>(r->ExceptionInformation[0]));
+}
+
+#else
 
 // Used: only run_fiber_fn's unwind information refers to it.
 extern "C" [[gnu::used]] _Unwind_Reason_Code gopp_fiber_personality(int, _Unwind_Action actions, _Unwind_Exception_Class,
@@ -1260,3 +1715,5 @@ extern "C" [[gnu::used]] _Unwind_Reason_Code gopp_fiber_personality(int, _Unwind
     __cxxabiv1::__cxa_begin_catch(ue);
     gopp::runtime::reportException();
 }
+
+#endif

@@ -5,24 +5,13 @@
 
 #include <gopp/base.hpp>
 
-#include <linux/futex.h>
-#include <sys/mman.h>
-#include <sys/syscall.h>
-#include <signal.h>
-#include <pthread.h>
-#include <sched.h>
-#include <time.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <mutex>
 #include <new>
-#include <chrono>
 #include <string>
-#include <thread>
 #include <string_view>
 #include <vector>
 
@@ -44,26 +33,9 @@ void lockT::lockSlow() noexcept {
     }
     uint32_t c = s_.exchange(2, std::memory_order_acquire);
     while (c != 0) {
-        s_.wait(2, std::memory_order_relaxed);
+        waitWhile(s_, 2, std::memory_order_relaxed);
         c = s_.exchange(2, std::memory_order_acquire);
     }
-}
-
-// A futex of its own rather than std::atomic::wait, whose libstdc++ spin
-// loop calls sched_yield before sleeping: on the idle path of findRunnable
-// that cost 7-9% of the cycles per request of a lightly loaded server.
-// Spinning on pause instead before sleeping cost more than it saved: the
-// M's thread only parks after findRunnable found nothing to do.
-void note::sleep() noexcept {
-    uint32_t v = 0;
-    if (!key_.compare_exchange_strong(v, 2, std::memory_order_acquire)) return;  // already woken
-    while (key_.load(std::memory_order_acquire) == 2)
-        ::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&key_), FUTEX_WAIT_PRIVATE, 2u, nullptr, nullptr, 0);
-}
-
-void note::wakeup() noexcept {
-    if (key_.exchange(1, std::memory_order_release) == 2)
-        ::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&key_), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
 }
 
 namespace {
@@ -215,12 +187,6 @@ uint32_t fastrand() noexcept {
     s += 0xa0761d6478bd642fULL;
     __uint128_t r = static_cast<__uint128_t>(s) * (s ^ 0xe7037ed1a0b428dbULL);
     return static_cast<uint32_t>(static_cast<uint64_t>(r >> 64) ^ static_cast<uint64_t>(r));
-}
-
-int64_t nanotime() noexcept {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return static_cast<int64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
 // ---------------------------------------------------------------------------
@@ -439,14 +405,7 @@ constexpr std::size_t threadStackSize = 256 * 1024;
 
 // Starts a detached thread that runs fn(arg), with threadStackSize.
 void startThread(void* (*fn)(void*), void* arg, const char* failure) noexcept {
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, threadStackSize);
-    pthread_t tid;
-    int err = pthread_create(&tid, &attr, fn, arg);
-    pthread_attr_destroy(&attr);
-    if (err != 0) fatal(failure);
+    newosproc(fn, arg, threadStackSize, failure);
 }
 
 void newm(P* pp, bool spinning) noexcept {
@@ -900,12 +859,7 @@ void mstart(M* m) noexcept {
     tlsM = m;
     m->tid = gettid();
     ensureSigaltstack();
-    // The thread inherits its creator's signal mask: a program that blocks
-    // signals in main would otherwise block preemption (Go's minit).
-    sigset_t urg;
-    sigemptyset(&urg);
-    sigaddset(&urg, SIGURG);
-    pthread_sigmask(SIG_UNBLOCK, &urg, nullptr);
+    minit(m);
     acquirep(m, m->nextp);
     m->nextp = nullptr;
     schedule(m);
@@ -977,7 +931,7 @@ bool retake(std::vector<sysmonPdesc>& pd, int64_t now) noexcept {
         if (now - pd[i].schedwhen < (declined ? preemptRetry : forcePreempt) || !workWaiting(pp)) continue;
         mp->preemptTick.store(t, std::memory_order_relaxed);
         mp->preemptP.store(pp, std::memory_order_release);
-        ::syscall(SYS_tgkill, ::getpid(), mp->tid, SIGURG);  // musl has no tgkill()
+        preemptM(mp);
         pd[i].schedwhen = now;  // at most one request per forcePreempt
         budget--;
         asked = true;
@@ -1015,7 +969,7 @@ void sysmon() {
     std::vector<P*> retaken;
     retaken.reserve(sched.gomaxprocs);
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::nanoseconds(delay));
+        usleep(delay);
         int64_t now = nanotime();
         int64_t last = sched.lastpoll.load();
         bool polled = false;
@@ -1069,7 +1023,7 @@ void schedtrace(int ms) {
     uint64_t prev[nfields] = {};
     int64_t last = nanotime();
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        usleep(int64_t{ms} * 1'000'000);
         uint64_t cur[nfields] = {};
         int nm = 0;
         sched.lock.lock();
@@ -1103,9 +1057,7 @@ void schedtrace(int ms) {
 
 void init() noexcept {
     new (&sched) schedT();
-    ncpu = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-    cpu_set_t set;
-    if (sched_getaffinity(0, sizeof(set), &set) == 0) ncpu = std::max(1, CPU_COUNT(&set));
+    ncpu = getproccount();
     int procs = ncpu;
     if (const char* s = std::getenv("GOMAXPROCS")) {
         int n = std::atoi(s);
@@ -1226,7 +1178,7 @@ uintptr_t gentryPc() noexcept { return reinterpret_cast<uintptr_t>(&gentry); }
     gp->parentGoid = m && m->curg ? m->curg->goid : 0;
     gp->wait = waitreason::none;
     stackalloc(gp);
-    gp->ctx = makeContext(reinterpret_cast<void*>(gp->stackHi), gentry, gp);
+    gp->ctx = makeContext(reinterpret_cast<void*>(gp->stackLo), reinterpret_cast<void*>(gp->stackHi), gentry, gp);
     gp->status.store(gstatus::runnable, std::memory_order_relaxed);
     sched.nfibers.fetch_add(1, std::memory_order_relaxed);
     if (fresh) allgadd(gp);
@@ -1257,7 +1209,7 @@ void park(unlockFn unlockf, void* arg, waitreason reason) noexcept {
             gp->status.store(gstatus::running, std::memory_order_relaxed);
             return;
         }
-        while (gp->threadSema.exchange(0, std::memory_order_acquire) == 0) gp->threadSema.wait(0, std::memory_order_acquire);
+        while (gp->threadSema.exchange(0, std::memory_order_acquire) == 0) waitWhile(gp->threadSema, 0, std::memory_order_acquire);
         gp->status.store(gstatus::running, std::memory_order_relaxed);
         return;
     }
@@ -1278,7 +1230,7 @@ void parkUnlock(lockT* l, waitreason reason) noexcept {
 void ready(G* gp) noexcept {
     if (gp->isThread) {
         gp->threadSema.store(1, std::memory_order_release);
-        gp->threadSema.notify_one();
+        wakeOne(gp->threadSema);
         return;
     }
     gp->status.store(gstatus::runnable, std::memory_order_relaxed);
@@ -1325,7 +1277,7 @@ void injectglist(glist& list) noexcept {
 void Gosched() {
     G* gp = getg();
     if (!gp || gp->isThread) {
-        sched_yield();
+        osyield();
         return;
     }
     nopreemptGuard g{gp};
@@ -1352,11 +1304,14 @@ void exitsyscall() noexcept {
     mcall(m->curg, gaction::exitsyscall);
 }
 
-// The SIGURG handler's part, on the thread of the M sysmon asked: gives up
-// the P if the M still runs the same fiber on it and the fiber is outside
-// the runtime. It only moves the P to m->retaken; sysmon hands it off.
-void preemptSignal() noexcept {
-    M* m = tlsM;
+// The SIGURG handler's part, on the thread of the M sysmon asked.
+void preemptSignal() noexcept { preemptHandoff(tlsM); }
+
+// Gives up m's P if m still runs the same fiber on it and the fiber is
+// outside the runtime. It only moves the P to m->retaken; sysmon hands it
+// off. Runs on m's thread (Linux's SIGURG handler), or on sysmon's while
+// m's thread is suspended (Windows).
+void preemptHandoff(M* m) noexcept {
     if (!m) return;
     P* pp = m->preemptP.exchange(nullptr, std::memory_order_acquire);
     if (!pp || pp != m->p) return;

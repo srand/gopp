@@ -1,9 +1,6 @@
 #include "stack.hpp"
 #include "runtime.hpp"
 
-#include <sys/mman.h>
-#include <unistd.h>
-
 #include <cstdlib>
 #include <mutex>
 
@@ -14,11 +11,6 @@ namespace {
 struct freeStack {
     freeStack* next;
 };
-
-std::size_t pageSize() noexcept {
-    static const std::size_t ps = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
-    return ps;
-}
 
 // A small per-thread cache in front of a global list.
 constexpr int cacheMax = 16;
@@ -42,7 +34,7 @@ std::size_t stackSize() noexcept {
             long v = std::atol(e);
             if (v >= 16 * 1024) s = static_cast<std::size_t>(v);
         }
-        std::size_t ps = pageSize();
+        std::size_t ps = physPageSize();
         return (s + ps - 1) / ps * ps;
     }();
     return size;
@@ -64,13 +56,7 @@ void stackalloc(G* gp) {
         globalLock.unlock();
     }
 
-    if (!base) {
-        std::size_t guard = pageSize();
-        void* mem = mmap(nullptr, size + guard, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-        if (mem == MAP_FAILED) fatal("out of memory allocating fiber stack");
-        mprotect(mem, guard, PROT_NONE);
-        base = static_cast<char*>(mem) + guard;
-    }
+    if (!base) base = sysStackAlloc(size);
 
     gp->stackLo = reinterpret_cast<uintptr_t>(base);
     gp->stackHi = gp->stackLo + size;
