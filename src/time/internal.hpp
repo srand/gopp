@@ -154,6 +154,13 @@ inline Time MaxMonoTime() {
 inline Time NotMonoNegativeTime() { return Time::internal::make(INT64_MIN + 50, 0, nullptr); }
 // Go's ReadFile: a zone file read as zoneinfo reads them.
 std::pair<std::string, error> ReadFile(const std::string& name);
+#if defined(_WIN32)
+// Go's ForceUSPacificFromTZIForTesting and ForceAusFromTZIForTesting
+// (export_windows_test.go): Local from Windows' description of the zone,
+// as GetTimeZoneInformation gives it.
+void ForceUSPacificFromTZIForTesting();
+void ForceAusFromTZIForTesting();
+#endif
 }  // namespace testing_hooks
 
 }  // namespace gopp::time

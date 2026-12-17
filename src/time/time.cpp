@@ -4,8 +4,6 @@
 #include <gopp/strings.hpp>
 #include <gopp/time.hpp>
 
-#include <time.h>
-
 #include <cstdio>
 
 namespace gopp::time {
@@ -181,10 +179,10 @@ std::pair<Duration, error> ParseDuration(std::string_view s) {
 }
 
 Time Now() noexcept {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    Time t = Time::internal::make(static_cast<int64>(ts.tv_sec) + Time::unixToInternal, static_cast<int32>(ts.tv_nsec),
-                                  Local);
+    int64_t sec;
+    int32_t nsec;
+    runtime::walltime(sec, nsec);
+    Time t = Time::internal::make(static_cast<int64>(sec) + Time::unixToInternal, static_cast<int32>(nsec), Local);
     Time::internal::setMono(t, runtime::nanotime());
     return t;
 }

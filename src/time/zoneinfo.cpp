@@ -1,5 +1,5 @@
-// Locations: Go 1.27.3's zoneinfo.go, zoneinfo_read.go and
-// zoneinfo_unix.go.
+// Locations: Go 1.27.3's zoneinfo.go, zoneinfo_read.go, zoneinfo_unix.go
+// and zoneinfo_windows.go.
 //
 // Locations live as long as the program. The ones LoadLocation and
 // LoadLocationFromTZData make are shared per name and data, the ones
@@ -12,8 +12,10 @@
 #include <gopp/errors.hpp>
 #include <gopp/syscall.hpp>
 
+#if !defined(_WIN32)
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -22,7 +24,14 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <system_error>
 #include <tuple>
+
+#if defined(_WIN32)
+#include "zoneinfo_abbrs_windows.hpp"
+
+#include "../runtime/windows.hpp"
+#endif
 
 namespace gopp::time {
 
@@ -727,7 +736,88 @@ struct fileData {
     int errnum = 0;  // the errno, for ENOENT checks
 };
 
+#if defined(_WIN32)
+// The syscall package isn't ported to Windows yet: the error is the
+// errno's message.
+fileData failErrno(int e) { return {{}, errors::New(std::generic_category().message(e)), e}; }
+#else
 fileData failErrno(int e) { return {{}, syscall::errnoError(e), e}; }
+#endif
+
+#if defined(_WIN32)
+
+// Files through the Win32 API, with UTF-8 names. Errors keep their errno
+// meaning for the callers' ENOENT checks.
+struct zfile {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    ~zfile() {
+        if (h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+    }
+};
+
+int errnoOfWin(DWORD e) {
+    switch (e) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_NAME:
+        return ENOENT;
+    case ERROR_ACCESS_DENIED:
+        return EACCES;
+    default:
+        return EIO;
+    }
+}
+
+bool openFile(zfile& f, const std::string& name, int& errnum) {
+    int n = ::MultiByteToWideChar(CP_UTF8, 0, name.data(), static_cast<int>(name.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, name.data(), static_cast<int>(name.size()), w.data(), n);
+    f.h = ::CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f.h == INVALID_HANDLE_VALUE) {
+        errnum = errnoOfWin(::GetLastError());
+        return false;
+    }
+    return true;
+}
+
+fileData readFile(const std::string& name) {
+    zfile f;
+    int e = 0;
+    if (!openFile(f, name, e)) return failErrno(e);
+    fileData r;
+    char buf[4096];
+    for (;;) {
+        DWORD n = 0;
+        if (!::ReadFile(f.h, buf, sizeof(buf), &n, nullptr)) return failErrno(errnoOfWin(::GetLastError()));
+        if (n == 0) break;
+        r.data.append(buf, n);
+        if (r.data.size() > maxFileSize) return {{}, errors::New("time: file " + string(name) + " is too large"), EFBIG};
+    }
+    return r;
+}
+
+// Reads exactly buf.size() bytes at off (from the end if negative).
+bool preadn(const zfile& f, std::span<char> buf, int64 off) {
+    if (off < 0) {
+        LARGE_INTEGER size;
+        if (!::GetFileSizeEx(f.h, &size)) return false;
+        off += size.QuadPart;
+        if (off < 0) return false;
+    }
+    while (!buf.empty()) {
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(off);
+        ov.OffsetHigh = static_cast<DWORD>(off >> 32);
+        DWORD m = 0;
+        if (!::ReadFile(f.h, buf.data(), static_cast<DWORD>(buf.size()), &m, &ov) || m == 0) return false;
+        buf = buf.subspan(m);
+        off += m;
+    }
+    return true;
+}
+
+#else
 
 fileData readFile(const std::string& name) {
     int fd = ::open(name.c_str(), O_RDONLY | O_CLOEXEC);
@@ -769,6 +859,8 @@ bool preadn(int fd, std::span<char> buf, int64 off) {
     return true;
 }
 
+#endif
+
 int get4(std::span<const char> b) {
     if (b.size() < 4) return 0;
     auto u = [&](std::size_t i) { return static_cast<int>(static_cast<unsigned char>(b[i])); };
@@ -783,12 +875,17 @@ int get2(std::span<const char> b) {
 
 // Go's loadTzinfoFromZip: the uncompressed file name in zipfile.
 fileData loadTzinfoFromZip(const std::string& zipfile, const std::string& name) {
+#if defined(_WIN32)
+    zfile fd;
+    if (int e = 0; !openFile(fd, zipfile, e)) return failErrno(e);
+#else
     int fd = ::open(zipfile.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return failErrno(errno);
     struct closer {
         int fd;
         ~closer() { ::close(fd); }
     } c{fd};
+#endif
     auto corrupt = [&] { return fileData{{}, errors::New("corrupt zip file " + string(zipfile)), EINVAL}; };
 
     constexpr int zecheader = 0x06054b50;
@@ -900,6 +997,22 @@ std::pair<const Location*, error> loadLocation(std::string_view name, const std:
     return {nullptr, errors::New("unknown time zone " + string(name))};
 }
 
+#if defined(_WIN32)
+
+// Go's platformZoneSources on Windows is $GOROOT/lib/time/zoneinfo.zip.
+// go++ has no GOROOT: its stand-in is $ZONEINFO (a directory or a zip
+// file), which LoadLocation reads first in any case.
+const std::vector<std::string>& platformZoneSources() {
+    static const auto* s = [] {
+        auto* v = new std::vector<std::string>;
+        if (const char* z = std::getenv("ZONEINFO"); z && *z) v->emplace_back(z);
+        return v;
+    }();
+    return *s;
+}
+
+#else
+
 const std::vector<std::string>& platformZoneSources() {
     static const auto* s = new std::vector<std::string>{
         "/usr/share/zoneinfo/",
@@ -909,6 +1022,8 @@ const std::vector<std::string>& platformZoneSources() {
     };
     return *s;
 }
+
+#endif
 
 // ForceZipFileForTesting's zip file; empty for the system's sources.
 std::string& forcedZip() {
@@ -921,6 +1036,113 @@ std::vector<std::string> zoneSources() {
     if (!forcedZip().empty()) return {forcedZip()};
     return platformZoneSources();
 }
+
+#if defined(_WIN32)
+
+// Go's extractCAPS: the capital letters of a zone's description, its
+// abbreviation when Go's table of Windows zones doesn't have it.
+string extractCAPS(const WCHAR (&desc)[32]) {
+    std::string short_;
+    for (WCHAR c : desc) {
+        if (!c) break;
+        if (c >= L'A' && c <= L'Z') short_ += static_cast<char>(c);
+    }
+    return string(short_);
+}
+
+// Go's pseudoUnix: the pseudo-Unix time (seconds since 1970 in local
+// time) of the system date and time d in year.
+int64 pseudoUnix(int year, const SYSTEMTIME& d) {
+    // Windows gives the date in "day in month" form: d.wDayOfWeek is the
+    // weekday (Sunday is 0), and d.wDay the week in the month (1 to 5,
+    // where 5 is the last).
+    int day = 1;
+    Time t = Date(year, Month(d.wMonth), day, d.wHour, d.wMinute, d.wSecond, 0, UTC);
+    int i = static_cast<int>(d.wDayOfWeek) - static_cast<int>(t.Weekday());
+    if (i < 0) i += 7;
+    day += i;
+    if (int week = static_cast<int>(d.wDay) - 1; week < 4) {
+        day += week * 7;
+    } else {
+        // The last instance of the weekday.
+        day += 4 * 7;
+        if (day > Date(year, Month(d.wMonth + 1), 0, 0, 0, 0, 0, UTC).Day()) day -= 7;  // daysIn
+    }
+    return t.Unix() + int64(day - 1) * 86400;
+}
+
+// Go's abbrev: the abbreviations of zone i, from Go's table of Windows'
+// zones, or else the capital letters of its names. (Go also looks up the
+// English name of a zone whose names are localized, in the registry; that
+// isn't ported.)
+std::pair<string, string> abbrev(const TIME_ZONE_INFORMATION& i) {
+    std::string stdName;
+    for (const WCHAR* p = i.StandardName; p < i.StandardName + 32 && *p; p++) {
+        if (*p >= 0x80) break;  // not an English name
+        stdName += static_cast<char>(*p);
+    }
+    for (const auto& a : windowsZoneAbbrs)
+        if (a.name == stdName) return {string::fromStatic(a.std), string::fromStatic(a.dst)};
+    return {extractCAPS(i.StandardName), extractCAPS(i.DaylightName)};
+}
+
+// Go's initLocalFromTZI.
+void initLocalFromTZI(const TIME_ZONE_INFORMATION& i) {
+    Location& l = localLoc();
+    l = Location();
+    l.name = string::fromStatic("Local");
+    int nzone = i.StandardDate.wMonth > 0 ? 2 : 1;
+    l.zones.resize(static_cast<std::size_t>(nzone));
+    auto [stdname, dstname] = abbrev(i);
+    Location::zone& std_ = l.zones[0];
+    std_.name = stdname;
+    if (nzone == 1) {
+        // No daylight saving time.
+        std_.offset = -static_cast<int>(i.Bias) * 60;
+        l.cacheStart = alpha;
+        l.cacheEnd = omega;
+        l.cacheZone = std_;
+        l.hasCache = true;
+        l.tx.push_back(Location::zoneTrans{alpha, 0, false, false});
+        return;
+    }
+    // StandardBias must be ignored if StandardDate is not set.
+    std_.offset = -static_cast<int>(i.Bias + i.StandardBias) * 60;
+    Location::zone& dst = l.zones[1];
+    dst.name = dstname;
+    dst.offset = -static_cast<int>(i.Bias + i.DaylightBias) * 60;
+    dst.isDST = true;
+
+    // d0 is the first transition date of a year, d1 the second; i0 the
+    // zone after the first, i1 after the second.
+    const SYSTEMTIME* d0 = &i.StandardDate;
+    const SYSTEMTIME* d1 = &i.DaylightDate;
+    uint8 i0 = 0, i1 = 1;
+    if (d0->wMonth > d1->wMonth) {
+        std::swap(d0, d1);
+        std::swap(i0, i1);
+    }
+    // Two transitions a year, 100 years on each side of this one.
+    int year = Now().UTC().Year();
+    l.tx.reserve(400);
+    for (int y = year - 100; y < year + 100; y++) {
+        l.tx.push_back(Location::zoneTrans{pseudoUnix(y, *d0) - l.zones[i1].offset, i0, false, false});
+        l.tx.push_back(Location::zoneTrans{pseudoUnix(y, *d1) - l.zones[i0].offset, i1, false, false});
+    }
+}
+
+// Go's initLocal (zoneinfo_windows.go).
+void initLocal() {
+    TIME_ZONE_INFORMATION i;
+    if (::GetTimeZoneInformation(&i) == TIME_ZONE_ID_INVALID) {
+        localLoc() = Location();
+        localLoc().name = string::fromStatic("UTC");
+        return;
+    }
+    initLocalFromTZI(i);
+}
+
+#else
 
 // Go's initLocal (zoneinfo_unix.go).
 void initLocal() {
@@ -961,6 +1183,8 @@ void initLocal() {
     local = Location();
     local.name = string::fromStatic("UTC");
 }
+
+#endif
 
 bool containsDotDot(std::string_view s) { return s.find("..") != s.npos; }
 
@@ -1045,6 +1269,47 @@ std::tuple<Rule, std::string, bool> TzsetRule(std::string_view s) {
 }
 
 const error ErrLocation = errors::detail::forever(errLocation);
+
+#if defined(_WIN32)
+
+namespace {
+
+// Go's usPacific and aus (zoneinfo_windows.go).
+TIME_ZONE_INFORMATION tzi(LONG bias, const wchar_t* stdName, SYSTEMTIME stdDate, const wchar_t* dstName, SYSTEMTIME dstDate,
+                          LONG dstBias) {
+    TIME_ZONE_INFORMATION i{};
+    i.Bias = bias;
+    for (int k = 0; stdName[k]; k++) i.StandardName[k] = stdName[k];
+    i.StandardDate = stdDate;
+    for (int k = 0; dstName[k]; k++) i.DaylightName[k] = dstName[k];
+    i.DaylightDate = dstDate;
+    i.DaylightBias = dstBias;
+    return i;
+}
+
+void forceFromTZI(const TIME_ZONE_INFORMATION& i) {
+    std::lock_guard l(localMu());
+    initLocalFromTZI(i);
+    localDone.store(true, std::memory_order_release);
+}
+
+}  // namespace
+
+void ForceUSPacificFromTZIForTesting() {
+    SYSTEMTIME std_{}, dst{};
+    std_.wMonth = 11, std_.wDay = 1, std_.wHour = 2;
+    dst.wMonth = 3, dst.wDay = 2, dst.wHour = 2;
+    forceFromTZI(tzi(8 * 60, L"Pacific Standard Time", std_, L"Pacific Daylight Time", dst, -60));
+}
+
+void ForceAusFromTZIForTesting() {
+    SYSTEMTIME std_{}, dst{};
+    std_.wMonth = 4, std_.wDay = 1, std_.wHour = 3;
+    dst.wMonth = 10, dst.wDay = 1, dst.wHour = 2;
+    forceFromTZI(tzi(-10 * 60, L"AUS Eastern Standard Time", std_, L"AUS Eastern Daylight Time", dst, -60));
+}
+
+#endif
 
 std::pair<std::string, error> ReadFile(const std::string& name) {
     auto r = readFile(name);
