@@ -222,8 +222,10 @@ says what each example shows, and where to start.
 
 Requirements: Linux, x86-64. A Windows x86-64 port (GCC 16 for MinGW-w64)
 is under way: the runtime, the packages that need nothing of the
-operating system, and `syscall`, `os`, `io/fs` and `path/filepath` with
-Windows' paths, files and errors pass their tests under wine; see
+operating system, `syscall`, `os`, `io/fs` and `path/filepath` with
+Windows' paths, files and errors, processes (`os/exec`, `os/signal`), and
+`net`, `net/http`, `crypto`, `compress`, `math/big` and `mime` (with
+zlib and OpenSSL built for MinGW) pass their tests under wine; see
 [docs/windows-port.md](docs/windows-port.md). go++ is C++26 with static reflection (P2996),
 which GCC 16 implements (`-freflection`); Clang doesn't yet. Programs link
 libstdc++ statically.

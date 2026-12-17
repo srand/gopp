@@ -1,7 +1,9 @@
 # go++ on Windows x86-64
 
 Status: milestones 1 (runtime core and the pure packages), 2 (syscall,
-os, io/fs, path/filepath) and 3 (processes: os/exec, os/signal) on the
+os, io/fs, path/filepath), 3 (processes: os/exec, os/signal) and 4
+(networking: net, net/netip, net/textproto, net/http; crypto/*,
+compress/*, math/big, mime with zlib and OpenSSL for MinGW) on the
 `windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
 and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
@@ -351,13 +353,108 @@ Deviations from Go:
   never ends (its handle stays unsignaled). A ^C typed in wine's terminal
   reaches the same helper, which gets `os.Interrupt` and exits 0.
 
+## Networking: syscall, internal/poll, net, crypto/rand (milestone 4)
+
+After Go's Windows sources:
+
+- `syscall` (`src/syscall/net_windows.cpp`): Winsock's constants and
+  calls (`WSAStartup` once, `Socket`, `WSASocket_`, `Bind`, `Connect`,
+  `Listen`, `Getsockname`, `Setsockopt`, `WSAIoctl`, ...), the
+  `Sockaddr` types with their raw conversions (shared with Linux, as Go's
+  are), `RawSockaddrAny`, and `ConnectEx`, `AcceptEx` and
+  `GetAcceptExSockaddrs`, loaded through
+  `SIO_GET_EXTENSION_FUNCTION_POINTER`. `WSASocket` carries a trailing
+  `_`, as winsock2.h defines it as a macro.
+- `internal/poll`: the socket kind of `FD`. `Read`, `Write`, `ReadFrom`,
+  `WriteTo`, `ReadMsg`, `WriteMsg` (`WSARecvMsg`/`WSASendMsg`),
+  `Writev`, `Accept` (`AcceptEx`, retrying `ERROR_NETNAME_DELETED` and
+  `WSAECONNRESET`, then `SO_UPDATE_ACCEPT_CONTEXT`) and `ConnectEx` go
+  through `execIO` on the completion port, with `WSAGetOverlappedResult`;
+  deadlines and `Close` cancel with `CancelIoEx`. Sockets get
+  `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` where every installed protocol
+  is an IFS one (Go's check; wine's are). `RawRead` waits with a
+  zero-byte `WSARecv`, as Go does.
+- `net`: `netfd` over `poll::FD` (`fd_windows.cpp`): overlapped,
+  non-inheritable sockets; `ConnectEx` after binding the wildcard, with
+  `SIO_TCP_INITIAL_RTO` on loopback and `SO_UPDATE_CONNECT_CONTEXT`; a
+  blocking `connect` for non-TCP; UDP sockets without
+  `PORT_UNREACHABLE` and `NET_UNREACHABLE` reports; Go's
+  `sockopt_windows.go` defaults (no `SO_REUSEADDR` on listeners);
+  keep-alives through `TCP_KEEPIDLE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, or
+  `SIO_KEEPALIVE_VALS` where Windows lacks them; `Interfaces`,
+  `InterfaceAddrs` and `MulticastAddrs` through `GetAdaptersAddresses`;
+  multicast joins through `IP_ADD_MEMBERSHIP` and `IPV6_JOIN_GROUP`.
+  TCP, UDP, IP and AF_UNIX stream sockets; `unixgram` and `unixpacket`
+  are refused, as on Windows.
+- The resolver, as Go's Windows default: lookups of hosts and addresses go
+  to `GetAddrInfoW` (hostLookupCgo), unless `Resolver.PreferGo` or
+  `GODEBUG=netdns=go` asks for the Go resolver, which then reads the
+  hosts file (`%SystemRoot%\System32/Drivers/etc/hosts`, Go's path) and
+  the DNS servers of the adapters that are up and have a gateway (Go's
+  `dnsconfig_windows.go`). `WSAHOST_NOT_FOUND`, `DNS_ERROR_RCODE_NAME_ERROR`
+  and `DNS_INFO_NO_RECORDS` are "no such host".
+- The Linux-only code moved out of the shared files unchanged:
+  `fd_unix.cpp`, `file_unix.cpp`, `sock_linux.cpp`, `tcpsock_linux.cpp`
+  (splice, sendfile, the keep-alive options), `interface_linux.cpp`
+  (netlink, `/proc/net`), `crypto/rand_linux.cpp` (getrandom).
+- `crypto/rand`: `ProcessPrng` from `bcryptprimitives.dll`, as Go 1.22+.
+- `net/textproto` needs only net and moves onto Windows.
+- zlib and OpenSSL for MinGW: nixpkgs's `pkgsCross.mingw-ucrt-x86_64`
+  builds of zlib 1.3.2 and OpenSSL 3.5.9, from the binary cache
+  (`nix/windows.nix` puts their headers and static libraries on the
+  cross GCC's paths; `-static` links `libz.a`, `libssl.a` and
+  `libcrypto.a`, which need crypt32 and gdi32). With them `compress/*`,
+  `hash/*`, `crypto/*` (and crypto/tls), `math/big`, `mime`,
+  `mime/multipart`, `net/http`, `net/http/httptest`,
+  `net/http/httputil` and `net/http/cgi` build for Windows. Linux uses
+  OpenSSL 4.1.0; the tests pass with 3.5.9 on Windows.
+- crypto/tls verifies against Windows' root store
+  (`org.openssl.winstore:`, OpenSSL 3.2+), as Go's uses the system's;
+  Linux keeps `SSL_CTX_set_default_verify_paths`.
+- `mime`: the system's types come from the registry's extensions under
+  `HKEY_CLASSES_ROOT` (Go's `type_windows.go`).
+- `net/http`: `Dir.Open` localizes names with `filepath.Localize`, which
+  refuses reserved names (`/NUL`), and joins with `filepath.Join`, as
+  Go's; the errors that make a connection stale or an `Accept` error
+  temporary are Winsock's.
+
+Deviations from Go:
+
+- `LookupCNAME`, `LookupMX`, `LookupNS`, `LookupSRV`, `LookupTXT` and
+  `LookupAddr` use the Go resolver with the adapters' servers; Go asks
+  `DnsQuery_W`. `LookupPort` uses Go's built-in services table (Windows
+  has no `/etc/services`); Go asks `GetAddrInfoW`. `LookupProtocol` uses
+  the built-in protocols, without `getprotobyname`.
+- `FileConn`, `FileListener` and `FilePacketConn` fail with `EWINDOWS`, as
+  Go's did before 1.25: go++'s `os::File` can't hold a socket yet
+  (Go 1.25 duplicates it with `WSADuplicateSocket`). `TCPConn.File` and
+  the others fail the same way.
+- `TCPConn.ReadFrom` and `WriteTo` copy through the generic loop; Go uses
+  `TransmitFile` for files.
+- `SIO_UDP_NETRESET` failing with `WSAEOPNOTSUPP` (Windows before 10 1709,
+  wine) is ignored; Go fails the socket.
+- `Writev` sends at most 1024 buffers a `WSASend` (Go's `maxVec` on
+  Unix), as wine fails larger ones with `WSAEMSGSIZE`.
+- A truncated datagram's read reports the buffer's length with
+  `WSAEMSGSIZE` when Windows reports no count (wine).
+
+The tests: Go's net tests that apply, on loopback. Wine 11 has no AF_UNIX
+sockets, so the Unix-socket tests skip there (`go_helper::whyNoUnixSockets`,
+Go's `testableNetwork`); `go_net_unix_test.cpp` (mostly `unixgram`) isn't
+built for Windows. Wine's `GetAdaptersAddresses` reports no multicast
+addresses, so the multicast listeners' check of the interfaces' addresses
+is skipped there. As in Go, `TestWritevError` and the `RawConn` deadline
+test skip on Windows, and `TestUDPReadSizeError` accepts `WSAEMSGSIZE`.
+The Go-resolver tests that are Unix-only in Go (`dnsclient_unix_test.go`'s
+`TestLookupOrderFilesNoSuchHost`) don't run on Windows; go++'s
+`go_net_windows_test.cpp` checks `GetAddrInfoW` on `localhost`, the
+adapters' configuration and the lookup order.
+
 ## Packages beyond the runtime (later milestones)
 
-- `net`: Winsock 2 with overlapped `WSARecv`/`WSASend`/`AcceptEx`/
-  `ConnectEx` on the completion port; `GetAdaptersAddresses` for
-  `Interfaces`; the DNS configuration from the adapters (Go's
-  `dnsconfig_windows.go`).
-- `crypto/rand`: `ProcessPrng` (`bcryptprimitives.dll`), as Go 1.22+.
+- `archive/tar` (uid and gid names from `/etc/passwd`), `archive/zip`,
+  `compress/bzip2`, `database/sql` and the x packages: not yet on the
+  Windows build list.
 
 `time` is ported already: the local zone from `GetTimeZoneInformation`
 (Go's `zoneinfo_windows.go`; abbreviations are the capitals of Windows'
@@ -382,7 +479,15 @@ processes, os/exec and os/signal, and moves log, log/slog, flag,
 net/url, text/template and html/template, which need only os, onto
 Windows: 1020 tests from 66 suites, 1010 passing and 10 skipped under wine (the five above; `TestString`, which needs an
 `echo` program on PATH; and the four that send console control events,
-which wine doesn't end the receiving process of). Backend: needs a Windows
+which wine doesn't end the receiving process of). Milestone 4 adds
+net, net/netip, net/textproto, crypto/rand, and with zlib and OpenSSL
+for MinGW compress, hash, crypto (crypto/tls too), math/big, mime and
+net/http: 1839 tests from 117 suites, 1823 passing and 16 skipped under
+wine (the ten above; `Net.UnixEchoServer`, as wine has no AF_UNIX
+sockets; and five that Go skips on Windows or that are Linux-only:
+`TestWritevError`, `TestDirJoin`, the splice test's Unix part,
+`TestLinuxSendfile` and MPTCP). go++'s Linux tests (legacy build): 3113,
+3094 passing and 19 skipped, as before. Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
 
@@ -407,10 +512,14 @@ port of it isn't planned.
 | os/signal | Done | console control handler (SIGINT, SIGTERM) |
 | syscall | Done (subset) | Go's `syscall_windows.go` and `exec_windows.go`: Errno, UTF-16, the file, directory, environment and process calls; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
 | net/url | Done | pure |
-| net, net/netip, net/textproto, net/http and its subpackages | Backend | Winsock on the completion port (net); the rest only needs net |
-| crypto/* (OpenSSL), math/big, crypto/tls | Backend | OpenSSL built for MinGW; crypto/rand with ProcessPrng |
-| compress/*, hash/crc32, hash/adler32, archive/* | Backend | zlib built for MinGW; archive needs os |
-| mime, mime/multipart | Backend | os (temporary files, mime.types) |
+| net, net/netip, net/textproto | Done | Winsock on the completion port, GetAdaptersAddresses, GetAddrInfoW; AF_UNIX untested under wine |
+| crypto/rand, crypto/subtle | Done | ProcessPrng |
+| net/http, net/http/httptest, net/http/httputil | Done | crypto/tls and compress; `Dir` with `filepath.Localize` |
+| net/http/cgi | Builds | its tests run Unix programs and aren't built for Windows |
+| crypto/* (OpenSSL), math/big, crypto/tls | Done | OpenSSL 3.5.9 for MinGW (nixpkgs, static); roots from Windows' store |
+| compress/flate, compress/gzip, compress/zlib, hash/* | Done | zlib 1.3.2 for MinGW (nixpkgs, static) |
+| archive/*, compress/bzip2 | Backend | archive/tar's user names; libbz2 for MinGW |
+| mime, mime/multipart | Done | the registry's types |
 | database/sql | Backend | portable, builds once its tests' dependencies do |
 | testing/fstest, io/fs's walk | Done | portable |
 | x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
