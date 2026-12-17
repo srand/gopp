@@ -267,9 +267,8 @@ Deviations from Go:
 - `fixLongPath` always prefixes `\\?\` for long paths: go++ doesn't
   check whether the process opted into long paths (Go's
   `canUseLongPaths`), which only saves the prefix.
-- `os.Root`, `os.OpenInRoot` and `os.DirFS`'s `Root` variant aren't ported
-  to Windows yet (Go's `root_windows.go` uses `NtCreateFile` relative to a
-  directory handle).
+- `os.Root` came in milestone 5 (see there); until then `os.Root`,
+  `os.OpenInRoot` and `os.DirFS`'s `Root` variant weren't ported.
 - The godebugs `winsymlink` and `winreadlinkvolume` keep Go 1.23+'s
   default; they can't be changed.
 - `File.ReadFrom`/`WriteTo` copy through `io.Copy` (Go's Windows port has
@@ -551,6 +550,49 @@ bad-path cases expect `dir1\dir2` to fail to open, and `filepath::Clean`
 makes `\` a separator). The PostgreSQL tests skip unless
 `GOPP_POSTGRES_DSN` names a server, as on Linux.
 
+`os.Root` (`root.cpp`, `root_openat.hpp`, `root_windows.cpp`,
+`syscall/at_windows.cpp`), after Go's `root.go`, `root_openat.go`,
+`root_windows.go` and `internal/syscall/windows/at_windows.go`. As in Go,
+the portable part (`doInRoot`'s walk of the path, its symlink and `..`
+handling, and the Root methods) works on a `sysfdType`, an `int` on Linux
+and a `syscall.Handle` on Windows, and `root_unix.cpp` keeps Linux's
+calls, unchanged. On Windows the Root holds a directory handle, paths are
+cleaned with `GetFullPathNameW` under a `\\?\?` prefix (a `?` in a name is
+`ERROR_INVALID_NAME`), and each step opens names relative to a directory
+handle with `NtCreateFile` and `OBJ_DONT_REPARSE` (`O_NOFOLLOW_ANY`), or,
+where Windows lacks it (`STATUS_INVALID_PARAMETER`, Windows 10 build
+10240), Go's fallback with `FILE_OPEN_REPARSE_POINT` on single path
+components. Remove, rename and link go through `NtSetInformationFile`
+(POSIX delete and rename, with Go's fallbacks), symlinks through
+`FSCTL_SET_REPARSE_POINT` (with `SeCreateSymbolicLinkPrivilege` enabled
+for the call), and `Root.RemoveAll` is Go's `removeall_at.go`. The link
+reading of `os.Readlink` is shared (`readReparseLinkHandle`). Go's
+`O_NOFOLLOW_ANY`, `O_DIRECTORY`, `O_WRITE_ATTRS`, the `O_FILE_FLAG_`
+values and `ERROR_INVALID_NAME` are in `syscall/internal_windows.hpp`
+(Go's `internal/syscall/windows`, namespace `syscall::windows`).
+Differences from Go: go++ has no `LockOSThread`, so enabling the symlink
+privilege and creating the link run in one blocking call on one thread;
+`os.RemoveAll` itself stays Go's `removeall_noat.go` port (Go 1.27 uses
+`removeall_at.go` on Windows too).
+
+The tests: Go's `root_test.go`, with its Windows branches (and directory
+junctions in the `rootMultiTest` matrix), and `root_windows_test.go`
+(`go_os_root_windows_test.cpp`; `TestRootOpenatFallback` without os's
+`TestRemoveAll`, which the fallback doesn't touch in go++).
+`TestRootRenameAfterOpen` skips, as in Go. Under wine: wine's
+`NtCreateFile` follows links whatever `OBJ_DONT_REPARSE` says, so the
+tests run os.Root through the fallback (what
+`TestRootOpenatFallback` tests on Windows); `TestRootChmod` and
+`TestRootConsistencyChmod` skip, as wine opens a read-only file with
+`FILE_WRITE_ATTRIBUTES` only where its Unix file is writable; the 17
+`TestRootMulti*` tests skip, as wine's directory entries carry no reparse
+tags and wine opens `link/` for a link to a file; and the cases with a
+link of `TestRootRenameTo`, `TestRootLinkTo` (a rename onto a link
+doesn't replace it under wine) and `TestRootLinkFrom` (wine doesn't
+resolve a relative link to `..`) and the root-relative case of
+`TestRootSymlinkRelativity` (wine's `CreateSymbolicLinkW` makes `\foo`
+absolute) return early.
+
 ## Packages beyond the runtime (later milestones)
 
 - Jolt's x/sys/unix and x/pty uses (Linux's): on Windows they would be
@@ -613,7 +655,7 @@ port of it isn't planned.
 | text/template/parse | Done | pure |
 | text/template, html/template | Done | `ParseFiles` and `ParseGlob` read through os and path/filepath, as Go's do |
 | log, log/slog, flag | Done | os (`Stderr`, `Args`, `Exit`) |
-| os, io/fs | Done | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with GetFileInformationByHandleEx, overlapped I/O on the poller, processes (`StartProcess`, `Process`, `FindProcess`); not yet `os.Root` |
+| os, io/fs | Done | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with GetFileInformationByHandleEx, overlapped I/O on the poller, processes (`StartProcess`, `Process`, `FindProcess`); `os.Root` through `NtCreateFile` relative to a directory handle |
 | path/filepath | Done | Windows paths (volume names, `\`), Go's `filepathlite` and `path_windows.go` |
 | os/exec | Done | CreateProcessW, Go's `makeCmdLine`, `LookPath` with PATHEXT |
 | os/signal | Done | console control handler (SIGINT, SIGTERM) |

@@ -45,6 +45,10 @@ extern const error errPatternHasSeparator;
 // Go's joinPath.
 std::string joinPath(std::string_view dir, std::string_view name);
 
+// Go's errPathEscapes: the error of a Root operation whose name leads out
+// of the Root (export_test's ErrPathEscapes).
+extern const error errPathEscapes;
+
 }  // namespace detail
 
 }  // namespace gopp::os

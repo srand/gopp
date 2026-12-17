@@ -109,6 +109,11 @@ private:
 // Go's statHandle: the FileInfo of the open handle h, named name.
 std::pair<ptr<FileInfo>, error> statHandle(std::string_view name, syscall::Handle h);
 
+// Go's readReparseLinkHandle: the target of the symbolic link or junction
+// open as h (opened as the reparse point itself), ENOENT_ for another kind
+// of reparse point.
+std::pair<std::string, error> readReparseLinkHandle(syscall::Handle h);
+
 // Go's syscallMode on Windows: the permission bits, which only say
 // whether the file is read-only.
 uint32 syscallMode(FileMode m);

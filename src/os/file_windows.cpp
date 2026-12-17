@@ -399,15 +399,22 @@ std::pair<std::string, error> readReparseLink(std::string_view path) {
     HANDLE h = ::CreateFileW(wp(p), 0, 0, nullptr, OPEN_EXISTING,
                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {{}, lastErr()};
+    auto r = detail::readReparseLinkHandle(reinterpret_cast<syscall::Handle>(h));
+    ::CloseHandle(h);
+    return r;
+}
+
+}  // namespace
+
+std::pair<std::string, error> detail::readReparseLinkHandle(syscall::Handle fd) {
+    HANDLE h = reinterpret_cast<HANDLE>(fd);
     std::vector<byte> buf(maximumReparseDataBufferSize);
     DWORD bytesReturned = 0;
     BOOL ok = blockingWin([&] {
         return ::DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf.data(), static_cast<DWORD>(buf.size()),
                                  &bytesReturned, nullptr);
     });
-    error err = ok ? nullptr : lastErr();
-    ::CloseHandle(h);
-    if (err) return {{}, err};
+    if (!ok) return {{}, lastErr()};
     const byte* end = buf.data() + bytesReturned;
     reparseDataHeader hdr;
     std::memcpy(&hdr, buf.data(), sizeof(hdr));
@@ -431,8 +438,6 @@ std::pair<std::string, error> readReparseLink(std::string_view path) {
         return {{}, syscall::ENOENT_};
     }
 }
-
-}  // namespace
 
 std::pair<string, error> Readlink(std::string_view name) {
     auto [s, err] = readReparseLink(detail::fixLongPath(name));

@@ -141,10 +141,6 @@ inline int unlinkAt(int dirfd, const char* path, int flags) {
 // Go's splitPath: the parent directory and the base name of path.
 std::pair<std::string_view, std::string_view> splitPath(std::string_view path);
 
-// Go's errPathEscapes: the error of a Root operation whose name leads out
-// of the Root (export_test's ErrPathEscapes).
-extern const error errPathEscapes;
-
 // Go's removeAllFrom: removes base, and what it holds, in parentFd.
 error removeAllFrom(int parentFd, const std::string& base);
 
