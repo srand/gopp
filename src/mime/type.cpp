@@ -1,4 +1,5 @@
-// After Go's mime/type.go and mime/type_unix.go.
+// After Go's mime/type.go and mime/type_unix.go; on Windows the system's
+// types come from the registry (type_windows.cpp).
 #include "internal.hpp"
 
 #include <gopp/fmt.hpp>
@@ -46,7 +47,7 @@ tables& tab() {
     return *t;
 }
 
-void initMimeUnix();
+[[maybe_unused]] void initMimeUnix();
 
 void initMime() {
     tables& t = tab();
@@ -54,7 +55,11 @@ void initMime() {
         t.testInit();
     } else {
         setMimeTypes(builtinTypesLower(), builtinTypesLower());
+#if defined(_WIN32)
+        initMimeWindows();
+#else
         initMimeUnix();
+#endif
     }
 }
 
@@ -235,7 +240,7 @@ void loadMimeFile(std::string_view filename) {
 
 namespace {
 
-void initMimeUnix() {
+[[maybe_unused]] void initMimeUnix() {
     tables& t = tab();
     for (const string& filename : t.mimeGlobs) {
         // Stop checking more files if the MIME-type database is found.

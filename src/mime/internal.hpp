@@ -21,6 +21,11 @@ void setMimeTypes(const typeMap& lowerExt, const typeMap& mixExt);
 // Sets the type of an extension (setExtensionType).
 error setExtensionType(std::string_view extension, std::string_view mimeType);
 
+#if defined(_WIN32)
+// The types of the registry's extensions (type_windows.cpp).
+void initMimeWindows();
+#endif
+
 // Loads a shared MIME-info globs2 file, or a mime.types file.
 error loadMimeGlobsFile(std::string_view filename);
 void loadMimeFile(std::string_view filename);
