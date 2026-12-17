@@ -51,7 +51,13 @@ bool bodyAllowedForStatus(int status) {
 bool temporaryAcceptError(const gopp::error& err) {
     if (auto* e = errors::As<net::Errno>(err)) {
         switch (e->Code) {
+#if defined(_WIN32)
+        // ERROR_TOO_MANY_OPEN_FILES, WSAEINTR, WSAEMFILE, WSAEWOULDBLOCK,
+        // WSAECONNABORTED, WSAECONNRESET, WSAENOBUFS.
+        case 4: case 10004: case 10024: case 10035: case 10053: case 10054: case 10055:
+#else
         case EMFILE: case ENFILE: case ENOBUFS: case ENOMEM: case ECONNABORTED: case EAGAIN: case EINTR: case ECONNRESET:
+#endif
             return true;
         }
     }

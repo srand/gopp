@@ -274,7 +274,12 @@ bool idempotent(std::string_view method) {
 // was idle: the request is safe to retry on a new one.
 bool staleConnError(const gopp::error& err) {
     if (err == io::EOF_ || err == io::ErrUnexpectedEOF) return true;
+#if defined(_WIN32)
+    // WSAECONNRESET and WSAECONNABORTED.
+    if (auto* e = errors::As<net::Errno>(err)) return e->Code == 10054 || e->Code == 10053;
+#else
     if (auto* e = errors::As<net::Errno>(err)) return e->Code == ECONNRESET || e->Code == EPIPE;
+#endif
     return false;
 }
 

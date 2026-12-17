@@ -5,6 +5,7 @@
 #include <gopp/mime.hpp>
 #include <gopp/os.hpp>
 #include <gopp/path.hpp>
+#include <gopp/path/filepath.hpp>
 #include <gopp/strings.hpp>
 
 #include <algorithm>
@@ -34,12 +35,12 @@ using statFn = std::function<std::pair<ptr<fs::FileInfo>, gopp::error>(std::stri
 
 // mapOpenError: turns the error of opening a file under a non-directory
 // ("index.html/x": ENOTDIR) into fs::ErrNotExist.
-gopp::error mapOpenError(gopp::error original, std::string_view name, const statFn& stat) {
+gopp::error mapOpenError(gopp::error original, std::string_view name, char sep, const statFn& stat) {
     if (errors::Is(original, fs::ErrNotExist) || errors::Is(original, fs::ErrPermission)) return original;
     // Each prefix of name that ends a non-empty element, as Go joins the
     // elements split at the separator.
     for (std::size_t start = 0; start <= name.size();) {
-        auto slash = name.find('/', start);
+        auto slash = name.find(sep, start);
         std::size_t end = slash == name.npos ? name.size() : slash;
         if (end > start) {
             auto [fi, err] = stat(name.substr(0, end));
@@ -133,7 +134,7 @@ public:
         }
         auto [file, err] = fsys_->Open(name);
         if (err) {
-            return {nullptr, mapOpenError(err, name, [this](std::string_view p) { return fs::Stat(*fsys_, p); })};
+            return {nullptr, mapOpenError(err, name, '/', [this](std::string_view p) { return fs::Stat(*fsys_, p); })};
         }
         return {make_ptr<ioFile>(std::move(file)), nullptr};
     }
@@ -775,12 +776,20 @@ private:
 std::pair<ptr<File>, gopp::error> Dir::Open(std::string_view name) {
     string p = path::Clean("/" + std::string(name)).slice(1);
     if (p.empty()) p = string::fromStatic(".");
+    std::string_view dir = dir_.empty() ? std::string_view(".") : std::string_view(dir_);
+#if defined(_WIN32)
+    // filepath.Localize: the name must be valid for the system, and not a
+    // reserved name (NUL, CON, ...).
+    auto [local, lerr] = filepath::Localize(p.view());
+    if (lerr) return {nullptr, errInvalidUnsafePath};
+    string fullName = filepath::Join({dir, local.view()});
+#else
     // filepath.Localize: the name must be valid for the system.
     if (!fs::ValidPath(p) || p.find('\0') != string::npos) return {nullptr, errInvalidUnsafePath};
-    std::string_view dir = dir_.empty() ? std::string_view(".") : std::string_view(dir_);
     string fullName = path::Join(dir, p);
+#endif
     auto [f, err] = os::Open(fullName);
-    if (err) return {nullptr, mapOpenError(err, fullName, [](std::string_view p) { return os::Stat(p); })};
+    if (err) return {nullptr, mapOpenError(err, fullName, filepath::Separator, [](std::string_view p) { return os::Stat(p); })};
     return {make_ptr<dirFile>(std::move(f)), nullptr};
 }
 
