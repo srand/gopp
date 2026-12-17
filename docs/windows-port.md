@@ -1,7 +1,7 @@
 # go++ on Windows x86-64
 
-Status: milestone 1 (runtime core and the pure packages) in progress on the
-`windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
+Status: milestones 1 (runtime core and the pure packages) and 2 (syscall,
+os, io/fs, path/filepath) on the `windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
 and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
@@ -62,9 +62,9 @@ are the cross GCC's (DSL-023), and the tasks choose their sources with
 `switch config.os` (DSL-013). This needs no change to the legacy build,
 which stays Linux's reference, and dogfoods Jolt's cross configurations.
 (Legacy Jolt would need a second toolchain class and per-OS source lists
-in Python.) One workaround: the new Jolt's `cxx.link` declares a program's
-output without `.exe`, which MinGW's linker appends, so the Windows test
-task names its program `gopp_tests.exe` itself (`cxx.name`).
+in Python.) The test program links with an 8 MiB main-thread stack
+(`-Wl,--stack`), Linux's default, where the tests run: MinGW's 2 MiB is
+too little for io/fs's deep `Glob` test.
 
 ## Source layout
 
@@ -155,12 +155,21 @@ don't exist (wine, older Windows) the poller falls back to millisecond
 waits and the process asks for a 1 ms timer resolution
 (`timeBeginPeriod(1)`), as Go's fallback does.
 
-Milestone 2 adds the pollDesc side: sockets and files opened for
-overlapped I/O are associated with the port, and an I/O operation parks
-its fiber on the pollDesc until its completion packet arrives, as Go's
-`internal/poll/fd_windows.go` does. File I/O that can't be overlapped runs
-as blocking calls (`runtime::blocking`), which hand the P to another
-thread. io_uring has no Windows counterpart in this design; IOCP is it.
+Milestone 2 adds the pollDesc side. The pollDesc state machine
+(`pollReset`, `pollWait`, deadlines, `pollUnblock`) is shared with Linux in
+`netpoll_pd.hpp`; `netpoll_windows.cpp` adds `pollOpen` (associate a
+handle with the port, the pollDesc as completion key), `pollClose` and
+`pollWaitCanceled`. A completion key is the pollDesc's address with a
+source in its low bits (I/O, `netpollBreak`, timer), and each operation's
+`OVERLAPPED` sits in a `pollOperation` that names its pollDesc and mode,
+as Go's `pollOperation` does. Handles opened with `FILE_FLAG_OVERLAPPED`
+are associated with the port, with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`;
+an operation parks its fiber until its packet arrives; a deadline or Close
+cancels it with `CancelIoEx` and waits for the packet of the cancelled
+call (Go's `execIO`). File I/O on synchronous handles, which Go 1.27's
+`os.OpenFile` opens by default, runs as blocking calls
+(`runtime::blockingCall`), which hand the P to another thread. io_uring
+has no Windows counterpart in this design; IOCP is it.
 
 ### Preemption
 
@@ -200,13 +209,72 @@ the fiber's bottom frame and reported there (Linux reports it from the
 throw, with a personality routine of its own, before unwinding; SEH has no
 equivalent hook a frame can install without replacing GCC's).
 
+## syscall, internal/poll, os, io/fs, path/filepath (milestone 2)
+
+- `syscall` (`syscall_windows.cpp`, the Windows section of
+  `<gopp/syscall.hpp>`): `Errno` carries Windows error codes, with Go's
+  invented codes above `APPLICATION_ERROR` (`EINVAL`, `EWINDOWS`, ...),
+  Go's messages (`FormatMessageW`, else `winapi error #N`) and Go's `Is`
+  mapping to `fs.ErrNotExist`, `ErrExist`, `ErrPermission` and
+  `ErrUnsupported`. `UTF16FromString`/`UTF16ToString` (WTF-8 for unpaired
+  surrogates, as Go), and the calls os needs: `Open` with Go's flag
+  mapping, `Read`, `Write`, `Seek`, `Pipe`, `Getwd`, `Chdir`, `Mkdir`,
+  `Rename`, `Chmod`, `UtimesNano`, `GetFileAttributesEx`,
+  `GetFileInformationByHandle`, `FullPath`, `ComputerName`, the
+  environment, `EscapeArg`. The Linux calls (sockets, `ForkExec`,
+  namespaces, ...) stay Linux-only, as in Go.
+- `internal/poll` (`fd_windows.cpp`): Go's `FD` for Windows: file, pipe,
+  console and socket kinds; `execIO` on the port for overlapped handles,
+  blocking calls otherwise; offsets tracked for overlapped files; `Pread`
+  and `Pwrite` restore a synchronous handle's file pointer; deadlines;
+  `DisassociateIOCP`; the console read and written in UTF-16
+  (`ReadConsoleW`/`WriteConsoleW`, Ctrl-Z as end of file), as Go does.
+- `os`: the Linux code moved to `*_unix.cpp` / `*_linux.cpp` and
+  `internal_unix.hpp`; the portable code (`file.cpp`, `env.cpp`,
+  `path.cpp`, `tempfile.cpp`, `dirfs.cpp`, `error.cpp`) builds for both.
+  The Windows files follow Go's `file_windows.go`, `stat_windows.go`,
+  `types_windows.go`, `dir_windows.go` (`GetFileInformationByHandleEx`
+  with `FileFullDirectoryInfo` / `FileIdBothDirectoryInfo`),
+  `removeall_noat.go`, `env_windows.go` and `exec_windows.go`'s
+  `commandLineToArgv`: `\\?\` long paths (`fixLongPath`), `Lstat` and
+  reparse points, symlinks (with the unprivileged-create flag), `Readlink`
+  through `FSCTL_GET_REPARSE_POINT`, `Remove` of read-only files,
+  `TempDir` from `GetTempPath2W`, `Pipe` with `CreatePipe`, `Args` from
+  `GetCommandLineW` in UTF-8, `DevNull` `NUL`.
+- `path/filepath` (`filepath_windows.cpp`): Go's `filepathlite` and
+  `path_windows.go`: volume names (drive letters, UNC, `\\?\` and
+  `\\.\` device paths), `\` and `/` as separators, reserved names
+  (`RtlIsDosDeviceName_U`), `Clean`, `Join`, `IsAbs`, `IsLocal`,
+  `Localize`, `SplitList` with quotes, `Rel` case-insensitively, `Abs`
+  through `GetFullPathNameW`, `EvalSymlinks` with Go's normalisation of
+  names' case, `Match`/`Glob` without `\` escapes. `Walk`, `WalkDir` and
+  `Glob`'s directory walk are portable.
+- `io/fs`, `testing/fstest`: portable; `os.DirFS` rejects `\`, `:` and
+  reserved names on Windows, as Go's `filepathlite.Localize` does.
+
+Deviations from Go:
+
+- `os.Args` comes from `GetCommandLineW` when its count matches the
+  `argc` given to `os::SetArgs` (always, for a program started normally),
+  so that arguments are UTF-8 whatever the console's code page; otherwise
+  the `argv` given.
+- `fixLongPath` always prefixes `\\?\` for long paths: go++ doesn't
+  check whether the process opted into long paths (Go's
+  `canUseLongPaths`), which only saves the prefix.
+- `os.Root`, `os.OpenInRoot` and `os.DirFS`'s `Root` variant aren't ported
+  to Windows yet (Go's `root_windows.go` uses `NtCreateFile` relative to a
+  directory handle).
+- The godebugs `winsymlink` and `winreadlinkvolume` keep Go 1.23+'s
+  default; they can't be changed.
+- `File.ReadFrom`/`WriteTo` copy through `io.Copy` (Go's Windows port has
+  no `sendfile` for files either).
+- `Close` waits for operations still in flight only on overlapped
+  handles; a synchronous call in another thread holds the handle open
+  until it returns (Go's Windows `FD.Close` behaves the same for
+  non-pollable handles).
+
 ## Packages beyond the runtime (later milestones)
 
-- `os`, `io/fs`, `path/filepath`: Go's Windows semantics (`\` and `/`,
-  volume names, `os.PathSeparator` `\`), files as `HANDLE`s opened with
-  `CreateFileW` (UTF-16 names, `FILE_SHARE_*`, `FILE_FLAG_OVERLAPPED`
-  where the poller can wait), `syscall.Errno` carrying Windows error codes
-  with Go's mapping to `fs.ErrNotExist` and friends.
 - `os/exec`: `CreateProcessW` with Go's command-line quoting
   (`syscall.EscapeArg`, `makeCmdLine`), `LookPath` with `PATHEXT`, handle
   inheritance through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, waiting through
@@ -230,7 +298,12 @@ select, sync, timers, contexts, sync/atomic, time and its Windows zones,
 strings, bytes, unicode, sort, slices, maps, cmp, containers, regexp,
 encoding/*, errors, fmt, path, html, quotedprintable, text/template/parse,
 testing/iotest, and the death tests of slices, bytes, base64 and binary),
-all passing under wine 11.0. Backend: needs a Windows
+all passing under wine 11.0. Milestone 2 adds syscall, internal/poll,
+os, io/fs, path/filepath and testing/fstest: 741 tests from 52 suites,
+736 passing and 5 skipped under wine (Go's own skip of
+`TestReadDirPipe` where `\\.\pipe\` isn't a directory, and four that
+need what wine lacks: names with unpaired surrogates, object ids in
+directory entries, reparse tags in directory entries). Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
 
@@ -238,7 +311,7 @@ port of it isn't planned.
 |---|---|---|
 | runtime (scheduler, fibers, channels, select, timers, semaphores, preemption) | Done | Win64 context switch with TIB fields, CreateThread, WaitOnAddress, IOCP poller with high-resolution timers, SuspendThread preemption |
 | runtime (tracebacks, crashes) | Done | RtlVirtualUnwind walks, libbacktrace on PE, vectored exception handler, SEH handler on the fiber's first frame |
-| runtime (netpoller for sockets and files) | Backend | pollDescs on the completion port (milestone 2) |
+| runtime (netpoller for sockets and files) | Done | pollDescs on the completion port, `CancelIoEx` for deadlines and Close (sockets wait for net) |
 | sync, sync/atomic, context | Done | nothing beyond the runtime |
 | time | Done | QPC and GetSystemTimePreciseAsFileTime; Local from GetTimeZoneInformation; zones from `$ZONEINFO` |
 | strings, bytes, strconv, fmt, errors, unicode, unicode/utf8 | Done | `fmt` writes through the C runtime's stdout |
@@ -249,17 +322,17 @@ port of it isn't planned.
 | text/template/parse | Done | pure |
 | text/template, html/template | Backend | `ParseGlob` and `ParseFiles` need os and path/filepath |
 | log, log/slog, flag | Backend | os (`Stderr`, `Args`, `Exit`) |
-| os, io/fs | Backend | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with FindFirstFileExW, overlapped I/O on the poller |
-| path/filepath | Backend | Windows paths (volume names, `\`), Go's `filepath_windows.go` |
+| os, io/fs | Done | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with GetFileInformationByHandleEx, overlapped I/O on the poller; not yet `os.Root`, processes (`os/exec`, `StartProcess`) |
+| path/filepath | Done | Windows paths (volume names, `\`), Go's `filepathlite` and `path_windows.go` |
 | os/exec | Backend | CreateProcessW, Go's `makeCmdLine`, `LookPath` with PATHEXT |
 | os/signal | Backend | console control handler (SIGINT, SIGTERM) |
-| syscall | Backend | Go's `syscall_windows.go` subset; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
+| syscall | Done (subset) | Go's `syscall_windows.go`: Errno, UTF-16, the file, directory and environment calls; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
 | net, net/netip, net/url, net/textproto, net/http and its subpackages | Backend | Winsock on the completion port (net); the rest only needs net |
 | crypto/* (OpenSSL), math/big, crypto/tls | Backend | OpenSSL built for MinGW; crypto/rand with ProcessPrng |
 | compress/*, hash/crc32, hash/adler32, archive/* | Backend | zlib built for MinGW; archive needs os |
 | mime, mime/multipart | Backend | os (temporary files, mime.types) |
 | database/sql | Backend | portable, builds once its tests' dependencies do |
-| testing/fstest, io/fs's walk | Backend | os |
+| testing/fstest, io/fs's walk | Done | portable |
 | x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
 | x/term | Backend | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does |
 | x/jose, x/oauth2, x/oidc, x/protobuf, x/grpc, x/pflag, x/cmd, x/vfs, x/zstd, x/lz4, x/xz, compress/bzip2, drivers | Backend | their dependencies (net/http, os, the C libraries for MinGW) |
