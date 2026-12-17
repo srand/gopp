@@ -1,7 +1,8 @@
 // Network poller interface for internal/poll, after Go's runtime/netpoll.Go.
 //
 // Each pollable file descriptor gets a pollDesc, registered with epoll
-// once, edge-triggered. A fiber whose read would block parks on the
+// once, edge-triggered (on Windows, a handle associated with the I/O
+// completion port, whose operations' completion packets make it ready). A fiber whose read would block parks on the
 // pollDesc until the poller reports readiness, a deadline expires or the
 // descriptor is closed.
 #pragma once
@@ -19,8 +20,29 @@ enum pollError : int {
     pollErrNotPollable = 3,
 };
 
+#if defined(_WIN32)
+// Associates the handle, opened for overlapped I/O, with the completion
+// port (Go's netpollopen); returns nullptr and sets err (a Windows error
+// code) on failure. Its I/O operations' completion packets wake the
+// fibers parked on pd: each operation starts with a pollOperation.
+pollDesc* pollOpen(uintptr_t handle, int* err) noexcept;
+// Go's runtime_pollWaitCanceled: after pollWait failed (a deadline, or a
+// close) and the operation was canceled (CancelIoEx), waits for its
+// completion packet, which must come before its OVERLAPPED goes away.
+void pollWaitCanceled(pollDesc* pd, int mode) noexcept;
+
+// The start of internal/poll's operations (Go's pollOperation): the
+// OVERLAPPED the I/O call is given (32 bytes on Windows x64), then the
+// pollDesc and the mode ('r' or 'w') its completion packet wakes.
+struct pollOperation {
+    alignas(8) unsigned char overlapped[32];
+    pollDesc* pd;
+    int32_t mode;
+};
+#else
 // Registers fd; returns nullptr and sets err (an errno) on failure.
 pollDesc* pollOpen(int fd, int* err) noexcept;
+#endif
 // Unregisters and frees pd. poll_unblock must have been called.
 void pollClose(pollDesc* pd) noexcept;
 // Prepares for a read ('r') or write ('w'); returns a poll_error.

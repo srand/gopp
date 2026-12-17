@@ -6,11 +6,15 @@
 // lacks those calls (wine, Windows before 10), waits are in milliseconds
 // with a 1 ms timer resolution (timeBeginPeriod), as in Go's fallback.
 //
-// The pollDescs of sockets and files (I/O operations parked until their
-// completion packets come in) are the next milestone; see
-// docs/windows-port.md.
+// A handle opened for overlapped I/O (a file, pipe or socket) is
+// associated with the port, keyed by its pollDesc: an operation that
+// doesn't complete at once parks its fiber on the pollDesc
+// (netpoll_pd.hpp) until the operation's completion packet comes in, as in
+// Go; internal/poll's FD (fd_windows.cpp) starts them.
 #if defined(_WIN32)
 
+#include "netpoll.hpp"
+#include "netpoll_pd.hpp"
 #include "runtime.hpp"
 #include "windows.hpp"
 
@@ -20,16 +24,20 @@ namespace gopp::runtime {
 
 namespace {
 
-// The completion key's source, as in Go's packNetpollKey.
+// The completion key's source, in its low bits, as in Go's
+// packNetpollKey; a sourceReady key carries the pollDesc too.
 enum : ULONG_PTR {
     sourceReady = 1,
     sourceBreak = 2,
     sourceTimer = 3,
+    sourceMask = 7,
 };
+
+static_assert(sizeof(OVERLAPPED) == sizeof(pollOperation::overlapped));
+static_assert(alignof(pollDesc) > sourceMask);
 
 HANDLE iocp = INVALID_HANDLE_VALUE;
 std::atomic<uint32_t> wakeSig{0};
-std::atomic<int32_t> waiters{0};
 
 using NTSTATUS_ = LONG;
 using ntCreateWaitCompletionPacketFn = NTSTATUS_(NTAPI*)(PHANDLE, ACCESS_MASK, void*);
@@ -155,7 +163,22 @@ glist netpoll(int64_t delay) noexcept {
         fatal("netpoll: GetQueuedCompletionStatusEx failed");
     }
     for (ULONG i = 0; i < n; i++) {
-        switch (entries[i].lpCompletionKey) {
+        OVERLAPPED_ENTRY& e = entries[i];
+        switch (e.lpCompletionKey & sourceMask) {
+        case sourceReady: {
+            // An I/O operation of internal/poll: the key must be its
+            // pollDesc (Go's pollOperationFromOverlappedEntry).
+            auto* op = reinterpret_cast<pollOperation*>(e.lpOverlapped);
+            auto* pd = reinterpret_cast<pollDesc*>(e.lpCompletionKey & ~ULONG_PTR(sourceMask));
+            if (!op || op->pd != pd) break;
+            if (op->mode != 'r' && op->mode != 'w') fatal("netpoll: completion packet with an invalid mode");
+            if (G* gp = netpollunblock(pd, op->mode, true)) {
+                // Threads that aren't Ms wait on a semaphore, not a run queue.
+                if (gp->isThread) ready(gp);
+                else list.push_back(gp);
+            }
+            break;
+        }
         case sourceBreak:
             wakeSig.store(0);
             if (delay == 0) netpollBreak();  // not consumed by a blocking poll: keep it for one
@@ -163,10 +186,48 @@ glist netpoll(int64_t delay) noexcept {
         case sourceTimer:
             break;
         default:
-            break;  // I/O completions: the next milestone
+            fatal("netpoll: completion packet with an invalid key");
         }
     }
     return list;
+}
+
+pollDesc* pollOpen(uintptr_t handle, int* err) noexcept {
+    ensureInit();
+    pollDesc* pd = allocPd();
+    pd->lock.lock();
+    pd->closing.store(false);
+    pd->rdExpired.store(false);
+    pd->wdExpired.store(false);
+    pd->rg.store(pdNil);
+    pd->wg.store(pdNil);
+    pd->rd = pd->wd = 0;
+    pd->rseq++;
+    pd->wseq++;
+    pd->lock.unlock();
+    ULONG_PTR key = reinterpret_cast<ULONG_PTR>(pd) | sourceReady;
+    if (!::CreateIoCompletionPort(reinterpret_cast<HANDLE>(handle), iocp, key, 0)) {
+        *err = static_cast<int>(::GetLastError());
+        freePd(pd);
+        return nullptr;
+    }
+    *err = 0;
+    return pd;
+}
+
+void pollClose(pollDesc* pd) noexcept {
+    if (!pd->closing.load()) fatal("poll_close: close without unblock");
+    uintptr_t wg = pd->wg.load(), rg = pd->rg.load();
+    if ((wg != pdNil && wg != pdReady) || (rg != pdNil && rg != pdReady)) fatal("poll_close: blocked read or write");
+    // The handle stays associated with the port until it's closed, as in
+    // Go; its FD has no operation in flight.
+    freePd(pd);
+}
+
+void pollWaitCanceled(pollDesc* pd, int mode) noexcept {
+    // Wait for the completion, ignoring closing and deadlines.
+    while (!netpollblock(pd, mode, true)) {
+    }
 }
 
 }  // namespace gopp::runtime
