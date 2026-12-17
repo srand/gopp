@@ -363,17 +363,105 @@ struct Rusage {
 };
 
 // syscall.SysProcAttr: Windows' attributes of a new process (os/exec).
+// (Go's ProcessAttributes and ThreadAttributes, security descriptors for
+// the new process and thread, aren't ported.)
 struct SysProcAttr {
+    // Starts the process with its window hidden (SW_HIDE).
     bool HideWindow = false;
     // The command line, if not empty, instead of the one made from the
     // arguments with EscapeArg.
     string CmdLine{};
+    // CreateProcessW's creation flags (CREATE_NEW_PROCESS_GROUP_, ...),
+    // besides the ones StartProcess sets itself.
     uint32 CreationFlags = 0;
+    // If set, the process runs in this token's security context
+    // (CreateProcessAsUserW).
     Handle Token = 0;
+    // The process inherits no handle, not even its standard handles.
     bool NoInheritHandles = false;
+    // More handles for the process to inherit, already inheritable.
     std::vector<Handle> AdditionalInheritedHandles{};
+    // If set, the process's parent is this process instead of the caller
+    // (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS); AdditionalInheritedHandles
+    // must then be handles of that process.
     Handle ParentProcess = 0;
 };
+
+// syscall.ProcAttr: the attributes of StartProcess.
+struct ProcAttr {
+    string Dir{};                  // the working directory, if not empty
+    slice<string> Env{};           // the environment
+    std::vector<uintptr> Files{};  // the standard input, output and error (three handles; 0 for none)
+    const SysProcAttr* Sys = nullptr;
+};
+
+// CreateProcessW's creation flags Go names.
+inline constexpr uint32 CREATE_NEW_PROCESS_GROUP_ = 0x00000200;
+inline constexpr uint32 CREATE_UNICODE_ENVIRONMENT_ = 0x00000400;
+inline constexpr uint32 CREATE_NEW_CONSOLE_ = 0x00000010;
+inline constexpr uint32 CREATE_SUSPENDED_ = 0x00000004;
+inline constexpr uint32 DETACHED_PROCESS_ = 0x00000008;
+
+// The access rights of a process handle Go names (OpenProcess).
+inline constexpr uint32 PROCESS_TERMINATE_ = 0x0001;
+inline constexpr uint32 PROCESS_QUERY_INFORMATION_ = 0x0400;
+inline constexpr uint32 PROCESS_QUERY_LIMITED_INFORMATION_ = 0x1000;
+inline constexpr uint32 SYNCHRONIZE_ = 0x00100000;
+inline constexpr uint32 STANDARD_RIGHTS_READ_ = 0x00020000;
+
+// syscall.StartProcess: starts the program argv0 with CreateProcessW, the
+// command line made from argv by makeCmdLine (EscapeArg and spaces) unless
+// attr->Sys->CmdLine is set, and returns its pid and process handle,
+// which the caller closes. attr->Files must hold three handles; the
+// process inherits them, as its standard handles, and
+// attr->Sys->AdditionalInheritedHandles, and no other handle
+// (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). The environment block is
+// attr->Env, sorted by name as Windows wants; with attr->Dir, argv0 is
+// taken relative to it, as on Unix. More than three files is EWINDOWS_,
+// fewer EINVAL_, as in Go.
+std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0, std::span<const string> argv,
+                                                  const ProcAttr* attr);
+// syscall.OpenProcess
+std::pair<Handle, gopp::error> OpenProcess(uint32 access, bool inheritHandle, uint32 pid);
+// syscall.TerminateProcess
+gopp::error TerminateProcess(Handle h, uint32 exitCode);
+// syscall.GetExitCodeProcess
+gopp::error GetExitCodeProcess(Handle h, uint32* exitCode);
+// syscall.GetProcessTimes
+gopp::error GetProcessTimes(Handle h, Filetime* creationTime, Filetime* exitTime, Filetime* kernelTime,
+                            Filetime* userTime);
+// syscall.GetCurrentProcess: the pseudo-handle of this process.
+Handle GetCurrentProcess() noexcept;
+// syscall.DuplicateHandle (DUPLICATE_SAME_ACCESS_ and
+// DUPLICATE_CLOSE_SOURCE_ for options).
+inline constexpr uint32 DUPLICATE_CLOSE_SOURCE_ = 0x1;
+inline constexpr uint32 DUPLICATE_SAME_ACCESS_ = 0x2;
+gopp::error DuplicateHandle(Handle srcProcess, Handle src, Handle dstProcess, Handle* dst, uint32 access,
+                            bool inheritHandle, uint32 options);
+// syscall.WaitForSingleObject: WAIT_OBJECT_0_, WAIT_TIMEOUT_, or
+// WAIT_FAILED_ and the error. It blocks its thread, which hands its
+// processor to another meanwhile.
+inline constexpr uint32 INFINITE_ = 0xffffffff;
+inline constexpr uint32 WAIT_OBJECT_0_ = 0x00000000;
+inline constexpr uint32 WAIT_TIMEOUT_ = 0x00000102;
+inline constexpr uint32 WAIT_FAILED_ = 0xffffffff;
+std::pair<uint32, gopp::error> WaitForSingleObject(Handle h, uint32 milliseconds);
+// syscall.CTRL_BREAK_EVENT and friends: the console's control events.
+inline constexpr uint32 CTRL_C_EVENT_ = 0;
+inline constexpr uint32 CTRL_BREAK_EVENT_ = 1;
+inline constexpr uint32 CTRL_CLOSE_EVENT_ = 2;
+inline constexpr uint32 CTRL_LOGOFF_EVENT_ = 5;
+inline constexpr uint32 CTRL_SHUTDOWN_EVENT_ = 6;
+// syscall.GenerateConsoleCtrlEvent: sends a console's control event to the
+// process group pid (0: the console's processes).
+gopp::error GenerateConsoleCtrlEvent(uint32 event, uint32 pid);
+// syscall.CloseOnExec: the handle is no longer inheritable.
+void CloseOnExec(Handle fd);
+// syscall.SetHandleInformation's HANDLE_FLAG_INHERIT, and
+// GetHandleInformation: whether a handle is inheritable.
+inline constexpr uint32 HANDLE_FLAG_INHERIT_ = 0x1;
+gopp::error SetHandleInformation(Handle h, uint32 mask, uint32 flags);
+std::pair<uint32, gopp::error> GetHandleInformation(Handle h);
 
 // syscall.Win32FileAttributeData: WIN32_FILE_ATTRIBUTE_DATA, which
 // os::FileInfo's Sys() points to, as in Go.
