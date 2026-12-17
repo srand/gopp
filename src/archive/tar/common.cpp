@@ -1,5 +1,5 @@
 // archive/tar, ported from Go 1.27.3's archive/tar/common.go, format.go,
-// strconv.go and stat_unix.go.
+// strconv.go and stat_unix.go (not on Windows, as in Go).
 #include "internal.hpp"
 
 #include "../../os/internal.hpp"
@@ -699,6 +699,7 @@ public:
     Header h;
 };
 
+#if !defined(_WIN32)
 // The user or group name of id, from /etc/passwd or /etc/group (whose
 // third field is the id), as Go's pure-Go os/user looks them up; the
 // names found are kept.
@@ -752,6 +753,7 @@ void statUnix(const fs::FileInfo& fi, Header& h, bool doNameLookups) {
         h.Devminor = int64(minor);
     }
 }
+#endif
 
 }  // namespace
 
@@ -815,7 +817,13 @@ std::pair<Header, error> FileInfoHeader(const fs::FileInfo& fi, std::string_view
         std::tie(h.Uname, err) = iface->Uname();
         if (err) return {Header(), err};
     }
+#if defined(_WIN32)
+    // As Go's: stat_unix.go is Unix's alone, so a Windows FileInfo adds
+    // nothing more.
+    (void)doNameLookups;
+#else
     statUnix(fi, h, doNameLookups);
+#endif
     return {std::move(h), nullptr};
 }
 
