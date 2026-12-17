@@ -9,6 +9,9 @@
 #include <gopp/runtime.hpp>
 
 #include <windows.h>
+// windows.h names the W or A function with the macro; this file defines
+// x/sys's function of that name.
+#undef GetDiskFreeSpaceEx
 
 #include <vector>
 
