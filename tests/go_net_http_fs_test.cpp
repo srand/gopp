@@ -62,14 +62,7 @@ std::string str(std::span<const byte> b) { return std::string(reinterpret_cast<c
 
 // time.Date in UTC.
 time::Time date(int y, int mon, int d, int h, int min, int s, int64 ns) {
-    std::tm tm{};
-    tm.tm_year = y - 1900;
-    tm.tm_mon = mon - 1;
-    tm.tm_mday = d;
-    tm.tm_hour = h;
-    tm.tm_min = min;
-    tm.tm_sec = s;
-    return time::Time::Unix(timegm(&tm), ns);
+    return time::Date(y, time::Month(mon), d, h, min, s, int(ns), time::UTC);
 }
 
 // t.TempDir(). (os_test::TempDir names it after the test, and the names
@@ -574,6 +567,9 @@ TEST_P(GoNetHttpFSModes, FileServerImplicitLeadingSlash) {
 }
 
 TEST_F(GoNetHttpFS, DirJoin) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "skipping test on windows";
+#endif
     auto [wfi, err] = os::Stat("/etc/hosts");
     if (err) GTEST_SKIP() << "skipping test; no /etc/hosts file";
     auto test = [&](const http::Dir& d, std::string_view name) {

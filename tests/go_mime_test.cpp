@@ -101,6 +101,13 @@ struct systemFilesGuard {
 // type_test.go
 
 TEST(GoMime, TypeByExtension) {
+#if defined(_WIN32)
+    // type_windows.go's initMimeForTests: the real registry, which has
+    // ".png" on every version of Windows (and wine).
+    mi::setMimeInit(nullptr);
+    EXPECT_EQ(mime::TypeByExtension(".PnG"), "image/png");
+    return;
+#endif
     // initMimeForTests: no globs2 file, and testdata/test.types.
     TempDir dir;
     std::string types = os_test::join(dir, "test.types");
