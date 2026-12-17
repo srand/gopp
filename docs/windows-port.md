@@ -1,7 +1,8 @@
 # go++ on Windows x86-64
 
-Status: milestones 1 (runtime core and the pure packages) and 2 (syscall,
-os, io/fs, path/filepath) on the `windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
+Status: milestones 1 (runtime core and the pure packages), 2 (syscall,
+os, io/fs, path/filepath) and 3 (processes: os/exec, os/signal) on the
+`windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
 and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
@@ -192,8 +193,9 @@ held locks) carry over.
   (`SetConsoleCtrlHandler`) turns `CTRL_C_EVENT` and `CTRL_BREAK_EVENT`
   into `os::Interrupt` (SIGINT) and `CTRL_CLOSE_EVENT`,
   `CTRL_LOGOFF_EVENT` and `CTRL_SHUTDOWN_EVENT` into SIGTERM, as Go's
-  `ctrlHandler` does, and blocks the handler thread until the signal is
-  delivered for the close events.
+  `ctrlHandler` does, and, for SIGTERM, blocks the handler thread for
+  good, as Go does, since Windows ends the process when the handler
+  returns. See milestone 3.
 - SIGPIPE has no Windows counterpart: writes to a closed pipe fail with
   `ERROR_BROKEN_PIPE` / `ERROR_NO_DATA`, which os reports as `EPIPE`, as
   Go does.
@@ -273,12 +275,84 @@ Deviations from Go:
   until it returns (Go's Windows `FD.Close` behaves the same for
   non-pollable handles).
 
+## Processes: syscall, os, os/exec, os/signal (milestone 3)
+
+- `syscall` (`exec_windows.cpp`): Go's `exec_windows.go`. `StartProcess`
+  runs `CreateProcessW` (`CreateProcessAsUserW` with a `Token`) with
+  `makeCmdLine`'s quoting or `SysProcAttr.CmdLine`, an environment block
+  sorted by name, `argv0` relative to `Dir`, and the three standard
+  handles duplicated as inheritable and passed, with
+  `AdditionalInheritedHandles`, through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+  (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` for `ParentProcess`);
+  `HideWindow`, `CreationFlags` and `NoInheritHandles` as in Go. Also
+  `OpenProcess`, `TerminateProcess`, `GetExitCodeProcess`,
+  `GetProcessTimes`, `DuplicateHandle`, `WaitForSingleObject`,
+  `GenerateConsoleCtrlEvent` and the handle-inheritance calls.
+- `os` (`exec_windows.cpp`): Go's `exec_windows.go`. A `Process` holds its
+  process handle, reference-counted so that `Release`, `Kill` and `Wait`
+  in other fibers don't close it under each other. `Wait` parks the fiber
+  until the handle is signaled (below), then reads the exit code and
+  `GetProcessTimes` into the `ProcessState` (`UserTime`, `SystemTime`,
+  `SysUsage`), and releases the handle; `Signal` supports only `Kill`
+  (`TerminateProcess`, exit code 1), other signals are `EWINDOWS`, which
+  `errors.Is` takes for `ErrUnsupported`; a second `Release` is `EINVAL`,
+  and `Pid` stays; `FindProcess` opens the process and fails if it can't;
+  exit codes of 1<<16 and above print in hexadecimal. `Getpid` and
+  `Getppid` were ported in milestone 2.
+- `os/exec`: Go's `lp_windows.go` (`LookPath` with `%PATHEXT%`, the
+  working directory searched first, unless
+  `NoDefaultCurrentDirectoryInExePath` is set, and reported with
+  `ErrDot`, Go's rule for issue 53536) and `exec.go`'s Windows paths:
+  `Command` resolves extensions of absolute names at once and `Start`
+  those of relative ones against `Dir`; environments are deduplicated
+  case-insensitively, get `SYSTEMROOT` if they lack it, and no `PWD`;
+  `ERROR_BROKEN_PIPE` and `ERROR_NO_DATA` on stdin copies are ignored.
+  Pipes, `CombinedOutput`, `Output`, `CommandContext`, `Cancel` and
+  `WaitDelay` are portable.
+- `os/signal` (`signal.cpp`, portable, with `runtime/signal_windows.cpp`):
+  Go's `sigqueue.go` on the console control handler of the runtime:
+  `Notify`, `Stop`, `Reset`, `Ignore`, `Ignored` and `NotifyContext`. The
+  handler runs on a thread Windows starts; it sets the signal's bit and
+  wakes os/signal's loop through a completion packet (an event pollDesc,
+  below). Without `Notify` for the signal it returns FALSE, so Windows'
+  default handler ends the process.
+- `runtime` (`netpoll_windows.cpp`): `pollOpenEvent` makes a pollDesc
+  with no handle, which `pollReady`, callable from any thread, readies by
+  posting a packet keyed by it; `pollWaitHandle` parks a fiber until a
+  handle is signaled through a wait of the thread pool
+  (`RegisterWaitForSingleObject`) whose callback calls `pollReady`.
+- `text/template`, `html/template`: `ParseFiles` and `ParseGlob` read
+  with `os.ReadFile` and `filepath.Glob`, as Go's do (they used C++
+  streams and POSIX `glob`, on Linux too); with log, log/slog, flag and
+  net/url they build and pass their tests on Windows.
+- `fmt`: `Print` and `Println` write through `os::Stdout`, as Go's do,
+  not C stdio, whose text mode turned `\n` into `\r\n` in pipes.
+- `errors.ErrUnsupported` (Go 1.21): `syscall.Errno`'s `Is` maps
+  `ERROR_NOT_SUPPORTED`, `ERROR_CALL_NOT_IMPLEMENTED` and `EWINDOWS` to it
+  on Windows, and `ENOSYS`, `ENOTSUP` and `EOPNOTSUPP` on Linux, as Go.
+
+Deviations from Go:
+
+- `Wait` waits through a wait of the thread pool and the completion port;
+  Go's blocks a thread in `WaitForSingleObject`. Behaviour is the same.
+- `SysProcAttr.ProcessAttributes` and `ThreadAttributes` (security
+  descriptors) aren't ported; with a `Token` and no `Env`, the child gets
+  this process's environment, not the token's
+  (`CreateEnvironmentBlock`).
+- A nil entry of `ProcAttr.Files` gives the child no handle for it; Go
+  duplicates `InvalidHandle`, which fails.
+- `os/signal.Ignore` doesn't keep a console event from ending the
+  process, as in Go: Windows has no way to ignore one but handling it.
+- The tests: helper commands of the test program stand in for cmd.exe and
+  the go tool, and the `LookPath` cases aren't checked against cmd.exe
+  (Go does that only without `-short`). Under wine 11 the tests that send
+  console events (`TestCtrlBreak` and three of go++'s) skip: wine delivers
+  the event, but the process that got it from `GenerateConsoleCtrlEvent`
+  never ends (its handle stays unsignaled). A ^C typed in wine's terminal
+  reaches the same helper, which gets `os.Interrupt` and exits 0.
+
 ## Packages beyond the runtime (later milestones)
 
-- `os/exec`: `CreateProcessW` with Go's command-line quoting
-  (`syscall.EscapeArg`, `makeCmdLine`), `LookPath` with `PATHEXT`, handle
-  inheritance through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, waiting through
-  the process handle.
 - `net`: Winsock 2 with overlapped `WSARecv`/`WSASend`/`AcceptEx`/
   `ConnectEx` on the completion port; `GetAdaptersAddresses` for
   `Interfaces`; the DNS configuration from the adapters (Go's
@@ -303,7 +377,12 @@ os, io/fs, path/filepath and testing/fstest: 741 tests from 52 suites,
 736 passing and 5 skipped under wine (Go's own skip of
 `TestReadDirPipe` where `\\.\pipe\` isn't a directory, and four that
 need what wine lacks: names with unpaired surrogates, object ids in
-directory entries, reparse tags in directory entries). Backend: needs a Windows
+directory entries, reparse tags in directory entries). Milestone 3 adds
+processes, os/exec and os/signal, and moves log, log/slog, flag,
+net/url, text/template and html/template, which need only os, onto
+Windows: 1020 tests from 66 suites, 1010 passing and 10 skipped under wine (the five above; `TestString`, which needs an
+`echo` program on PATH; and the four that send console control events,
+which wine doesn't end the receiving process of). Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
 
@@ -314,20 +393,21 @@ port of it isn't planned.
 | runtime (netpoller for sockets and files) | Done | pollDescs on the completion port, `CancelIoEx` for deadlines and Close (sockets wait for net) |
 | sync, sync/atomic, context | Done | nothing beyond the runtime |
 | time | Done | QPC and GetSystemTimePreciseAsFileTime; Local from GetTimeZoneInformation; zones from `$ZONEINFO` |
-| strings, bytes, strconv, fmt, errors, unicode, unicode/utf8 | Done | `fmt` writes through the C runtime's stdout |
+| strings, bytes, strconv, fmt, errors, unicode, unicode/utf8 | Done | `fmt` writes through `os::Stdout` |
 | sort, slices, maps, cmp, container/heap, container/list | Done | header-only or pure |
 | encoding/base64, hex, binary, csv, json | Done | pure (json and binary use reflection) |
 | regexp, regexp/syntax | Done | pure |
 | bufio, io, path, html, mime/quotedprintable, testing/iotest | Done | pure |
 | text/template/parse | Done | pure |
-| text/template, html/template | Backend | `ParseGlob` and `ParseFiles` need os and path/filepath |
-| log, log/slog, flag | Backend | os (`Stderr`, `Args`, `Exit`) |
-| os, io/fs | Done | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with GetFileInformationByHandleEx, overlapped I/O on the poller; not yet `os.Root`, processes (`os/exec`, `StartProcess`) |
+| text/template, html/template | Done | `ParseFiles` and `ParseGlob` read through os and path/filepath, as Go's do |
+| log, log/slog, flag | Done | os (`Stderr`, `Args`, `Exit`) |
+| os, io/fs | Done | HANDLE-based files (CreateFileW, UTF-16 names), Windows errors as `syscall.Errno`, `Readdir` with GetFileInformationByHandleEx, overlapped I/O on the poller, processes (`StartProcess`, `Process`, `FindProcess`); not yet `os.Root` |
 | path/filepath | Done | Windows paths (volume names, `\`), Go's `filepathlite` and `path_windows.go` |
-| os/exec | Backend | CreateProcessW, Go's `makeCmdLine`, `LookPath` with PATHEXT |
-| os/signal | Backend | console control handler (SIGINT, SIGTERM) |
-| syscall | Done (subset) | Go's `syscall_windows.go`: Errno, UTF-16, the file, directory and environment calls; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
-| net, net/netip, net/url, net/textproto, net/http and its subpackages | Backend | Winsock on the completion port (net); the rest only needs net |
+| os/exec | Done | CreateProcessW, Go's `makeCmdLine`, `LookPath` with PATHEXT |
+| os/signal | Done | console control handler (SIGINT, SIGTERM) |
+| syscall | Done (subset) | Go's `syscall_windows.go` and `exec_windows.go`: Errno, UTF-16, the file, directory, environment and process calls; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
+| net/url | Done | pure |
+| net, net/netip, net/textproto, net/http and its subpackages | Backend | Winsock on the completion port (net); the rest only needs net |
 | crypto/* (OpenSSL), math/big, crypto/tls | Backend | OpenSSL built for MinGW; crypto/rand with ProcessPrng |
 | compress/*, hash/crc32, hash/adler32, archive/* | Backend | zlib built for MinGW; archive needs os |
 | mime, mime/multipart | Backend | os (temporary files, mime.types) |
