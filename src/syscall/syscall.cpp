@@ -182,6 +182,7 @@ bool Errno::Is(const errorInterface* target) const noexcept {
     if (target == fs::ErrPermission.get()) return Code == EACCES || Code == EPERM;
     if (target == fs::ErrExist.get()) return Code == EEXIST || Code == ENOTEMPTY;
     if (target == fs::ErrNotExist.get()) return Code == ENOENT;
+    if (target == errors::ErrUnsupported.get()) return Code == ENOSYS || Code == ENOTSUP || Code == EOPNOTSUPP;
     if (auto* e = dynamic_cast<const Errno*>(target)) return e->Code == Code;
     return false;
 }

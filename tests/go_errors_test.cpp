@@ -1,7 +1,9 @@
 // Ported from Go 1.27.3's errors/join_test.go, and the %w cases of
-// fmt/errors_test.go (TestErrorf), with Go's test names.
+// fmt/errors_test.go (TestErrorf), with Go's test names; ErrUnsupported
+// checks errors.ErrUnsupported and the syscall.Errno.Is cases for it.
 #include <gopp/errors.hpp>
 #include <gopp/fmt.hpp>
+#include <gopp/syscall.hpp>
 
 #include <gtest/gtest.h>
 
@@ -103,4 +105,23 @@ TEST(GoFmt, Errorf) {
         EXPECT_EQ(split, tt.wantSplit) << tt.wantText;
     }
     EXPECT_TRUE(errors::Is(fmt::Errorf("a: {}", fmt::W(fmt::Errorf("b: {}", fmt::W(wrapped)))), wrapped));
+}
+
+// errors.ErrUnsupported (Go 1.21), and the syscall::Errno values that
+// errors::Is matches to it: Go's syscall_unix.go and syscall_windows.go.
+TEST(GoErrors, ErrUnsupported) {
+    EXPECT_EQ(errors::ErrUnsupported.Error(), "unsupported operation");
+    for (const error& e : {syscall::ENOSYS_, syscall::ENOTSUP_, syscall::EOPNOTSUPP_}) {
+        EXPECT_TRUE(errors::Is(e, errors::ErrUnsupported)) << e;
+        EXPECT_TRUE(errors::Is(fmt::Errorf("wrapped: {}", fmt::W(e)), errors::ErrUnsupported)) << e;
+    }
+#if defined(_WIN32)
+    EXPECT_TRUE(errors::Is(syscall::EWINDOWS_, errors::ErrUnsupported));
+    EXPECT_TRUE(errors::Is(syscall::errnoError(50), errors::ErrUnsupported));   // ERROR_NOT_SUPPORTED
+    EXPECT_TRUE(errors::Is(syscall::errnoError(120), errors::ErrUnsupported));  // ERROR_CALL_NOT_IMPLEMENTED
+#endif
+    for (const error& e : {syscall::EAGAIN_, syscall::EINVAL_, syscall::EPERM_, syscall::ENOENT_}) {
+        EXPECT_FALSE(errors::Is(e, errors::ErrUnsupported)) << e;
+    }
+    EXPECT_FALSE(errors::Is(errors::New("unsupported operation"), errors::ErrUnsupported));
 }

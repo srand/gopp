@@ -75,6 +75,14 @@ namespace errors {
 // errors.New
 error New(string text);
 
+// errors.ErrUnsupported: "unsupported operation", a requested operation
+// that can't be performed because it's unsupported. As in Go, functions
+// don't return it, but errors that errors::Is matches to it: on Linux, the
+// syscall::Errno values ENOSYS, ENOTSUP and EOPNOTSUPP; on Windows,
+// ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED, ENOSYS, ENOTSUP,
+// EOPNOTSUPP and EWINDOWS.
+extern const error ErrUnsupported;
+
 // errors.Is: whether err or any error it wraps is target.
 bool Is(const error& err, const error& target) noexcept;
 

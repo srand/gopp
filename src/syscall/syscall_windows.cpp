@@ -371,6 +371,10 @@ bool Errno::Is(const errorInterface* target) const noexcept {
     if (target == fs::ErrNotExist.get()) {
         return Code == errFileNotFound || Code == errBadNetpath || Code == errPathNotFound;
     }
+    if (target == errors::ErrUnsupported.get()) {
+        return Code == errNotSupported || Code == errCallNotImplemented || Code == code::ENOSYS_ ||
+               Code == code::ENOTSUP_ || Code == code::EOPNOTSUPP_ || Code == code::EWINDOWS_;
+    }
     if (auto* e = dynamic_cast<const Errno*>(target)) return e->Code == Code;
     return false;
 }

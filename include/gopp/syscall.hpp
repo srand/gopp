@@ -34,8 +34,9 @@ namespace gopp::syscall {
 
 // syscall.Errno: an errno from a system call. errors::Is matches it with
 // the fs errors: ENOENT is fs::ErrNotExist, EEXIST and ENOTEMPTY are
-// fs::ErrExist, and EACCES and EPERM are fs::ErrPermission; and with
-// another Errno of the same code, such as syscall::ECHILD_. Compare codes
+// fs::ErrExist, and EACCES and EPERM are fs::ErrPermission; ENOSYS,
+// ENOTSUP and EOPNOTSUPP are errors::ErrUnsupported (Linux's mapping; see
+// the Windows section for Windows'); and with another Errno of the same code, such as syscall::ECHILD_. Compare codes
 // with errors::As<syscall::Errno>(err)->Code.
 struct Errno : errorInterface {
     int Code;
@@ -165,9 +166,9 @@ struct Signal {
 // ERROR_ACCESS_DENIED is fs::ErrPermission, ERROR_ALREADY_EXISTS,
 // ERROR_FILE_EXISTS and ERROR_DIR_NOT_EMPTY are fs::ErrExist,
 // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND and ERROR_BAD_NETPATH are
-// fs::ErrNotExist. (go++ has no errors.ErrUnsupported, which Go also
-// matches ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED and EWINDOWS
-// to.)
+// fs::ErrNotExist, and ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED,
+// ENOSYS_, ENOTSUP_, EOPNOTSUPP_ and EWINDOWS_ are
+// errors::ErrUnsupported.
 
 // syscall.Handle: a Windows HANDLE, as an integer.
 using Handle = uintptr;

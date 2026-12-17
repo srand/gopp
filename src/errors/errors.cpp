@@ -127,6 +127,8 @@ struct errorString final : errorInterface {
 
 error New(string text) { return error(make_ptr<errorString>(std::move(text))); }
 
+const error ErrUnsupported = detail::forever(New("unsupported operation"));
+
 bool Is(const error& err, const error& target) noexcept {
     if (!err || !target) return err == target;
     const errorInterface* t = target.get();
