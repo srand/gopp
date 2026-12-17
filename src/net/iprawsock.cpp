@@ -3,7 +3,9 @@
 // lookup_unix.go (readProtocols, lookupProtocol).
 #include "dial.hpp"
 
+#if !defined(_WIN32)
 #include <sys/socket.h>
+#endif
 
 #include <cerrno>
 #include <cstring>
@@ -30,6 +32,9 @@ protocolMap loadProtocols() {
     protocolMap p = {
         {"icmp", 1}, {"igmp", 2}, {"tcp", 6}, {"udp", 17}, {"ipv6-icmp", 58},
     };
+#if !defined(_WIN32)
+    // Windows has no /etc/protocols: the minimal mappings (Go asks
+    // getprotobyname first, which isn't ported).
     runtime::blocking([&] {
         std::ifstream f("/etc/protocols");
         std::string line;
@@ -50,6 +55,7 @@ protocolMap loadProtocols() {
         }
         return 0;
     });
+#endif
     return p;
 }
 
@@ -137,7 +143,7 @@ std::pair<isize, error> IPConn::WriteToIP(std::span<const byte> b, const ptr<IPA
 
 std::pair<isize, error> IPConn::WriteTo(std::span<const byte> b, const ptr<net::Addr>& addr) {
     auto a = asIp(addr);
-    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, errnoError(EINVAL))};
+    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, syscall::EINVAL_)};
     return WriteToIP(b, a);
 }
 

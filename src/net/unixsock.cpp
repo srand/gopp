@@ -1,10 +1,11 @@
 // Unix domain sockets, after Go's net/unixsock.go and unixsock_posix.go.
 #include "dial.hpp"
 
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
-#include <cerrno>
 #include <string>
 
 namespace gopp::net {
@@ -63,7 +64,7 @@ std::pair<isize, error> UnixConn::WriteToUnix(std::span<const byte> b, const ptr
     };
     if (fd_->raddr) return fail(ErrWriteToConnected);
     if (!addr) return fail(errMissingAddress);
-    if (addr->Net != unixNet(fd_->sotype())) return fail(errnoError(EAFNOSUPPORT));
+    if (addr->Net != unixNet(fd_->sotype())) return fail(syscall::EAFNOSUPPORT_);
     sockaddr_storage sa;
     socklen_t len;
     if (error err = unixSockaddr(addr->Name.view(), &sa, &len)) return fail(err);
@@ -74,7 +75,7 @@ std::pair<isize, error> UnixConn::WriteToUnix(std::span<const byte> b, const ptr
 
 std::pair<isize, error> UnixConn::WriteTo(std::span<const byte> b, const ptr<net::Addr>& addr) {
     auto a = asUnix(addr);
-    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, errnoError(EINVAL))};
+    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, syscall::EINVAL_)};
     return WriteToUnix(b, a);
 }
 
@@ -87,7 +88,7 @@ std::tuple<isize, isize, error> UnixConn::WriteMsgUnix(std::span<const byte> b, 
     sockaddr_storage sa;
     socklen_t len = 0;
     if (addr) {
-        if (addr->Net != unixNet(fd_->sotype())) return fail(errnoError(EAFNOSUPPORT));
+        if (addr->Net != unixNet(fd_->sotype())) return fail(syscall::EAFNOSUPPORT_);
         if (error err = unixSockaddr(addr->Name.view(), &sa, &len)) return fail(err);
     }
     auto [n, oobn, err] = fd_->writeMsg(b, oob, addr ? &sa : nullptr, len);
@@ -118,8 +119,12 @@ error UnixListener::Close() {
     // Only the first Close removes the file, which may be another's by the
     // second.
     if (!unlinked_.exchange(true) && unlink_ && !path_.empty() && path_.view()[0] != '@') {
+#if defined(_WIN32)
+        syscall::Unlink(path_.view());
+#else
         std::string p(path_.view());
         ::unlink(p.c_str());
+#endif
     }
     if (error err = fd_->Close()) return opError("close", fd_->network(), nullptr, fd_->laddr, err);
     return nullptr;

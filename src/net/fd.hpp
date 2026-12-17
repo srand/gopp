@@ -1,4 +1,7 @@
-// A pollable socket, after Go's internal/poll.FD and net.netFD.
+// A pollable socket, after Go's internal/poll.FD and net.netFD. On Linux
+// it's a non-blocking descriptor on the epoll netpoller; on Windows an
+// overlapped socket of Winsock in an internal/poll FD on the completion
+// port (fd_windows.cpp).
 #pragma once
 
 #include "../runtime/netpoll.hpp"
@@ -8,7 +11,16 @@
 #include <gopp/os.hpp>
 #include <gopp/sync.hpp>
 
+#if defined(_WIN32)
+#include "../internal/poll/fd_windows.hpp"
+#include "../runtime/windows.hpp"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <afunix.h>
+#else
 #include <sys/socket.h>
+#endif
 
 #include <atomic>
 #include <functional>
@@ -18,10 +30,25 @@
 
 namespace gopp::net {
 
+#if defined(_WIN32)
+// A socket: a SOCKET, as a Handle.
+using sysSock = syscall::Handle;
+inline constexpr int SHUT_RD = SD_RECEIVE;
+inline constexpr int SHUT_WR = SD_SEND;
+inline constexpr int SHUT_RDWR = SD_BOTH;
+#else
+// A socket: a descriptor.
+using sysSock = int;
+#endif
+
 class netfd final : public object {
 public:
+#if defined(_WIN32)
+    netfd(sysSock sysfd, int family, int sotype, string net);
+#else
     netfd(int sysfd, int family, int sotype, string net)
         : sysfd_(sysfd), family_(family), sotype_(sotype), net_(std::move(net)) {}
+#endif
     ~netfd() override;
 
     // Registers with the poller.
@@ -39,8 +66,10 @@ public:
     std::tuple<isize, isize, error> writeMsg(std::span<const byte> p, std::span<const byte> oob, const void* sa,
                                              unsigned salen);
     std::pair<ptr<netfd>, error> accept();
+#if !defined(_WIN32)
     // Connects to the sockaddr; waits for completion or the deadline.
     error connect(const void* sa, unsigned salen, int64 deadline);
+#endif
     // Go's netFD.connect: connects, giving up when ctx is done (with
     // errCanceled or errTimeout). Sets *peer to getpeername's address.
     error connect(const ptr<context::Context>& ctx, const void* sa, unsigned salen, sockaddr_storage* peer,
@@ -51,6 +80,7 @@ public:
     error rawControl(const std::function<void(uintptr)>& f);
     error rawRead(const std::function<bool(uintptr)>& f);
     error rawWrite(const std::function<bool(uintptr)>& f);
+#if !defined(_WIN32)
     // For callers doing their own non-blocking calls (splice, sendfile),
     // as Go's pollDesc's prepare and wait: prepare ('r' or 'w') before
     // the first call, and wait until the socket is readable or writable
@@ -61,6 +91,7 @@ public:
     error wait(int mode);
     sync::Mutex& readLock() noexcept { return rmu_; }
     sync::Mutex& writeLock() noexcept { return wmu_; }
+#endif
     error getsockoptInt(int level, int name, int* value);
     error setsockoptLinger(int sec);
     error Close();
@@ -68,7 +99,15 @@ public:
     error SetDeadline(time::Time t, int mode);
     error setsockoptInt(int level, int name, int value);
 
+#if defined(_WIN32)
+    sysSock sysfd() const noexcept { return pfd_.Sysfd(); }
+    // Go's FD.WSAIoctl, for keep-alives and UDP's connection resets.
+    std::pair<uint32, error> wsaIoctl(uint32 code, std::span<const byte> in, std::span<byte> out);
+    // Whether the socket was bound before connect (ConnectEx needs it).
+    bool bound = false;
+#else
     int sysfd() const noexcept { return sysfd_; }
+#endif
     int family() const noexcept { return family_; }
     int sotype() const noexcept { return sotype_; }
     const string& network() const noexcept { return net_; }
@@ -81,12 +120,20 @@ public:
     ptr<Addr> laddr;
     ptr<Addr> raddr;
 
+#if !defined(_WIN32)
     // Reference counting of in-flight operations against close (Go's
     // fdMutex, without its per-direction serialization queue).
     bool incref() noexcept;
     void decref() noexcept;
+#endif
 
 private:
+#if defined(_WIN32)
+    poll::FD pfd_;
+    int family_;
+    int sotype_;
+    string net_;
+#else
     error opError(int pollerr) const;
 
     int sysfd_;
@@ -97,12 +144,19 @@ private:
     std::atomic<uint64_t> state_{1};  // bit 63: closed; low bits: references
     sync::Mutex rmu_;  // one reader at a time, as Go's readLock
     sync::Mutex wmu_;
+#endif
 };
 
 // The Addr of a sockaddr for a socket of type sotype: a TCPAddr for
 // streams and a UDPAddr for datagrams; a UnixAddr; nullptr for AF_UNSPEC.
 // sa must have been zeroed before the kernel filled it in.
 ptr<Addr> sockaddrToAddr(const sockaddr_storage& sa, int sotype);
+
+// Go's zoneCache: the name of the interface of index (its number if it has
+// none; "" for 0), and the index of an interface's name or number (0 if
+// there's none).
+string zoneName(uint32_t index);
+uint32_t zoneIndex(std::string_view zone);
 
 // Go's SockaddrUnix.sockaddr: name as a sockaddr_un. "@name" (or a name
 // starting with NUL) is in the abstract namespace; "" is unnamed, which

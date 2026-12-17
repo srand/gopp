@@ -26,9 +26,15 @@ defer(F) -> defer<F>;
 // "3" both (Go's multipathtcp setting).
 std::string_view multipathtcp() {
     static std::string v = [] {
+#if defined(_WIN32)
+        auto [g, ok] = syscall::Getenv("GODEBUG");
+        if (!ok) return std::string();
+        std::string_view s = g.view();
+#else
         const char* g = std::getenv("GODEBUG");
         if (!g) return std::string();
         std::string_view s(g);
+#endif
         while (!s.empty()) {
             auto comma = s.find(',');
             std::string_view kv = s.substr(0, comma);

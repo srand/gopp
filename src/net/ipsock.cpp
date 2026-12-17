@@ -7,8 +7,10 @@
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -76,6 +78,9 @@ servicesMap loadServices() {
           {"imap3", 220}, {"imaps", 993}, {"pop3", 110}, {"pop3s", 995}, {"smtp", 25}, {"submissions", 465},
           {"ssh", 22}, {"telnet", 23}}},
     };
+#if !defined(_WIN32)
+    // Windows has no /etc/services: the built-in table, as Go's resolver
+    // has there (Go asks GetAddrInfoW first, which isn't ported).
     runtime::blocking([&] {
         std::ifstream f("/etc/services");
         std::string line;
@@ -95,6 +100,7 @@ servicesMap loadServices() {
         }
         return 0;
     });
+#endif
     return s;
 }
 

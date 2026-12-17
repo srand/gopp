@@ -151,7 +151,7 @@ std::shared_ptr<nssConf> getSystemNSS();
 void nssForceUpdate(std::shared_ptr<nssConf> conf);
 
 enum hostLookupOrder {
-    hostLookupCgo,       // never: go++ has no cgo resolver
+    hostLookupCgo,       // the system's resolver (Windows; never on Linux: go++ has no cgo resolver)
     hostLookupFilesDNS,  // files first
     hostLookupDNSFiles,  // dns first
     hostLookupFiles,     // only files
@@ -159,9 +159,23 @@ enum hostLookupOrder {
 };
 std::string hostLookupOrderString(hostLookupOrder o);
 
-// conf.go's lookupOrder for go++: the Go resolver's order as nsswitch.conf
-// says, and the DNS configuration.
-std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view hostname);
+// conf.go's lookupOrder for go++: on Linux, the Go resolver's order as
+// nsswitch.conf says, and the DNS configuration; on Windows, the system's
+// resolver unless r prefers Go's.
+std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view hostname,
+                                                                        const Resolver* r = nullptr);
+
+#if defined(_WIN32)
+// Windows (dnsconfig_windows.cpp, lookup_windows.cpp): Go's
+// dnsconfig_windows.go, the adapters' DNS servers; hook_windows.go's
+// hosts file; GODEBUG=netdns=go; and lookup_windows.go's lookupIP through
+// GetAddrInfoW.
+std::shared_ptr<dnsConfig> dnsReadAdaptersConfig();
+std::string windowsHostsFilePath();
+bool netdnsGo();
+std::pair<std::vector<IPAddr>, error> windowsLookupIP(const ptr<context::Context>& ctx, std::string_view network,
+                                                     std::string_view name);
+#endif
 
 // ---------------------------------------------------------------------------
 // addrselect.go

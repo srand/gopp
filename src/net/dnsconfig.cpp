@@ -1,12 +1,15 @@
 // The resolver's configuration, ported from Go 1.27.3's net/parse.go,
 // dnsconfig.go, dnsconfig_unix.go, hosts.go, nss.go, conf.go and
-// addrselect.go.
+// addrselect.go. On Windows the system's configuration comes from the
+// network adapters (dnsconfig_windows.cpp).
 #include "dnsclient.hpp"
 
 #include <gopp/os.hpp>
 #include <gopp/runtime.hpp>
 
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -124,12 +127,16 @@ std::string_view removeComment(std::string_view line) {
 
 const std::vector<std::string> defaultNS = {"127.0.0.1:53", "[::1]:53"};
 
+#if defined(_WIN32)
+std::function<std::pair<string, error>()> getHostname = [] { return os::Hostname(); };
+#else
 std::function<std::pair<string, error>()> getHostname = [] {
     char buf[256];
     if (::gethostname(buf, sizeof buf) < 0) return std::pair<string, error>{{}, errnoError(errno)};
     buf[sizeof buf - 1] = 0;
     return std::pair<string, error>{string(buf), nullptr};
 };
+#endif
 
 uint32 dnsConfig::serverOffset() {
     if (rotate) return soffset.fetch_add(1);  // return 0 to start
@@ -253,6 +260,16 @@ std::vector<std::string> dnsConfig::nameList(std::string_view name) const {
 
 namespace {
 
+// The system's configuration from path: its resolv.conf, or on Windows,
+// where path is /etc/resolv.conf unless a test changed it, the adapters'
+// (Go's dnsconfig_windows.go, which ignores the name).
+std::shared_ptr<dnsConfig> readSystemConfig(const std::string& path) {
+#if defined(_WIN32)
+    if (path == "/etc/resolv.conf") return dnsReadAdaptersConfig();
+#endif
+    return dnsReadConfig(path);
+}
+
 // Go's resolverConfig.
 struct resolverConfig {
     sync::Mutex mu;  // guards the fields
@@ -270,7 +287,7 @@ resolverConfig& resolvConf() {
     // threads, and with them the Ps the loading fiber needs to finish.
     static auto* r = new resolverConfig;
     r->initOnce.Do([] {
-        r->conf = dnsReadConfig(r->path);
+        r->conf = readSystemConfig(r->path);
         r->lastChecked = time::Now();
     });
     return *r;
@@ -301,8 +318,15 @@ std::shared_ptr<dnsConfig> getSystemDNSConfig() {
     if (recheck) {
         time::Time mtime;
         if (auto [fi, err] = os::Stat(path); !err) mtime = fi->ModTime();
-        if (!mtime.Equal(dc->mtime)) {
-            auto conf = dnsReadConfig(path);
+#if defined(_WIN32)
+        // Windows' configuration has no file to check: reread it (Go's
+        // tryUpdate).
+        bool reread = true;
+#else
+        bool reread = !mtime.Equal(dc->mtime);
+#endif
+        if (reread) {
+            auto conf = readSystemConfig(path);
             std::lock_guard l(rc.mu);
             rc.conf = conf;
             dc = conf;
@@ -314,7 +338,7 @@ std::shared_ptr<dnsConfig> getSystemDNSConfig() {
 
 void resolvConfForceUpdate(const std::string& path) {
     auto& rc = resolvConf();
-    auto conf = dnsReadConfig(path.empty() ? std::string("/etc/resolv.conf") : path);
+    auto conf = readSystemConfig(path.empty() ? std::string("/etc/resolv.conf") : path);
     std::lock_guard l(rc.mu);
     rc.conf = conf;
     rc.path = path.empty() ? "/etc/resolv.conf" : path;
@@ -325,7 +349,11 @@ void resolvConfForceUpdate(const std::string& path) {
 // ---------------------------------------------------------------------------
 // hosts.go
 
+#if defined(_WIN32)
+std::string hostsFilePath = windowsHostsFilePath();
+#else
 std::string hostsFilePath = "/etc/hosts";
+#endif
 
 namespace {
 
@@ -599,7 +627,17 @@ std::string hostLookupOrderString(hostLookupOrder o) {
     return "hostLookupOrder=" + std::to_string(int(o)) + "??";
 }
 
-std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view hostname) {
+#if defined(_WIN32)
+std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view, const Resolver* r) {
+    // Go's lookupOrder on Windows: the system's resolver (hostLookupCgo:
+    // GetAddrInfoW), unless the Go resolver is asked for (Resolver's
+    // PreferGo, or GODEBUG=netdns=go); then files before DNS. Windows has
+    // no nsswitch.conf.
+    if ((r && r->PreferGo) || netdnsGo()) return {hostLookupFilesDNS, getSystemDNSConfig()};
+    return {hostLookupCgo, nullptr};
+}
+#else
+std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view hostname, const Resolver*) {
     // go++ always uses the Go resolver: Go's lookupOrder with
     // mustUseGoResolver true, so without the branches that hand over to
     // cgo.
@@ -657,6 +695,7 @@ std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::s
     // Something weird. Fallback to the default.
     return {fallbackOrder, dnsConf};
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // addrselect.go

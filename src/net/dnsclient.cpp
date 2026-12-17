@@ -264,8 +264,15 @@ constexpr int maxDNSPacketSize = 1232;
 
 // GODEBUG=netedns0=0 turns off EDNS(0).
 bool netedns0Off() {
+#if defined(_WIN32)
+    // The process's environment, which os.Setenv changes (the C
+    // runtime's copy doesn't follow it).
+    auto [g, ok] = syscall::Getenv("GODEBUG");
+    return ok && g.view().find("netedns0=0") != std::string_view::npos;
+#else
     const char* g = std::getenv("GODEBUG");
     return g && std::string_view(g).find("netedns0=0") != std::string_view::npos;
+#endif
 }
 
 struct request {
@@ -837,7 +844,10 @@ std::pair<std::vector<IPAddr>, error> lookupIPAddr(Resolver* r0, const ptr<conte
     std::string net(network), h(host);
     auto gctx = lookupGroupCtx;
     auto ch = group->DoChan(lookupKey, [keep, gctx, net, h]() -> std::pair<std::vector<IPAddr>, error> {
-        auto [order, conf] = hostLookupOrderFor(h);
+        auto [order, conf] = hostLookupOrderFor(h, keep.get());
+#if defined(_WIN32)
+        if (order == hostLookupCgo) return windowsLookupIP(gctx, net, h);
+#endif
         auto [ips, cname, err] = goLookupIPCNAMEOrder(keep.get(), gctx, net, h, order, conf);
         return {ips, err};
     });
@@ -926,7 +936,17 @@ std::pair<std::vector<string>, error> Resolver::LookupHost(const ptr<context::Co
     // Make sure that no matter what we do later, host=="" is rejected.
     if (host.empty()) return {{}, newDNSError(errNoSuchHost, host, "")};
     if (auto [ip, err] = netip::ParseAddr(host); !err) return {{string(host)}, nullptr};
-    auto [order, conf] = hostLookupOrderFor(host);
+    auto [order, conf] = hostLookupOrderFor(host, this);
+#if defined(_WIN32)
+    if (order == hostLookupCgo) {
+        // Go's lookupHost on Windows: lookupIP's addresses.
+        auto [ips, err] = lookupIPAddr(this, ctx, "ip", host);
+        if (err) return {{}, err};
+        std::vector<string> addrs;
+        for (auto& ip : ips) addrs.push_back(ip.String());
+        return {addrs, nullptr};
+    }
+#endif
     auto [addrs, err] = goLookupHostOrder(this, ctx, host, order, conf);
     if (err) return {{}, err};
     return {std::vector<string>(addrs.begin(), addrs.end()), nullptr};
@@ -969,7 +989,12 @@ std::pair<int, error> Resolver::LookupPort(const ptr<context::Context>&, std::st
 }
 
 std::pair<string, error> Resolver::LookupCNAME(const ptr<context::Context>& ctx, std::string_view host) {
-    auto [order, conf] = hostLookupOrderFor(host);
+    auto [order, conf] = hostLookupOrderFor(host, this);
+#if defined(_WIN32)
+    // Go asks DnsQuery_W on Windows, which isn't ported: the Go resolver
+    // with the adapters' servers.
+    if (order == hostLookupCgo) std::tie(order, conf) = std::pair(hostLookupFilesDNS, getSystemDNSConfig());
+#endif
     auto [ips, cname, err] = goLookupIPCNAMEOrder(this, ctx, "CNAME", host, order, conf);
     if (err) return {{}, err};
     std::string c = cname.String();
@@ -1103,7 +1128,11 @@ std::pair<std::vector<string>, error> Resolver::LookupTXT(const ptr<context::Con
 }
 
 std::pair<std::vector<string>, error> Resolver::LookupAddr(const ptr<context::Context>& ctx, std::string_view addr) {
-    auto [order, conf] = hostLookupOrderFor("");
+    auto [order, conf] = hostLookupOrderFor("", this);
+#if defined(_WIN32)
+    // As LookupCNAME: the Go resolver rather than DnsQuery_W.
+    if (order == hostLookupCgo) std::tie(order, conf) = std::pair(hostLookupFilesDNS, getSystemDNSConfig());
+#endif
     auto [names, err] = goLookupPTR(this, ctx, addr, order, conf);
     if (err) return {{}, err};
     std::vector<string> filtered;

@@ -2,9 +2,11 @@
 #include "dial.hpp"
 #include "ipsock.hpp"
 
+#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 #include <cerrno>
 #include <cstring>
@@ -130,7 +132,7 @@ std::pair<isize, error> UDPConn::WriteToUDPAddrPort(std::span<const byte> b, net
 
 std::pair<isize, error> UDPConn::WriteTo(std::span<const byte> b, const ptr<net::Addr>& addr) {
     auto* a = dynamic_cast<UDPAddr*>(addr.get());
-    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, errnoError(EINVAL))};
+    if (!a) return {0, opError("write", fd_->network(), fd_->laddr, addr, syscall::EINVAL_)};
     return WriteToUDP(b, ptr<UDPAddr>(a));
 }
 
