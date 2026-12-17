@@ -124,7 +124,12 @@ TEST(GoSQLite3, OpenWithVFS) {
         EXPECT_TRUE(db->Ping()) << "Failed to open: a vfs named hello shouldn't exist";
         db->Close();
     }
-    auto db = mustOpen("file:" + filename + "?vfs=unix-none");
+#if defined(_WIN32)
+    std::string vfs = "win32-none";
+#else
+    std::string vfs = "unix-none";
+#endif
+    auto db = mustOpen("file:" + filename + "?vfs=" + vfs);
     EXPECT_FALSE(db->Ping()) << "Failed to ping";
     db->Close();
 }
