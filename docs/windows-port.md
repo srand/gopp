@@ -1,10 +1,11 @@
 # go++ on Windows x86-64
 
 Status: milestones 1 (runtime core and the pure packages), 2 (syscall,
-os, io/fs, path/filepath), 3 (processes: os/exec, os/signal) and 4
+os, io/fs, path/filepath), 3 (processes: os/exec, os/signal), 4
 (networking: net, net/netip, net/textproto, net/http; crypto/*,
-compress/*, math/big, mime with zlib and OpenSSL for MinGW) on the
-`windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
+compress/*, math/big, mime with zlib and OpenSSL for MinGW) and 5's first
+part (x/protobuf, x/grpc, and the codecs x/zstd, x/lz4, x/xz and
+compress/bzip2) on the `windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
 and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
@@ -450,11 +451,41 @@ The Go-resolver tests that are Unix-only in Go (`dnsclient_unix_test.go`'s
 `go_net_windows_test.cpp` checks `GetAddrInfoW` on `localhost`, the
 adapters' configuration and the lookup order.
 
+## x/protobuf, x/grpc and the codecs (milestone 5)
+
+What Jolt's Windows client and workers need first: protocol buffers and
+gRPC for the scheduler's and the cache's protocols, and the codecs of
+artifacts. None of them has code of its own for Windows. x/protobuf and
+x/grpc are portable over net/http's HTTP/2 and crypto/tls, and the codecs
+are portable over their C libraries.
+
+- `nix/windows.nix` builds static MinGW libzstd 1.5.7, liblz4 1.10.0,
+  liblzma (xz 5.8.4) and libbz2 1.0.8. nixpkgs's MinGW builds of them are
+  DLLs only, and their static variants (`static`, `enableStatic`, and
+  lz4's CMake `BUILD_STATIC_LIBS`) aren't in the binary cache, so they
+  build on the machine (a minute or two). The drivers add their
+  directories, and define `LZMA_API_STATIC`, without which `lzma.h`
+  declares liblzma's functions `dllimport`.
+- `jolt.build`: the tasks `gopp.protobuf`, `gopp.grpc`, `gopp.zstd`,
+  `gopp.lz4`, `gopp.xz` and `gopp.bzip2` build for `windows-amd64-gcc`
+  unchanged, and `gopp.tests.windows` links them, with the generated
+  messages of `x/protobuf/testdata` and `x/grpc/testdata` and the codecs'
+  embedded test data.
+- `protoc-gen-gopp` isn't built for Windows: it is a host program, which
+  a cross build runs on its `exec` platform (Linux).
+
+The tests: Go's, klauspost's, pierrec's and ulikunitz's, as on Linux. The
+bounded-memory tests of x/zstd and x/lz4 sample the process's working set
+(`K32GetProcessMemoryInfo`) where Linux reads `/proc/self/statm`. The
+interop tests with the `zstd`, `lz4`, `xz` and `bzip2` tools skip where
+they aren't on PATH (under wine they aren't), as on Linux, and grpc-go's
+interop test skips unless `GOPP_GRPC_INTEROP` names its Go program.
+
 ## Packages beyond the runtime (later milestones)
 
 - `archive/tar` (uid and gid names from `/etc/passwd`), `archive/zip`,
-  `compress/bzip2`, `database/sql` and the x packages: not yet on the
-  Windows build list.
+  `database/sql`, and the x packages other than x/protobuf, x/grpc and
+  the codecs: not yet on the Windows build list.
 
 `time` is ported already: the local zone from `GetTimeZoneInformation`
 (Go's `zoneinfo_windows.go`; abbreviations are the capitals of Windows'
@@ -486,7 +517,11 @@ net/http: 1839 tests from 117 suites, 1823 passing and 16 skipped under
 wine (the ten above; `Net.UnixEchoServer`, as wine has no AF_UNIX
 sockets; and five that Go skips on Windows or that are Linux-only:
 `TestWritevError`, `TestDirJoin`, the splice test's Unix part,
-`TestLinuxSendfile` and MPTCP). go++'s Linux tests (legacy build): 3113,
+`TestLinuxSendfile` and MPTCP). Milestone 5 adds x/protobuf, x/grpc,
+x/zstd, x/lz4, x/xz and compress/bzip2: 1977 tests from 127 suites, 1956
+passing and 21 skipped under wine (the sixteen above; the four codecs'
+interop tests with their command-line tools, which aren't on wine's
+PATH; and the interop test with grpc-go, without `GOPP_GRPC_INTEROP`). go++'s Linux tests (legacy build): 3113,
 3094 passing and 19 skipped, as before. Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
@@ -518,10 +553,13 @@ port of it isn't planned.
 | net/http/cgi | Builds | its tests run Unix programs and aren't built for Windows |
 | crypto/* (OpenSSL), math/big, crypto/tls | Done | OpenSSL 3.5.9 for MinGW (nixpkgs, static); roots from Windows' store |
 | compress/flate, compress/gzip, compress/zlib, hash/* | Done | zlib 1.3.2 for MinGW (nixpkgs, static) |
-| archive/*, compress/bzip2 | Backend | archive/tar's user names; libbz2 for MinGW |
+| archive/* | Backend | archive/tar's user names |
+| compress/bzip2 | Done | libbz2 1.0.8 for MinGW (nixpkgs, static) |
 | mime, mime/multipart | Done | the registry's types |
 | database/sql | Backend | portable, builds once its tests' dependencies do |
 | testing/fstest, io/fs's walk | Done | portable |
 | x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
 | x/term | Backend | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does |
-| x/jose, x/oauth2, x/oidc, x/protobuf, x/grpc, x/pflag, x/cmd, x/vfs, x/zstd, x/lz4, x/xz, compress/bzip2, drivers | Backend | their dependencies (net/http, os, the C libraries for MinGW) |
+| x/protobuf, x/grpc | Done | net/http's HTTP/2 and crypto/tls; protoc-gen-gopp is a host program, not built for Windows |
+| x/zstd, x/lz4, x/xz | Done | libzstd 1.5.7, liblz4 1.10.0 and liblzma 5.8.4 for MinGW (nixpkgs, static) |
+| x/jose, x/oauth2, x/oidc, x/pflag, x/cmd, x/vfs, drivers | Backend | their dependencies (net/http, os, SQLite and libpq for MinGW) |
