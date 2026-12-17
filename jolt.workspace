@@ -20,3 +20,16 @@ config linux-amd64-gcc {
   arch      = "amd64"
   toolchain = "gcc"
 }
+
+# Windows x86-64, cross-compiled on Linux with GCC 16 for MinGW-w64 (UCRT),
+# whose drivers nix/windows.nix puts on PATH (docs/windows-port.md):
+#   nix-shell nix/windows.nix --run 'jolt build gopp.tests.windows@windows-amd64-gcc'
+config windows-amd64-gcc {
+  os        = "windows"
+  arch      = "amd64"
+  toolchain = "mingw"
+  exec {
+    os   = "linux"
+    arch = "amd64"
+  }
+}

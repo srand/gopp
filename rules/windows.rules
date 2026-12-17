@@ -1,0 +1,17 @@
+# Building go++ for Windows (docs/windows-port.md).
+
+# GCC 16 for x86_64-w64-mingw32 with the UCRT, from nix/windows.nix, whose
+# drivers are found on PATH in that shell (DSL-023).
+toolchain mingw : gcc {
+  version = "16"
+  cc      = "x86_64-w64-mingw32-gcc"
+  cxx     = "x86_64-w64-mingw32-g++"
+}
+
+# The Win32 libraries the runtime calls beyond kernel32: WaitOnAddress
+# (synchronization), the wait completion packets (ntdll) and
+# timeBeginPeriod (winmm).
+syslib win32 { libs = ["synchronization", "ntdll", "winmm"] }
+
+# googletest for MinGW, built by nix/windows.nix.
+syslib gtest { libs = ["gtest_main", "gtest"] }
