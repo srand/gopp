@@ -425,6 +425,11 @@ public:
     uint8 SubAuthorityCount() const noexcept;
     // windows.(*SID).SubAuthority
     uint32 SubAuthority(uint32 idx) const noexcept;
+    // windows.(*SID).LookupAccount: the name of the account the SID is, its
+    // domain ("BUILTIN" and "Users" for S-1-5-32-545) and its SID_NAME_USE
+    // type, as system (this machine if empty) knows them
+    // (LookupAccountSidW).
+    std::tuple<string, string, uint32, gopp::error> LookupAccount(std::string_view system) const;
     // go++: the native PSID, valid while this SID lives.
     void* Pointer() const noexcept { return const_cast<uint8*>(b_.data()); }
 

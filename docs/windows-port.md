@@ -612,7 +612,9 @@ and `security_windows.cpp`:
 - SIDs (`SID`, an object that owns its bytes, `ptr<SID>`): `StringToSid`,
   `ConvertStringSidToSid`, `ConvertSidToStringSid`, `CreateWellKnownSid`
   with the well-known types (ALL APPLICATION PACKAGES is
-  `WinBuiltinAnyPackageSid`, the integrity labels, the capabilities).
+  `WinBuiltinAnyPackageSid`, the integrity labels, the capabilities),
+  and `SID::LookupAccount` (LookupAccountSidW: `BUILTIN\Users` for
+  S-1-5-32-545), which names the user or group an ACL entry grants.
 - Access tokens (`Token`): `OpenProcessToken`, `GetCurrentProcessToken`,
   `GetTokenInformation`, `SetTokenInformation`, `DuplicateTokenEx`, and the
   methods `GetTokenUser`, `GetTokenGroups`, `IsElevated`, `IsMember`,

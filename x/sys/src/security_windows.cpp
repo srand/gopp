@@ -151,6 +151,27 @@ bool SID::IsWellKnown(uint32 sidType) const noexcept {
     return IsValid() && ::IsWellKnownSid(Pointer(), static_cast<::WELL_KNOWN_SID_TYPE>(sidType));
 }
 
+std::tuple<string, string, uint32, gopp::error> SID::LookupAccount(std::string_view system) const {
+    if (!IsValid()) return {{}, {}, 0, ERROR_INVALID_PARAMETER_};
+    std::vector<uint16> sys;
+    if (!system.empty()) {
+        auto [w, err] = wide(system);
+        if (err) return {{}, {}, 0, err};
+        sys = std::move(w);
+    }
+    // As x/sys: grow the buffers until they hold the names.
+    DWORD n = 50, dn = 50;
+    for (;;) {
+        std::vector<wchar_t> name(n), domain(dn);
+        SID_NAME_USE use{};
+        if (::LookupAccountSidW(sys.empty() ? nullptr : wp(sys), Pointer(), name.data(), &n, domain.data(), &dn, &use)) {
+            return {fromWide(name.data()), fromWide(domain.data()), static_cast<uint32>(use), nullptr};
+        }
+        if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER) return {{}, {}, 0, lastErr()};
+        if (n <= name.size() && dn <= domain.size()) return {{}, {}, 0, lastErr()};
+    }
+}
+
 uint8 SID::SubAuthorityCount() const noexcept { return IsValid() ? *::GetSidSubAuthorityCount(Pointer()) : 0; }
 
 uint32 SID::SubAuthority(uint32 idx) const noexcept {

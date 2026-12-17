@@ -386,6 +386,33 @@ TEST(GoXSysWindows, WellKnownSids) {
     }
 }
 
+// x/sys's TestLookupAccountSid, for well-known SIDs every machine names
+// the same (in English).
+TEST(GoXSysWindows, LookupAccount) {
+    auto [users, err] = windows::StringToSid("S-1-5-32-545");
+    ASSERT_FALSE(err) << err;
+    auto [name, domain, use, lerr] = users->LookupAccount("");
+    ASSERT_FALSE(lerr) << lerr;
+    EXPECT_EQ(name, "Users");
+    EXPECT_EQ(domain, "BUILTIN");
+    EXPECT_EQ(use, 4u);  // SidTypeAlias
+    auto [system, serr] = windows::CreateWellKnownSid(windows::WinLocalSystemSid);
+    ASSERT_FALSE(serr) << serr;
+    auto [sname, sdomain, suse, slerr] = system->LookupAccount("");
+    ASSERT_FALSE(slerr) << slerr;
+    EXPECT_EQ(sname, "SYSTEM");
+    EXPECT_EQ(sdomain, "NT AUTHORITY");
+    (void)suse;
+    // The process's own user: a name, whatever it is.
+    auto [tu, terr] = windows::GetCurrentProcessToken().GetTokenUser();
+    ASSERT_FALSE(terr) << terr;
+    auto [uname, udomain, uuse, uerr] = tu.User.Sid->LookupAccount("");
+    ASSERT_FALSE(uerr) << uerr;
+    EXPECT_FALSE(uname.empty());
+    (void)udomain;
+    (void)uuse;
+}
+
 // The capabilities' SIDs, which an AppContainer may be given.
 TEST(GoXSysWindows, WellKnownCapabilitySids) {
     auto [sid, err] = windows::CreateWellKnownSid(windows::WinCapabilityInternetClientSid);
