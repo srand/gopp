@@ -33,9 +33,6 @@
 
 namespace gopp::os {
 
-const error ErrProcessDone = errors::detail::forever(errors::New("os: process already finished"));
-const error ErrNoHandle = errors::detail::forever(errors::New("os: process handle unavailable"));
-
 namespace {
 
 const error errProcessReleased = errors::detail::forever(errors::New("os: process already released"));
@@ -363,12 +360,6 @@ string ProcessState::String() const {
     }
     if (st.CoreDump()) res += " (core dumped)";
     return string(res);
-}
-
-string Signal::String() const {
-    if (sys_) return syscall::Signal(num_).String();
-    if (p_) return p_->String();
-    return string::fromStatic("<nil>");
 }
 
 std::pair<ptr<Process>, error> StartProcess(std::string_view name, std::span<const string> argv, const ProcAttr& attr) {

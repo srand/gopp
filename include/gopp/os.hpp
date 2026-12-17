@@ -592,10 +592,14 @@ struct processImpl;
 // os.Process: a process started by StartProcess or found by FindProcess.
 // On Linux 5.4 and later it holds a pidfd, which Wait waits on through the
 // network poller, parking only its fiber; otherwise Wait blocks its thread,
-// which hands its processor to another, as Go does.
+// which hands its processor to another, as Go does. On Windows it holds
+// the process handle, which Wait waits on through a wait of the thread
+// pool that wakes the fiber through the completion port (Go blocks a
+// thread); Signal supports only Kill (TerminateProcess, exit code 1), and
+// other signals are syscall::EWINDOWS_, as in Go.
 class Process final : public object {
 public:
-    // The process id; -1 after Release.
+    // The process id; -1 after Release (it stays on Windows).
     int Pid = 0;
 
     // Waits for the process to exit and reports how it ended. The process
@@ -606,10 +610,11 @@ public:
     error Signal(const gopp::os::Signal& sig);
     // Sends SIGKILL: the process exits at once.
     error Kill();
-    // Releases the process's resources, its pidfd, if Wait isn't called.
+    // Releases the process's resources, its pidfd or handle, if Wait isn't
+    // called. On Windows a second Release is EINVAL_, as in Go.
     error Release();
-    // Calls f with the pidfd, which refers to the process until f
-    // returns; ErrNoHandle without one.
+    // Calls f with the pidfd (the process handle on Windows), which refers
+    // to the process until f returns; ErrNoHandle without one.
     error WithHandle(const std::function<void(uintptr)>& f);
 
     ~Process() override;
@@ -631,8 +636,10 @@ struct ProcAttr {
     // The files of the process: descriptors 0, 1, 2, ... A nil entry
     // closes that descriptor. Pollable files are put in blocking mode, so
     // that the process inherits them so, which turns off their deadlines.
+    // On Windows exactly three, the standard input, output and error (nil
+    // for none), as in Go.
     std::vector<ptr<File>> Files{};
-    // Linux's attributes; nullopt for none.
+    // The system's attributes (Linux's or Windows'); nullopt for none.
     std::optional<syscall::SysProcAttr> Sys{};
 };
 
@@ -640,11 +647,13 @@ struct ProcAttr {
 // is the program's name, normally) and attr. The errors are PathErrors.
 // It's safe in a program with many threads: the child is made with
 // clone(CLONE_VM|CLONE_VFORK) and runs only system calls until exec, as in
-// Go. os/exec is easier to use.
+// Go. On Windows it's CreateProcessW (syscall::StartProcess), which takes
+// name relative to Dir, as Unix does. os/exec is easier to use.
 std::pair<ptr<Process>, error> StartProcess(std::string_view name, std::span<const string> argv, const ProcAttr& attr);
 
 // os.FindProcess: a Process for pid, whether or not it exists. Signal(0)
-// tells whether it does.
+// tells whether it does. On Windows it opens the process (OpenProcess),
+// and fails if that fails, as in Go.
 std::pair<ptr<Process>, error> FindProcess(int pid);
 
 }  // namespace gopp::os
