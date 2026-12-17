@@ -111,7 +111,7 @@ public:
     // More files for the process, as descriptors 3, 4, ...; a nil entry
     // closes one.
     std::vector<ptr<os::File>> ExtraFiles;
-    // Linux's process attributes.
+    // The system's process attributes (Linux's or Windows').
     std::optional<syscall::SysProcAttr> SysProcAttr;
     // The process, once started.
     ptr<os::Process> Process;
@@ -159,6 +159,7 @@ public:
     Cmd() = default;
 
 private:
+    friend ptr<Cmd> Command(std::string_view name, std::span<const string> args);
     friend ptr<Cmd> CommandContext(ptr<context::Context> ctx, std::string_view name, std::span<const string> args);
     struct ctxResult {
         gopp::error err;
@@ -168,7 +169,8 @@ private:
     std::pair<ptr<os::File>, gopp::error> childStdout();
     std::pair<ptr<os::File>, gopp::error> childStderr(const ptr<os::File>& childStdout);
     std::pair<ptr<os::File>, gopp::error> writerDescriptor(const ptr<io::Writer>& w);
-    std::pair<slice<string>, gopp::error> environ() const;
+    // Go's environ (a macro of the C runtime on Windows).
+    std::pair<slice<string>, gopp::error> environment() const;
     slice<string> argv() const;
     void watchCtx(chan<ctxResult> resultc);
     gopp::error awaitFibers(ptr<time::Timer> timer);
@@ -180,6 +182,12 @@ private:
     chan<gopp::error> fiberErr_;
     chan<ctxResult> ctxResult_;
     std::atomic<bool> startCalled_{false};
+#if defined(_WIN32)
+    // Go's cachedLookExtensions: Command's lookExtensions of an absolute
+    // name.
+    string cachedLookExtIn_;
+    string cachedLookExtOut_;
+#endif
 };
 
 // exec.Command: a Cmd that runs name with the arguments. A name without a

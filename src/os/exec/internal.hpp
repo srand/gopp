@@ -19,4 +19,17 @@ std::pair<slice<string>, error> dedupEnvCase(bool caseInsensitive, bool nulOk, c
 // Go's filepath.Clean.
 std::string cleanPath(std::string_view path);
 
+// Go's filepath.Abs, on Unix.
+std::pair<string, error> absPath(std::string_view path);
+
+// Whether ErrDot is on: GODEBUG's execerrdot=0 turns it off.
+bool execerrdot();
+
+#if defined(_WIN32)
+// Go's lookExtensions: path, a program named relative to dir (the
+// working directory if empty) and not searched for in %PATH%, with the
+// extension of PATHEXT it has.
+std::pair<string, error> lookExtensions(std::string_view path, std::string_view dir);
+#endif
+
 }  // namespace gopp::os::exec::detail

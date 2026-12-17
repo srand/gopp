@@ -1,4 +1,5 @@
-// os/exec, after Go's os/exec/exec.go, exec_unix.go and lp_unix.go.
+// os/exec, after Go's os/exec/exec.go, exec_unix.go and exec_windows.go.
+// LookPath is in lp_unix.cpp and lp_windows.cpp.
 #include "../internal.hpp"
 #include "internal.hpp"
 
@@ -13,8 +14,9 @@
 #include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
-
-#include <unistd.h>
+#if defined(_WIN32)
+#include <gopp/path/filepath.hpp>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -24,7 +26,11 @@
 
 namespace gopp::os::exec {
 
+#if defined(_WIN32)
+const error ErrNotFound = errors::detail::forever(errors::New("executable file not found in %PATH%"));
+#else
 const error ErrNotFound = errors::detail::forever(errors::New("executable file not found in $PATH"));
+#endif
 const error ErrDot = errors::detail::forever(errors::New("cannot run executable found relative to current directory"));
 const error ErrWaitDelay = errors::detail::forever(errors::New("exec: WaitDelay expired before I/O complete"));
 
@@ -123,27 +129,23 @@ void closeDescriptors(std::vector<ptr<os::File>>& closers) {
     for (auto& f : closers) f->Close();
 }
 
-// Go's skipStdinCopyError: a write to the stdin pipe failed with EPIPE
-// because the command exited without reading all of it.
+// Go's skipStdinCopyError: a write to the stdin pipe failed because the
+// command exited without reading all of it: EPIPE, or on Windows
+// ERROR_BROKEN_PIPE or ERROR_NO_DATA (Go's issue 20445).
 bool skipStdinCopyError(const error& err) {
     auto* pe = dynamic_cast<const fs::PathError*>(err.get());
+#if defined(_WIN32)
+    if (!pe || pe->Op != "write" || pe->Path != "|1") return false;
+    auto* e = dynamic_cast<const syscall::Errno*>(pe->Err.get());
+    return pe->Err == syscall::ERROR_BROKEN_PIPE_ || pe->Err == syscall::EPIPE_ || (e && (e->Code == 109 || e->Code == 0xe8));
+#else
     return pe && pe->Op == "write" && pe->Path == "|1" && pe->Err == syscall::EPIPE_;
+#endif
 }
 
-// Go's findExecutable.
-error findExecutable(std::string_view file) {
-    auto [d, err] = os::Stat(file);
-    if (err) return err;
-    FileMode m = d->Mode();
-    if (m.IsDir()) return syscall::EISDIR_;
-    std::string f(file);
-    // eaccess(2) asks with the effective ids, as the kernel's exec does.
-    if (::eaccess(f.c_str(), X_OK) == 0) return nullptr;
-    int e = errno;
-    if (e != ENOSYS && e != EPERM) return syscall::errnoError(e);
-    if (uint32(m) & 0111) return nullptr;
-    return fs::ErrPermission;
-}
+}  // namespace
+
+namespace detail {
 
 // Go's filepath.Abs.
 std::pair<string, error> absPath(std::string_view path) {
@@ -167,10 +169,6 @@ bool execerrdot() {
         rest = rest.substr(c + 1);
     }
 }
-
-}  // namespace
-
-namespace detail {
 
 std::pair<slice<string>, error> dedupEnvCase(bool caseInsensitive, bool nulOk, const slice<string>& env) {
     // Building backward makes the last value of a key win; the result is
@@ -246,37 +244,28 @@ std::string cleanPath(std::string_view path) {
 
 namespace {
 
-std::pair<slice<string>, error> dedupEnv(const slice<string>& env) { return detail::dedupEnvCase(false, false, env); }
+// Go's dedupEnv: case-insensitively on Windows.
+std::pair<slice<string>, error> dedupEnv(const slice<string>& env) {
+#if defined(_WIN32)
+    return detail::dedupEnvCase(true, false, env);
+#else
+    return detail::dedupEnvCase(false, false, env);
+#endif
+}
+
+#if defined(_WIN32)
+// Go's addCriticalEnv: Windows programs need SYSTEMROOT.
+slice<string> addCriticalEnv(slice<string> env) {
+    for (const string& kv : env) {
+        std::size_t eq = kv.find('=');
+        if (eq == string::npos) continue;
+        if (strings::EqualFold(kv.view().substr(0, eq), "SYSTEMROOT")) return env;
+    }
+    return append(env, "SYSTEMROOT=" + os::Getenv("SYSTEMROOT"));
+}
+#endif
 
 }  // namespace
-
-// ---------------------------------------------------------------------------
-// LookPath
-
-std::pair<string, error> LookPath(std::string_view file) {
-    // Go's validateLookPath.
-    if (file.empty() || file == "." || file == "..") return {string(), make_ptr<Error>(string(file), ErrNotFound)};
-    if (file.find('/') != std::string_view::npos) {
-        if (error err = findExecutable(file)) return {string(), make_ptr<Error>(string(file), err)};
-        return {string(file), nullptr};
-    }
-    string path = os::Getenv("PATH");
-    std::string_view rest = path.view();
-    // Go's filepath.SplitList: an empty $PATH has no entries.
-    while (!rest.empty()) {
-        std::size_t c = rest.find(os::PathListSeparator);
-        std::string_view dir = rest.substr(0, c);
-        if (dir.empty()) dir = ".";  // Unix shell semantics: an empty entry is the working directory
-        std::string p = detail::cleanPath(os::detail::joinPath(dir, file));
-        if (!findExecutable(p)) {
-            if (p[0] != '/' && execerrdot()) return {string(p), make_ptr<Error>(string(file), ErrDot)};
-            return {string(p), nullptr};
-        }
-        if (c == std::string_view::npos) break;
-        rest = rest.substr(c + 1);
-    }
-    return {string(), make_ptr<Error>(string(file), ErrNotFound)};
-}
 
 // ---------------------------------------------------------------------------
 // Cmd
@@ -289,11 +278,31 @@ ptr<Cmd> Command(std::string_view name, std::span<const string> args) {
     for (const string& s : args) a = append(a, s);
     cmd->Args = a;
     // A bare name (filepath.Base(name) == name) is looked up in $PATH.
+#if defined(_WIN32)
+    if (filepath::Base(name) == name) {
+#else
     if (name.find('/') == std::string_view::npos && !name.empty()) {
+#endif
         auto [lp, err] = LookPath(name);
+        // Even with an error: with ErrDot, lp may have the extension
+        // that was found (.exe, .bat, ...).
         if (!lp.empty()) cmd->Path = lp;
         if (err) cmd->Err = err;
     }
+#if defined(_WIN32)
+    else if (filepath::IsAbs(name)) {
+        // An absolute name's extension doesn't depend on Dir: find it
+        // from PATHEXT now. (Relative names wait for Start, as Dir may
+        // change.)
+        auto [lp, err] = detail::lookExtensions(name, "");
+        if (!err) {
+            cmd->cachedLookExtIn_ = string(name);
+            cmd->cachedLookExtOut_ = lp;
+        } else {
+            cmd->Err = err;
+        }
+    }
+#endif
     return cmd;
 }
 
@@ -403,6 +412,18 @@ error Cmd::Start() {
 
     if (Path.empty() && !Err) Err = errors::New("exec: no command");
     if (Err) return Err;
+    string lp = Path;
+#if defined(_WIN32)
+    // The extension of PATHEXT the program has, relative to Dir; Path
+    // stays as it is (other fibers may read it), as in Go.
+    if (!cachedLookExtIn_.empty() && Path == cachedLookExtIn_) {
+        lp = cachedLookExtOut_;
+    } else {
+        auto [l, lerr] = detail::lookExtensions(Path.view(), Dir.view());
+        if (lerr) return lerr;
+        lp = l;
+    }
+#endif
     if (Cancel && !ctx_) return errors::New("exec: command with a non-nil Cancel was not created with CommandContext");
     if (ctx_) {
         bool closed = false;
@@ -423,7 +444,7 @@ error Cmd::Start() {
     childFiles.push_back(errf);
     childFiles.insert(childFiles.end(), ExtraFiles.begin(), ExtraFiles.end());
 
-    auto [env, enverr] = environ();
+    auto [env, enverr] = environment();
     if (enverr) return enverr;
 
     os::ProcAttr attr;
@@ -432,7 +453,7 @@ error Cmd::Start() {
     attr.Env = env;
     attr.Sys = SysProcAttr;
     slice<string> av = argv();
-    auto [p, perr] = os::StartProcess(Path, std::span<const string>(av.begin(), av.size()), attr);
+    auto [p, perr] = os::StartProcess(lp, std::span<const string>(av.begin(), av.size()), attr);
     if (perr) return perr;
     Process = p;
     started = true;
@@ -652,24 +673,30 @@ std::pair<ptr<os::File>, error> Cmd::StderrPipe() {
     return {pr, nullptr};
 }
 
-std::pair<slice<string>, error> Cmd::environ() const {
+std::pair<slice<string>, error> Cmd::environment() const {
     error err;
     slice<string> env = Env;
     if (env.isNil()) {
         env = os::Environ();
         // The process's working directory: PWD, as a shell sets it, for
-        // programs that look at it.
+        // programs that look at it. (Windows has no PWD.)
+#if !defined(_WIN32)
         if (!Dir.empty()) {
-            auto [pwd, absErr] = absPath(Dir);
+            auto [pwd, absErr] = detail::absPath(Dir);
             if (!absErr) env = append(env, "PWD=" + pwd);
             else err = absErr;
         }
+#endif
     }
     auto [deduped, dedupErr] = dedupEnv(env);
     if (!err) err = dedupErr;
+#if defined(_WIN32)
+    return {addCriticalEnv(deduped), err};
+#else
     return {deduped, err};
+#endif
 }
 
-slice<string> Cmd::Environ() const { return environ().first; }
+slice<string> Cmd::Environ() const { return environment().first; }
 
 }  // namespace gopp::os::exec
