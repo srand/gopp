@@ -3,11 +3,12 @@
 Status: milestones 1 (runtime core and the pure packages), 2 (syscall,
 os, io/fs, path/filepath), 3 (processes: os/exec, os/signal), 4
 (networking: net, net/netip, net/textproto, net/http; crypto/*,
-compress/*, math/big, mime with zlib and OpenSSL for MinGW) and 5's first
-two parts (x/protobuf, x/grpc, and the codecs x/zstd, x/lz4, x/xz and
-compress/bzip2; archive/*, x/term, x/pflag and x/cmd) on the
-`windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
-and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
+compress/*, math/big, mime with zlib and OpenSSL for MinGW) and 5 (the
+rest: x/protobuf, x/grpc, the codecs, archive/*, x/term, x/pflag, x/cmd,
+database/sql, the SQLite driver, x/jose, x/oauth2, x/oidc, x/vfs and
+os.Root) on the `windows-port` branch. Left out: the PostgreSQL driver
+(libpq), and x/sys and x/pty, which are Linux's. Asked for on
+2026-12-11, for Jolt's Windows client and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
 ## Goals and constraints
@@ -511,26 +512,18 @@ runs them, and they pass). `ReadPassword` isn't tested on Windows, as on
 Linux it reads a pseudo-terminal that the test writes to.
 
 A third part finishes the packages Jolt doesn't use: database/sql, the
-SQLite and PostgreSQL drivers, x/jose, x/oauth2, x/oidc and x/vfs.
+SQLite driver, x/jose, x/oauth2, x/oidc and x/vfs. The PostgreSQL driver
+(libpq) is left out of the Windows port for now.
 
-- `nix/windows.nix` builds static SQLite 3.54.0 and libpq 18.6.
-  - SQLite's configure turns on thread safety only where it finds
-    pthreads, on Windows too, where SQLite then uses Win32's mutexes
-    (`MUTEX_W32`): winpthreads, in its build only, lets the check pass.
-  - nixpkgs's libpq isn't marked for Windows. It builds without
-    client-side OAuth (curl), which PostgreSQL has only on Unix, without
-    nixpkgs's wrapper hook (which would cross-build bash), and with
-    winpthreads, whose `pthread.h` libpgport needs. PostgreSQL's
-    `Makefile.shlib` makes no static libpq for win32 (its `libpq.a` is
-    the DLL's import library), so the build archives libpq's objects
-    itself, as the static library's rule would (without the DLL's
-    `*_shlib.o` and version resource). Programs that link it link
-    winpthreads' `libpthread.a` too (`syslib.libpq` in
-    `rules/windows.rules`).
+- `nix/windows.nix` builds static SQLite 3.54.0. SQLite's configure turns
+  on thread safety only where it finds pthreads, on Windows too, where
+  SQLite then uses Win32's mutexes (`MUTEX_W32`): winpthreads, in its
+  build only, lets the check pass. (The library has no pthread
+  references, and programs don't link winpthreads.)
 - `jolt.build` gets tasks for x/jose, x/oauth2, x/oidc, x/vfs and the
-  drivers (`gopp.sqlite3`, `gopp.postgres`), which only the legacy build
-  had. The drivers' syslibs are Windows' (`rules/windows.rules`): Linux
-  builds the drivers with the legacy build.
+  SQLite driver (`gopp.sqlite3`), which only the legacy build had.
+  `syslib.sqlite3` is Windows' (`rules/windows.rules`): Linux builds the
+  drivers with the legacy build.
 - `database/sql` formats times with `time.Time.String` (the same text)
   instead of `gmtime_r`, which MinGW lacks.
 - x/vfs, after afero's Windows behaviour: `FilePathSeparator` is
@@ -547,8 +540,7 @@ uses the `win32-none` VFS on Windows, as mattn's does), go-jose's,
 x/oauth2's, go-oidc's and afero's, with afero's Windows branches.
 afero's `TestIOFS` skips on Windows, as afero's does (`fstest.TestFS`'s
 bad-path cases expect `dir1\dir2` to fail to open, and `filepath::Clean`
-makes `\` a separator). The PostgreSQL tests skip unless
-`GOPP_POSTGRES_DSN` names a server, as on Linux.
+makes `\` a separator).
 
 `os.Root` (`root.cpp`, `root_openat.hpp`, `root_windows.cpp`,
 `syscall/at_windows.cpp`), after Go's `root.go`, `root_openat.go`,
@@ -595,6 +587,7 @@ absolute) return early.
 
 ## Packages beyond the runtime (later milestones)
 
+- The PostgreSQL driver (drivers/postgres, over libpq): left out for now.
 - Jolt's x/sys/unix and x/pty uses (Linux's): on Windows they would be
   x/sys/windows and ConPTY.
 
@@ -635,7 +628,13 @@ interop tests with their command-line tools, which aren't on wine's
 PATH; and the interop test with grpc-go, without `GOPP_GRPC_INTEROP`). Its second part adds archive/tar, archive/zip, x/term, x/pflag and
 x/cmd: 2271 tests from 133 suites, 2247 passing and 24 skipped under
 wine (the twenty-one above, and x/term's three console tests, which wine
-runs only on a terminal). go++'s Linux tests (legacy build): 3113,
+runs only on a terminal). Its third part, with os.Root, adds database/sql,
+the SQLite driver, x/jose, x/oauth2, x/oidc and x/vfs: 2747 tests from
+150 suites, 2702 passing and 45 skipped under wine (the twenty-four
+above; afero's `TestIOFS`, which afero skips on Windows; and os.Root's
+twenty under wine, see milestone 5). The test program, 550 MB with its
+debug information, needs more than 6 GB under wine for
+`GoOsExec.ConcurrentExec`, which runs two copies per CPU of it at once. go++'s Linux tests (legacy build): 3113,
 3094 passing and 19 skipped, as before. Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
@@ -679,4 +678,5 @@ port of it isn't planned.
 | x/zstd, x/lz4, x/xz | Done | libzstd 1.5.7, liblz4 1.10.0 and liblzma 5.8.4 for MinGW (nixpkgs, static) |
 | x/jose, x/oauth2, x/oidc | Done | portable over net/http and crypto |
 | x/vfs | Done | afero's separator and its Windows branches |
-| drivers (sqlite3, postgres) | Done | SQLite 3.54.0 and libpq 18.6 for MinGW (static, built by nix/windows.nix) |
+| drivers/sqlite3 | Done | SQLite 3.54.0 for MinGW (static, built by nix/windows.nix) |
+| drivers/postgres | Left out | libpq for MinGW: nixpkgs's isn't marked for Windows; left out of the port for now |
