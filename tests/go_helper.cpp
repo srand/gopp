@@ -7,9 +7,11 @@
 
 #include <gtest/gtest.h>
 
+#if !defined(_WIN32)
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +30,19 @@ std::map<std::string, helperFn>& helpers() {
     static auto* m = new std::map<std::string, helperFn>();
     return *m;
 }
+
+#if defined(_WIN32)
+
+// On Windows the test program has a main of its own, which runs a helper
+// before googletest starts (whose gtest_main would print to the helper's
+// standard output): the linker then leaves gtest_main's out.
+std::vector<std::string> cmdline() {
+    std::vector<std::string> args;
+    for (const string& a : os::Args()) args.emplace_back(a.view());
+    return args;
+}
+
+#else
 
 // This program's arguments: main hasn't run yet when they're needed.
 // The arguments, as glibc passes them to the functions of .init_array:
@@ -98,6 +113,8 @@ const bool helperMode = [] {
     return true;
 }();
 
+#endif  // _WIN32
+
 }  // namespace
 
 bool registerHelper(const std::string& name, helperFn f) {
@@ -127,3 +144,27 @@ ptr<os::exec::Cmd> helperCommandContext(ptr<context::Context> ctx, const std::st
 }
 
 }  // namespace go_helper
+
+#if defined(_WIN32)
+// The test program's main on Windows: a child started by helperCommand
+// (GO_EXEC_TEST_PID is set and the first argument is a command, not a
+// flag) runs the helper and exits; otherwise the tests run, as with
+// gtest_main. As Go's TestMain does on Windows, the tests run with
+// NoDefaultCurrentDirectoryInExePath set, so that LookPath behaves the same
+// whatever the machine's environment.
+int main(int argc, char** argv) {
+    std::vector<std::string> args = go_helper::cmdline();
+    if (std::getenv("GO_EXEC_TEST_PID") && args.size() >= 2 && !args[1].empty() && args[1][0] != '-') {
+        auto it = go_helper::helpers().find(args[1]);
+        if (it == go_helper::helpers().end()) {
+            std::fprintf(stderr, "Unknown command \"%s\"\n", args[1].c_str());
+            os::Exit(2);
+        }
+        it->second(std::vector<std::string>(args.begin() + 2, args.end()));
+        os::Exit(0);
+    }
+    if (!std::getenv("GO_EXEC_TEST_PID")) os::Setenv("NoDefaultCurrentDirectoryInExePath", "TRUE");
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}
+#endif

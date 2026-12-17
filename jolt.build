@@ -22,8 +22,8 @@ preset gopp.program {
 # go++ itself: the standard library's packages. On Windows, the packages
 # ported so far (docs/windows-port.md): the runtime with its Windows
 # backends (*_windows.cpp), without Linux's (epoll, io_uring, signals),
-# syscall, internal/poll, os, io/fs and path/filepath with theirs, and
-# the packages that need nothing of the operating system.
+# syscall, internal/poll, os, os/exec, os/signal, io/fs and path/filepath
+# with theirs, and the packages that need nothing of the operating system.
 task gopp {
   use rule.cxx.library
   use preset.gopp.cxx
@@ -33,7 +33,7 @@ task gopp {
   switch config.os {
     case "windows" {
       requires    = [syslib.stdcxxexp, syslib.win32]
-      cxx.sources = [for f in glob("src/runtime/*.cpp") if !(f.name in ["netpoll.cpp", "signal.cpp", "uring.cpp", "os_linux.cpp"]): f] + glob("src/bufio/*.cpp", "src/bytes/*.cpp", "src/context/*.cpp", "src/encoding/*/*.cpp", "src/errors/*.cpp", "src/html/*.cpp", "src/internal/poll/fd_windows.cpp", "src/io/*.cpp", "src/io/fs/*.cpp", "src/mime/quotedprintable/*.cpp", "src/os/dirfs.cpp", "src/os/env.cpp", "src/os/error.cpp", "src/os/file.cpp", "src/os/path.cpp", "src/os/tempfile.cpp", "src/os/*_windows.cpp", "src/path/path.cpp", "src/path/filepath/filepath.cpp", "src/path/filepath/filepath_windows.cpp", "src/regexp/*.cpp", "src/sort/*.cpp", "src/strings/*.cpp", "src/sync/*.cpp", "src/syscall/syscall_windows.cpp", "src/testing/fstest.cpp", "src/testing/iotest.cpp", "src/text/template/goconv.cpp", "src/text/template/parse/*.cpp", "src/time/*.cpp", "src/unicode/*.cpp")
+      cxx.sources = [for f in glob("src/runtime/*.cpp") if !(f.name in ["netpoll.cpp", "signal.cpp", "uring.cpp", "os_linux.cpp"]): f] + glob("src/bufio/*.cpp", "src/bytes/*.cpp", "src/context/*.cpp", "src/encoding/*/*.cpp", "src/errors/*.cpp", "src/html/*.cpp", "src/internal/poll/fd_windows.cpp", "src/io/*.cpp", "src/io/fs/*.cpp", "src/mime/quotedprintable/*.cpp", "src/os/dirfs.cpp", "src/os/env.cpp", "src/os/error.cpp", "src/os/exec.cpp", "src/os/exec/exec.cpp", "src/os/exec/lp_windows.cpp", "src/os/file.cpp", "src/os/path.cpp", "src/os/tempfile.cpp", "src/os/*_windows.cpp", "src/os/signal/signal.cpp", "src/path/path.cpp", "src/path/filepath/filepath.cpp", "src/path/filepath/filepath_windows.cpp", "src/regexp/*.cpp", "src/sort/*.cpp", "src/strings/*.cpp", "src/sync/*.cpp", "src/syscall/exec_windows.cpp", "src/syscall/syscall_windows.cpp", "src/testing/fstest.cpp", "src/testing/iotest.cpp", "src/text/template/goconv.cpp", "src/text/template/parse/*.cpp", "src/time/*.cpp", "src/unicode/*.cpp")
     }
     default {
       requires    = [syslib.liburing, syslib.openssl, syslib.zlib, syslib.stdcxxexp]
@@ -186,7 +186,7 @@ task gopp.tests.windows {
   cxx.headers  = glob("tests/*.hpp", "src/**/*.hpp")
   cxx.incpaths = ["src"]
   cxx.ldflags  = ["-static", "-Wl,--stack,8388608"]
-  cxx.sources  = glob("tests/chan_test.cpp", "tests/sync_time_test.cpp", "tests/go_strings_test.cpp", "tests/go_bytes_test.cpp", "tests/go_bytes_buffer_test.cpp", "tests/go_sort_test.cpp", "tests/go_slices_test.cpp", "tests/go_maps_test.cpp", "tests/go_cmp_test.cpp", "tests/go_unicode_test.cpp", "tests/go_utf8_test.cpp", "tests/go_regexp_test.cpp", "tests/go_regexp_exec_test.cpp", "tests/go_regexp_syntax_test.cpp", "tests/go_encoding_*_test.cpp", "tests/go_errors_test.cpp", "tests/go_sync_atomic_test.cpp", "tests/go_time_format_test.cpp", "tests/go_time_windows_test.cpp", "tests/go_container_test.cpp", "tests/go_path_test.cpp", "tests/go_html_test.cpp", "tests/go_text_template_parse_test.cpp", "tests/go_quotedprintable_test.cpp", "tests/go_testing_iotest_test.cpp", "tests/go_syscall_windows_test.cpp", "tests/go_os_test.cpp", "tests/go_os_path_test.cpp", "tests/go_os_env_test.cpp", "tests/go_os_dirfs_test.cpp", "tests/go_os_windows_test.cpp", "tests/go_io_fs_test.cpp", "tests/go_filepath_windows_test.cpp")
+  cxx.sources  = glob("tests/chan_test.cpp", "tests/sync_time_test.cpp", "tests/go_strings_test.cpp", "tests/go_bytes_test.cpp", "tests/go_bytes_buffer_test.cpp", "tests/go_sort_test.cpp", "tests/go_slices_test.cpp", "tests/go_maps_test.cpp", "tests/go_cmp_test.cpp", "tests/go_unicode_test.cpp", "tests/go_utf8_test.cpp", "tests/go_regexp_test.cpp", "tests/go_regexp_exec_test.cpp", "tests/go_regexp_syntax_test.cpp", "tests/go_encoding_*_test.cpp", "tests/go_errors_test.cpp", "tests/go_sync_atomic_test.cpp", "tests/go_time_format_test.cpp", "tests/go_time_windows_test.cpp", "tests/go_container_test.cpp", "tests/go_path_test.cpp", "tests/go_html_test.cpp", "tests/go_text_template_parse_test.cpp", "tests/go_quotedprintable_test.cpp", "tests/go_testing_iotest_test.cpp", "tests/go_syscall_windows_test.cpp", "tests/go_os_test.cpp", "tests/go_os_path_test.cpp", "tests/go_os_env_test.cpp", "tests/go_os_dirfs_test.cpp", "tests/go_os_windows_test.cpp", "tests/go_io_fs_test.cpp", "tests/go_filepath_windows_test.cpp", "tests/go_helper.cpp", "tests/go_os_exec_test.cpp", "tests/go_os_exec_windows_test.cpp", "tests/go_os_signal_windows_test.cpp")
 }
 
 task gopp.all {

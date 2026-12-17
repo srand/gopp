@@ -11,7 +11,10 @@
 // instead of gofmt and go. Not ported: TestWaitInterrupt/SIGQUIT (a Go stack
 // dump), TestCredentialNoSetGroups (it works only as the user
 // that ran it, which is all it checks; kept), TestFindExecutableVsNoexec
-// (needs to mount a tmpfs), and the Windows tests.
+// (needs to mount a tmpfs). On Windows the tests of Unix's (descriptors,
+// signals, PWD, /bin) are left out, and TestWaitInterrupt's cases that
+// send os.Interrupt, as Go skips them; Windows' own tests are in
+// go_os_exec_windows_test.cpp.
 #include "go_helper.hpp"
 #include "go_os_test_util.hpp"
 #include "os/exec/internal.hpp"
@@ -19,11 +22,15 @@
 #include <gopp/bufio.hpp>
 #include <gopp/context.hpp>
 #include <gopp/fmt.hpp>
+#if !defined(_WIN32)
 #include <gopp/net.hpp>
+#endif
 #include <gopp/os/exec.hpp>
 #include <gopp/os/signal.hpp>
 
+#if !defined(_WIN32)
 #include <dirent.h>
+#endif
 
 #include <cstdlib>
 
@@ -110,6 +117,7 @@ void cmdStdinClose(const std::vector<std::string>&) {
 }
 
 void cmdExit(const std::vector<std::string>& args) { os::Exit(std::atoi(args.at(0).c_str())); }
+#if !defined(_WIN32)
 
 // Go's describefiles, for temporary files: the contents of descriptor 3.
 void cmdDescribeFiles(const std::vector<std::string>&) {
@@ -117,6 +125,8 @@ void cmdDescribeFiles(const std::vector<std::string>&) {
     std::string s = readAll(*f);
     fmt::Println("fd3: file {}", s);
 }
+
+#endif
 
 void cmdStderrFail(const std::vector<std::string>&) {
     fmt::Print(os::Stderr, "some stderr text\n");
@@ -139,6 +149,7 @@ void cmdPwd(const std::vector<std::string>&) {
     fmt::Println("{}", pwd);
 }
 
+#if !defined(_WIN32)
 // Go's read3.go: copies descriptor 3 to standard output, and fails if the
 // process inherited any other descriptor. The runtime's own (epoll,
 // eventfd, io_uring) are anonymous inodes; the parent's pipes, files and
@@ -166,10 +177,13 @@ void cmdRead3(const std::vector<std::string>&) {
     }
     fmt::Print("{}", s);
 }
+#endif
 
 void cmdHang(const std::vector<std::string>& args);
 
+#if !defined(_WIN32)
 void cmdSignalTest(const std::vector<std::string>&);
+#endif
 
 const bool helpersRegistered = [] {
     using go_helper::registerHelper;
@@ -179,13 +193,17 @@ const bool helpersRegistered = [] {
     registerHelper("pipetest", cmdPipeTest);
     registerHelper("stdinClose", cmdStdinClose);
     registerHelper("exit", cmdExit);
+#if !defined(_WIN32)
     registerHelper("describefiles", cmdDescribeFiles);
+#endif
     registerHelper("stderrfail", cmdStderrFail);
     registerHelper("yes", cmdYes);
     registerHelper("hang", cmdHang);
     registerHelper("pwd", cmdPwd);
+#if !defined(_WIN32)
     registerHelper("signaltest", cmdSignalTest);
     registerHelper("read3", cmdRead3);
+#endif
     return true;
 }();
 
@@ -210,11 +228,16 @@ TEST(GoOsExec, CommandRelativeName) {
     auto cmd = helperCommand("echo", {"foo"});
     // Run our own binary as a relative path from its parent directory.
     std::string exe = str(go_helper::executable());
-    std::string dir = exe.substr(0, exe.rfind('/'));
-    std::string base = exe.substr(exe.rfind('/') + 1);
+#if defined(_WIN32)
+    const char* seps = "\\/";
+#else
+    const char* seps = "/";
+#endif
+    std::string dir = exe.substr(0, exe.find_last_of(seps));
+    std::string base = exe.substr(exe.find_last_of(seps) + 1);
     if (dir.empty()) GTEST_SKIP() << "skipping; running test at root somehow";
-    std::string parentDir = dir.substr(0, dir.rfind('/'));
-    std::string dirBase = dir.substr(dir.rfind('/') + 1);
+    std::string parentDir = dir.substr(0, dir.find_last_of(seps));
+    std::string dirBase = dir.substr(dir.find_last_of(seps) + 1);
     if (parentDir.empty()) GTEST_SKIP() << "skipping; unexpected shallow dir of " << dir;
 
     cmd->Path = string(dirBase + "/" + base);
@@ -381,6 +404,7 @@ TEST(GoOsExec, StdinCloseRace) {
     wg.Wait();
 }
 
+#if !defined(_WIN32)
 namespace {
 
 std::vector<int> openFds() {
@@ -479,6 +503,8 @@ TEST(GoOsExec, ExtraFilesRace) {
         }
     }
 }
+
+#endif  // !_WIN32
 
 namespace {
 
@@ -810,6 +836,7 @@ TEST(GoOsExec, WaitInterrupt) {
         EXPECT_TRUE(ps->Exited()) << "cmd did not exit: " << ps->String();
         EXPECT_EQ(ps->ExitCode(), 0);
     }
+#if !defined(_WIN32)  // Go skips it: os.Interrupt isn't implemented on Windows
     {
         // With a very long WaitDelay and no Cancel function, we wait for the
         // process to exit even if the command's Context is canceled.
@@ -827,6 +854,7 @@ TEST(GoOsExec, WaitInterrupt) {
         EXPECT_TRUE(cmd->ProcessState->Exited());
         EXPECT_EQ(cmd->ProcessState->ExitCode(), 0);
     }
+#endif
     {
         // If the context is canceled and Cancel sends os.Kill, the process is
         // terminated at once, and its output pipes are closed (Wait returns)
@@ -848,6 +876,7 @@ TEST(GoOsExec, WaitInterrupt) {
         error err = cmd->Wait();
         EXPECT_TRUE(errors::Is(err, exec::ErrWaitDelay)) << "Wait error = " << err << "; want ErrWaitDelay";
     }
+#if !defined(_WIN32)  // Go skips it: os.Interrupt isn't implemented on Windows
     {
         // If Cancel sends a signal the process handles without exiting, it's
         // terminated after WaitDelay.
@@ -858,6 +887,8 @@ TEST(GoOsExec, WaitInterrupt) {
         error err = cmd->Wait();
         EXPECT_TRUE(errors::As<exec::ExitError>(err)) << "Wait error = " << err << "; want *exec.ExitError";
     }
+#endif
+#if !defined(_WIN32)  // Go skips it: os.Interrupt isn't implemented on Windows
     {
         // If the process handles the cancellation signal and exits with
         // status 0, Wait reports the context's error.
@@ -870,6 +901,7 @@ TEST(GoOsExec, WaitInterrupt) {
         EXPECT_TRUE(cmd->ProcessState->Exited());
         EXPECT_EQ(cmd->ProcessState->ExitCode(), 0);
     }
+#endif
     // SIGQUIT: Go checks for its stack dump.
 }
 
@@ -1043,6 +1075,7 @@ TEST(GoOsExec, PathRace) {
     done.recv();
 }
 
+#if !defined(_WIN32)
 TEST(GoOsExec, AbsPathExec) {
     // A simple exec of a full path works. (Go runs gofmt.)
     const std::string exe = "/bin/true";
@@ -1067,6 +1100,8 @@ TEST(GoOsExec, AbsPathExec) {
     EXPECT_FALSE(cmd->Run()) << "ran wrong binary";
 }
 
+#endif  // !_WIN32
+
 // Calling Start twice is an error, regardless of outcome.
 TEST(GoOsExec, Start_twice) {
     auto cmd = exec::Command("/bin/nonesuch");
@@ -1081,6 +1116,7 @@ TEST(GoOsExec, NoStringPanic) {
     EXPECT_EQ(c.String(), "");
 }
 
+#if !defined(_WIN32)
 // exec_posix_test.go
 
 TEST(GoOsExec, CredentialNoSetGroups) {
@@ -1404,6 +1440,8 @@ TEST(GoOsExec, LookPath) {
         checks();
     }
 }
+
+#endif  // !_WIN32
 
 // env_test.go (an internal test of dedupEnvCase)
 
