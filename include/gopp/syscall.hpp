@@ -49,6 +49,7 @@ struct Errno : errorInterface {
 // so that err == syscall::ECHILD_ holds for an error made from ECHILD.
 gopp::error errnoError(int code);
 
+#if !defined(_WIN32)
 // syscall.Cmsghdr: the header of a socket control message.
 struct Cmsghdr {
     uint64_t Len = 0;
@@ -81,6 +82,8 @@ std::pair<std::vector<int>, gopp::error> ParseUnixRights(const SocketControlMess
 // syscall.Socketpair: a connected pair of sockets, as socketpair(2).
 std::pair<std::array<int, 2>, gopp::error> Socketpair(int domain, int typ, int proto);
 
+#endif
+
 // syscall.RawConn: access to a descriptor (the SyscallConn of net's
 // connections and os::File, and Dialer::Control).
 struct RawConn : public virtual object {
@@ -99,7 +102,8 @@ struct Conn : public virtual object {
     virtual std::pair<ptr<RawConn>, gopp::error> SyscallConn() = 0;
 };
 
-// Go's errno constants, as errors (Linux's codes).
+// Go's errno constants, as errors (Linux's codes; on Windows, Go's
+// invented ones).
 extern const error E2BIG_;
 extern const error EACCES_;
 extern const error EAGAIN_;
@@ -146,6 +150,338 @@ struct Signal {
     friend constexpr bool operator==(Signal a, Signal b) noexcept { return a.value == b.value; }
     friend std::ostream& operator<<(std::ostream& os, Signal s) { return os << s.String(); }
 };
+
+#if defined(_WIN32)
+
+// ---------------------------------------------------------------------------
+// Windows (Go's syscall_windows.go, types_windows.go and
+// zerrors_windows.go). An Errno's Code is a Windows error code
+// (ERROR_FILE_NOT_FOUND, ...), or one of the errno values Go invents for
+// the names other systems have (E2BIG_ and friends, from
+// APPLICATION_ERROR_ on; ENOENT_ and ENOTDIR_ are ERROR_FILE_NOT_FOUND_
+// and ERROR_PATH_NOT_FOUND_). Its Error is Go's text for an invented
+// value and Windows' message (FormatMessageW, in US English if Windows
+// has it) for the others. errors::Is matches it as Go's does:
+// ERROR_ACCESS_DENIED is fs::ErrPermission, ERROR_ALREADY_EXISTS,
+// ERROR_FILE_EXISTS and ERROR_DIR_NOT_EMPTY are fs::ErrExist,
+// ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND and ERROR_BAD_NETPATH are
+// fs::ErrNotExist. (go++ has no errors.ErrUnsupported, which Go also
+// matches ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED and EWINDOWS
+// to.)
+
+// syscall.Handle: a Windows HANDLE, as an integer.
+using Handle = uintptr;
+// syscall.InvalidHandle: INVALID_HANDLE_VALUE.
+inline constexpr Handle InvalidHandle = ~Handle(0);
+
+// syscall.APPLICATION_ERROR: the first error code Windows leaves to
+// applications, where Go's invented errno values start.
+inline constexpr int APPLICATION_ERROR_ = 1 << 29;
+
+// More of Go's invented errno values.
+extern const error EIO_;
+extern const error EMFILE_;
+extern const error ENOMEM_;
+extern const error ENOTCONN_;
+extern const error ERANGE_;
+// syscall.EWINDOWS: "not supported by windows", the error of the calls
+// Windows doesn't have (Fchown, Link of syscall, ...).
+extern const error EWINDOWS_;
+
+// The Windows error codes Go names, as errors.
+extern const error ERROR_FILE_NOT_FOUND_;       // 2
+extern const error ERROR_PATH_NOT_FOUND_;       // 3
+extern const error ERROR_ACCESS_DENIED_;        // 5
+extern const error ERROR_NO_MORE_FILES_;        // 18
+extern const error ERROR_HANDLE_EOF_;           // 38
+extern const error ERROR_NETNAME_DELETED_;      // 64
+extern const error ERROR_FILE_EXISTS_;          // 80
+extern const error ERROR_BROKEN_PIPE_;          // 109
+extern const error ERROR_BUFFER_OVERFLOW_;      // 111
+extern const error ERROR_INSUFFICIENT_BUFFER_;  // 122
+extern const error ERROR_MOD_NOT_FOUND_;        // 126
+extern const error ERROR_PROC_NOT_FOUND_;       // 127
+extern const error ERROR_DIR_NOT_EMPTY_;        // 145
+extern const error ERROR_ALREADY_EXISTS_;       // 183
+extern const error ERROR_ENVVAR_NOT_FOUND_;     // 203
+extern const error ERROR_MORE_DATA_;            // 234
+extern const error ERROR_OPERATION_ABORTED_;    // 995
+extern const error ERROR_IO_PENDING_;           // 997
+extern const error ERROR_NOT_FOUND_;            // 1168
+extern const error ERROR_PRIVILEGE_NOT_HELD_;   // 1314
+extern const error WSAEACCES_;                  // 10013
+extern const error WSAENOPROTOOPT_;             // 10042
+extern const error WSAECONNABORTED_;            // 10053
+extern const error WSAECONNRESET_;              // 10054
+
+// syscall.GetLastError: the thread's last error as an Errno, or nil.
+gopp::error GetLastError() noexcept;
+
+// Go's invented signal numbers: os/signal turns the console's control
+// events into SIGINT_ and SIGTERM_; the others exist for portable code.
+inline constexpr Signal SIGHUP_{0x1};
+inline constexpr Signal SIGINT_{0x2};
+inline constexpr Signal SIGQUIT_{0x3};
+inline constexpr Signal SIGILL_{0x4};
+inline constexpr Signal SIGTRAP_{0x5};
+inline constexpr Signal SIGABRT_{0x6};
+inline constexpr Signal SIGBUS_{0x7};
+inline constexpr Signal SIGFPE_{0x8};
+inline constexpr Signal SIGKILL_{0x9};
+inline constexpr Signal SIGSEGV_{0xb};
+inline constexpr Signal SIGPIPE_{0xd};
+inline constexpr Signal SIGALRM_{0xe};
+inline constexpr Signal SIGTERM_{0xf};
+
+// Go's invented open flags, which syscall::Open maps to CreateFileW's
+// arguments. The high 12 bits may carry FILE_FLAG_ values (FILE_FLAG_
+// OVERLAPPED_, ...), which Open passes on.
+inline constexpr int O_RDONLY_ = 0x00000;
+inline constexpr int O_WRONLY_ = 0x00001;
+inline constexpr int O_RDWR_ = 0x00002;
+inline constexpr int O_CREAT_ = 0x00040;
+inline constexpr int O_EXCL_ = 0x00080;
+inline constexpr int O_NOCTTY_ = 0x00100;
+inline constexpr int O_TRUNC_ = 0x00200;
+inline constexpr int O_NONBLOCK_ = 0x00800;
+inline constexpr int O_APPEND_ = 0x00400;
+inline constexpr int O_SYNC_ = 0x01000;
+inline constexpr int O_ASYNC_ = 0x02000;
+inline constexpr int O_CLOEXEC_ = 0x80000;
+
+// The CreateFileW flags Open passes on from its flag's high bits.
+inline constexpr int FILE_FLAG_OPEN_REPARSE_POINT_ = 0x00200000;
+inline constexpr int FILE_FLAG_BACKUP_SEMANTICS_ = 0x02000000;
+inline constexpr int FILE_FLAG_OVERLAPPED_ = 0x40000000;
+
+// The mode bits Go's Windows calls look at: S_IWRITE_ (a file without it
+// is read-only).
+inline constexpr uint32 S_IFMT_ = 0x1f000;
+inline constexpr uint32 S_IFIFO_ = 0x1000;
+inline constexpr uint32 S_IFCHR_ = 0x2000;
+inline constexpr uint32 S_IFDIR_ = 0x4000;
+inline constexpr uint32 S_IFREG_ = 0x8000;
+inline constexpr uint32 S_IFLNK_ = 0xa000;
+inline constexpr uint32 S_IRUSR_ = 0x100;
+inline constexpr uint32 S_IWRITE_ = 0x80;
+inline constexpr uint32 S_IWUSR_ = 0x80;
+inline constexpr uint32 S_IXUSR_ = 0x40;
+
+// File attributes (GetFileAttributesExW and friends).
+inline constexpr uint32 FILE_ATTRIBUTE_READONLY_ = 0x00000001;
+inline constexpr uint32 FILE_ATTRIBUTE_HIDDEN_ = 0x00000002;
+inline constexpr uint32 FILE_ATTRIBUTE_SYSTEM_ = 0x00000004;
+inline constexpr uint32 FILE_ATTRIBUTE_DIRECTORY_ = 0x00000010;
+inline constexpr uint32 FILE_ATTRIBUTE_ARCHIVE_ = 0x00000020;
+inline constexpr uint32 FILE_ATTRIBUTE_NORMAL_ = 0x00000080;
+inline constexpr uint32 FILE_ATTRIBUTE_REPARSE_POINT_ = 0x00000400;
+
+// GetFileType's results.
+inline constexpr uint32 FILE_TYPE_UNKNOWN_ = 0x0000;
+inline constexpr uint32 FILE_TYPE_DISK_ = 0x0001;
+inline constexpr uint32 FILE_TYPE_CHAR_ = 0x0002;
+inline constexpr uint32 FILE_TYPE_PIPE_ = 0x0003;
+inline constexpr uint32 FILE_TYPE_REMOTE_ = 0x8000;
+
+// syscall.Filetime: a FILETIME, 100-nanosecond intervals since 1601.
+struct Filetime {
+    uint32 LowDateTime = 0;
+    uint32 HighDateTime = 0;
+    // Nanoseconds since the Unix epoch.
+    constexpr int64 Nanoseconds() const noexcept {
+        int64 nsec = static_cast<int64>(uint64(HighDateTime) << 32 | LowDateTime);
+        nsec -= 116444736000000000LL;  // change starting time to the Unix epoch
+        return nsec * 100;
+    }
+    friend constexpr bool operator==(const Filetime&, const Filetime&) = default;
+};
+
+// syscall.NsecToFiletime
+constexpr Filetime NsecToFiletime(int64 nsec) noexcept {
+    nsec /= 100;
+    nsec += 116444736000000000LL;
+    return Filetime{static_cast<uint32>(nsec & 0xffffffff), static_cast<uint32>(uint64(nsec) >> 32 & 0xffffffff)};
+}
+
+// syscall.Timeval: Windows' (winsock's) struct timeval.
+struct Timeval {
+    int32 Sec = 0;
+    int32 Usec = 0;
+    constexpr int64 Nanoseconds() const noexcept { return (int64(Sec) * 1000000 + int64(Usec)) * 1000; }
+    constexpr int64 Nano() const noexcept { return Nanoseconds(); }
+};
+
+// syscall.Timespec
+struct Timespec {
+    int64 Sec = 0;
+    int64 Nsec = 0;
+    constexpr std::pair<int64, int64> Unix() const noexcept { return {Sec, Nsec}; }
+    constexpr int64 Nano() const noexcept { return Sec * 1000000000 + Nsec; }
+    friend constexpr bool operator==(const Timespec&, const Timespec&) = default;
+};
+
+// syscall.TimespecToNsec
+constexpr int64 TimespecToNsec(Timespec ts) noexcept { return ts.Nano(); }
+// syscall.NsecToTimespec: rounds toward minus infinity.
+constexpr Timespec NsecToTimespec(int64 nsec) noexcept {
+    int64 sec = nsec / 1000000000;
+    nsec %= 1000000000;
+    if (nsec < 0) {
+        nsec += 1000000000;
+        --sec;
+    }
+    return Timespec{sec, nsec};
+}
+// syscall.NsecToTimeval
+constexpr Timeval NsecToTimeval(int64 nsec) noexcept {
+    return Timeval{static_cast<int32>(nsec / 1000000000), static_cast<int32>(nsec % 1000000000 / 1000)};
+}
+
+// syscall.WaitStatus: how a process ended, its exit code. A Windows
+// process always exits; Go's methods for signals report none.
+struct WaitStatus {
+    uint32 ExitCode = 0;
+    constexpr bool Exited() const noexcept { return true; }
+    constexpr int ExitStatus() const noexcept { return static_cast<int>(ExitCode); }
+    constexpr syscall::Signal Signal() const noexcept { return syscall::Signal(-1); }
+    constexpr bool CoreDump() const noexcept { return false; }
+    constexpr bool Stopped() const noexcept { return false; }
+    constexpr bool Continued() const noexcept { return false; }
+    constexpr syscall::Signal StopSignal() const noexcept { return syscall::Signal(-1); }
+    constexpr bool Signaled() const noexcept { return false; }
+    constexpr int TrapCause() const noexcept { return -1; }
+    friend constexpr bool operator==(WaitStatus a, WaitStatus b) noexcept { return a.ExitCode == b.ExitCode; }
+};
+
+// syscall.Rusage: the times of a process (GetProcessTimes).
+struct Rusage {
+    Filetime CreationTime;
+    Filetime ExitTime;
+    Filetime KernelTime;
+    Filetime UserTime;
+};
+
+// syscall.SysProcAttr: Windows' attributes of a new process (os/exec).
+struct SysProcAttr {
+    bool HideWindow = false;
+    // The command line, if not empty, instead of the one made from the
+    // arguments with EscapeArg.
+    string CmdLine{};
+    uint32 CreationFlags = 0;
+    Handle Token = 0;
+    bool NoInheritHandles = false;
+    std::vector<Handle> AdditionalInheritedHandles{};
+    Handle ParentProcess = 0;
+};
+
+// syscall.Win32FileAttributeData: WIN32_FILE_ATTRIBUTE_DATA, which
+// os::FileInfo's Sys() points to, as in Go.
+struct Win32FileAttributeData {
+    uint32 FileAttributes = 0;
+    Filetime CreationTime;
+    Filetime LastAccessTime;
+    Filetime LastWriteTime;
+    uint32 FileSizeHigh = 0;
+    uint32 FileSizeLow = 0;
+};
+
+// syscall.ByHandleFileInformation: BY_HANDLE_FILE_INFORMATION.
+struct ByHandleFileInformation {
+    uint32 FileAttributes = 0;
+    Filetime CreationTime;
+    Filetime LastAccessTime;
+    Filetime LastWriteTime;
+    uint32 VolumeSerialNumber = 0;
+    uint32 FileSizeHigh = 0;
+    uint32 FileSizeLow = 0;
+    uint32 NumberOfLinks = 0;
+    uint32 FileIndexHigh = 0;
+    uint32 FileIndexLow = 0;
+};
+
+// syscall.UTF16FromString: s in UTF-16, with a terminating NUL;
+// EINVAL_ if s holds a NUL. Unpaired surrogates, which Windows' names may
+// have, are taken from WTF-8, as Go does.
+std::pair<std::vector<uint16>, gopp::error> UTF16FromString(std::string_view s);
+// syscall.UTF16ToString: the UTF-8 (WTF-8 for unpaired surrogates) of s,
+// up to its first NUL.
+string UTF16ToString(std::span<const uint16> s);
+
+// syscall.Open: CreateFileW for Go's open flags (O_RDONLY_ and friends);
+// perm without S_IWRITE_ makes a new file read-only. Without O_CLOEXEC_
+// the handle is inheritable.
+std::pair<Handle, gopp::error> Open(std::string_view path, int mode, uint32 perm);
+// syscall.Read and Write: one ReadFile or WriteFile on a handle that
+// isn't overlapped. Read returns 0 and no error for ERROR_BROKEN_PIPE,
+// the end of a pipe, as Go does. They block their thread, which hands
+// its processor to another meanwhile.
+std::pair<int, gopp::error> Read(Handle fd, std::span<byte> p);
+std::pair<int, gopp::error> Write(Handle fd, std::span<const byte> p);
+// syscall.Seek: SetFilePointerEx.
+std::pair<int64, gopp::error> Seek(Handle fd, int64 offset, int whence);
+// syscall.Close: CloseHandle.
+gopp::error Close(Handle fd);
+// syscall.Pipe: an anonymous pipe, inheritable; p gets the read and the
+// write end (EINVAL_ unless it holds two).
+gopp::error Pipe(std::span<Handle> p);
+// syscall.Fsync and Ftruncate.
+gopp::error Fsync(Handle fd);
+gopp::error Ftruncate(Handle fd, int64 length);
+// syscall.Getwd, Chdir, Mkdir, Rmdir, Unlink and Rename (MoveFileW,
+// which doesn't replace newpath).
+std::pair<string, gopp::error> Getwd();
+gopp::error Chdir(std::string_view path);
+gopp::error Mkdir(std::string_view path, uint32 mode);
+gopp::error Rmdir(std::string_view path);
+gopp::error Unlink(std::string_view path);
+gopp::error Rename(std::string_view oldpath, std::string_view newpath);
+// syscall.Chmod: sets or clears the read-only attribute after S_IWRITE_.
+gopp::error Chmod(std::string_view path, uint32 mode);
+// syscall.UtimesNano: the access and modification times (ts must hold
+// two); a Nsec of -1 (Go's _UTIME_OMIT) keeps one.
+gopp::error UtimesNano(std::string_view path, std::span<const Timespec> ts);
+// syscall.Gettimeofday
+gopp::error Gettimeofday(Timeval* tv);
+// syscall.GetFileType: FILE_TYPE_DISK_, FILE_TYPE_PIPE_, ...
+std::pair<uint32, gopp::error> GetFileType(Handle fd);
+// syscall.GetFileAttributesEx (with GetFileExInfoStandard) and
+// GetFileInformationByHandle.
+gopp::error GetFileAttributesEx(std::string_view name, Win32FileAttributeData* data);
+gopp::error GetFileInformationByHandle(Handle fd, ByHandleFileInformation* data);
+// syscall.FullPath: GetFullPathNameW, the absolute path of name.
+std::pair<string, gopp::error> FullPath(std::string_view name);
+// syscall.ComputerName: GetComputerNameW.
+std::pair<string, gopp::error> ComputerName();
+// syscall.CancelIoEx: cancels the handle's I/O (all of it, as Go's
+// callers pass a nil OVERLAPPED).
+gopp::error CancelIoEx(Handle fd);
+
+// syscall.Getenv, Setenv, Unsetenv, Clearenv and Environ: the process's
+// environment, through the Win32 calls (GetEnvironmentVariableW, ...).
+std::pair<string, bool> Getenv(std::string_view key);
+gopp::error Setenv(std::string_view key, std::string_view value);
+gopp::error Unsetenv(std::string_view key);
+void Clearenv();
+std::vector<string> Environ();
+
+// syscall.Getpid and friends: Windows has no users or groups, whose ids
+// are -1, as in Go.
+int Getpid() noexcept;
+int Getppid() noexcept;
+int Getuid() noexcept;
+int Geteuid() noexcept;
+int Getgid() noexcept;
+int Getegid() noexcept;
+// syscall.Getpagesize
+int Getpagesize() noexcept;
+// syscall.Exit: ExitProcess.
+[[noreturn]] void Exit(int code);
+
+// syscall.EscapeArg: arg quoted for a command line, as the C runtime's
+// argument parsing (CommandLineToArgvW) reads it back.
+string EscapeArg(std::string_view arg);
+
+#else  // Linux
 
 inline constexpr Signal SIGABRT_{0x6};
 inline constexpr Signal SIGALRM_{0xe};
@@ -814,6 +1150,8 @@ std::tuple<uintptr, uintptr, gopp::error> Syscall6(uintptr trap, uintptr a1, uin
 std::tuple<uintptr, uintptr, gopp::error> RawSyscall(uintptr trap, uintptr a1, uintptr a2, uintptr a3) noexcept;
 std::tuple<uintptr, uintptr, gopp::error> RawSyscall6(uintptr trap, uintptr a1, uintptr a2, uintptr a3, uintptr a4,
                                                       uintptr a5, uintptr a6) noexcept;
+
+#endif  // _WIN32
 
 }  // namespace gopp::syscall
 
