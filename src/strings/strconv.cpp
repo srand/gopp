@@ -1,5 +1,8 @@
 #include <gopp/fmt.hpp>
 #include <gopp/strings.hpp>
+#if defined(_WIN32)
+#include <gopp/os.hpp>
+#endif
 
 #include "text/template/goconv.hpp"
 
@@ -234,8 +237,16 @@ std::pair<double, error> ParseFloat(std::string_view s, int bitSize) {
 namespace gopp::fmt::detail {
 
 void writeStdout(std::string_view s) {
+#if defined(_WIN32)
+    // Through os::Stdout, as Go's fmt.Print writes to os.Stdout: the bytes
+    // as they are (the C runtime's text mode would turn "\n" into "\r\n"),
+    // and UTF-16 to a console. What C stdio buffered goes first.
+    std::fflush(stdout);
+    os::Stdout.WriteString(s);
+#else
     std::fwrite(s.data(), 1, s.size(), stdout);
     std::fflush(stdout);
+#endif
 }
 
 namespace {
