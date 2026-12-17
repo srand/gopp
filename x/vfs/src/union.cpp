@@ -9,7 +9,14 @@
 
 namespace gopp::vfs {
 
+// afero's const_win_unix.go: syscall.EBADFD, which Go invents on Windows
+// (APPLICATION_ERROR + 10). errnoError gives the one Errno of the code,
+// so BADFD == syscall::EBADFD_ whichever is initialized first.
+#if defined(_WIN32)
+const error BADFD = syscall::errnoError(syscall::APPLICATION_ERROR_ + 10);
+#else
 const error BADFD = syscall::errnoError(EBADFD);
+#endif
 
 // ---------------------------------------------------------------------------
 // UnionFile

@@ -412,6 +412,7 @@ const error E2BIG_ = errnoError(code::E2BIG_);
 const error EACCES_ = errnoError(code::EACCES_);
 const error EAGAIN_ = errnoError(code::EAGAIN_);
 const error EBADF_ = errnoError(code::EBADF_);
+const error EBADFD_ = errnoError(code::EBADFD_);
 const error ECHILD_ = errnoError(code::ECHILD_);
 const error EEXIST_ = errnoError(code::EEXIST_);
 const error EINTR_ = errnoError(code::EINTR_);

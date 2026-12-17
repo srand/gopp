@@ -219,6 +219,7 @@ inline constexpr Handle InvalidHandle = ~Handle(0);
 inline constexpr int APPLICATION_ERROR_ = 1 << 29;
 
 // More of Go's invented errno values.
+extern const error EBADFD_;
 extern const error EIO_;
 extern const error EMFILE_;
 extern const error ENOMEM_;
