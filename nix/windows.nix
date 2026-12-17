@@ -13,8 +13,7 @@
 # the library path, so -static fails to find -lmcfgthread: the drivers here
 # wrap the cross GCC's and add it, so that programs link fully statically
 # (only system DLLs: KERNEL32, ntdll and the UCRT's api-ms-win-crt-*), and
-# the directories of googletest, zlib, OpenSSL, the codecs, SQLite and
-# libpq.
+# the directories of googletest, zlib, OpenSSL, the codecs and SQLite.
 let
   nixpkgs = builtins.fetchTarball {
     url = "https://github.com/NixOS/nixpkgs/archive/2786a2a72088ecf32aea5b3ec52099e6a7cff78f.tar.gz";
@@ -42,15 +41,8 @@ let
   });
   xz = cross.xz.override { enableStatic = true; };
   bzip2 = cross.bzip2.override { enableStatic = true; enableShared = false; };
-  # SQLite and libpq for the drivers (drivers/sqlite3, drivers/postgres),
-  # static. nixpkgs's libpq isn't marked for Windows: built here without
-  # client-side OAuth (curl), which PostgreSQL has only on Unix, without
-  # the wrapper hook, which would cross-build bash, and with winpthreads,
-  # whose pthread.h libpgport needs (the cross GCC's threads are
-  # mcfgthread's). Its static libraries (libpq.a, libpgcommon.a,
-  # libpgport.a) are in its dev output; programs that link it link
-  # winpthreads' libpthread.a too, whose directory the drivers add (not
-  # its headers).
+  # SQLite for its driver (drivers/sqlite3), static. (The PostgreSQL
+  # driver isn't built for Windows: libpq is left out of the port.)
   # SQLite's configure (autosetup) turns on thread safety only where it
   # finds pthreads, on Windows too, where SQLite then uses Win32's mutexes
   # (mutex_w32.c): winpthreads lets the check pass.
@@ -58,22 +50,6 @@ let
   sqlite = cross.sqlite.overrideAttrs (o: {
     configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-shared" "--enable-static" "--enable-threadsafe" ];
     buildInputs = (o.buildInputs or [ ]) ++ [ pthreads ];
-  });
-  libpq = (cross.libpq.override { curlSupport = false; }).overrideAttrs (o: {
-    meta = o.meta // { platforms = o.meta.platforms ++ [ "x86_64-windows" ]; };
-    dontDisableStatic = true;
-    # PostgreSQL's Makefile.shlib has no static libpq for win32: its
-    # libpq.a is the DLL's import library. Replace it with an archive of
-    # libpq's objects as the static library's rule would make it: without
-    # the DLL's variants (*_shlib.o) and its version resource
-    # (win32ver.o). It links with libpgcommon.a and libpgport.a, as
-    # pkgsStatic's does.
-    postInstall = (o.postInstall or "") + ''
-      rm $dev/lib/libpq.a
-      $AR rcs $dev/lib/libpq.a $(ls src/interfaces/libpq/*.o | grep -v -e '_shlib\.o$' -e '/win32ver\.o$')
-    '';
-    buildInputs = o.buildInputs ++ [ pthreads ];
-    nativeBuildInputs = builtins.filter (p: (p.name or "") != "make-shell-wrapper-hook" && (p.name or "") != "make-binary-wrapper-hook") o.nativeBuildInputs;
   });
   wine = pkgs.wineWow64Packages.stable;
   prefix = "x86_64-w64-mingw32-";
@@ -92,7 +68,7 @@ let
       rm $out/bin/${prefix}$d
       cat > $out/bin/${prefix}$d <<EOF
     #!${pkgs.runtimeShell}
-    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -isystem ${zlib.dev}/include -isystem ${openssl.dev}/include -isystem ${zstd.dev}/include -isystem ${lz4.dev}/include -isystem ${xz.dev}/include -isystem ${bzip2.dev}/include -isystem ${sqlite.dev}/include -isystem ${libpq.dev}/include -DLZMA_API_STATIC -B${mcfgthread}/lib/ -B${gtest}/lib/ -B${zlib}/lib/ -B${openssl.out}/lib/ -B${zstd.out}/lib/ -B${lz4.lib}/lib/ -B${xz.out}/lib/ -B${bzip2.out}/lib/ -B${sqlite.out}/lib/ -B${libpq.dev}/lib/ -B${pthreads}/lib/ "\$@"
+    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -isystem ${zlib.dev}/include -isystem ${openssl.dev}/include -isystem ${zstd.dev}/include -isystem ${lz4.dev}/include -isystem ${xz.dev}/include -isystem ${bzip2.dev}/include -isystem ${sqlite.dev}/include -DLZMA_API_STATIC -B${mcfgthread}/lib/ -B${gtest}/lib/ -B${zlib}/lib/ -B${openssl.out}/lib/ -B${zstd.out}/lib/ -B${lz4.lib}/lib/ -B${xz.out}/lib/ -B${bzip2.out}/lib/ -B${sqlite.out}/lib/ "\$@"
     EOF
       chmod +x $out/bin/${prefix}$d
     done
@@ -100,7 +76,7 @@ let
 in
 pkgs.mkShell {
   packages = [ toolchain wine pkgs.python3 ];
-  passthru = { inherit toolchain gcc wine gtest zlib openssl zstd lz4 xz bzip2 sqlite libpq pthreads; };
+  passthru = { inherit toolchain gcc wine gtest zlib openssl zstd lz4 xz bzip2 sqlite; };
   shellHook = ''
     export WINEDEBUG=-all
     export WINEPREFIX=''${WINEPREFIX:-$HOME/.cache/gopp-wine}

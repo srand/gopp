@@ -14,12 +14,8 @@ toolchain mingw : gcc {
 # of the static OpenSSL (crypt32, gdi32).
 syslib win32 { libs = ["synchronization", "ntdll", "winmm", "ws2_32", "iphlpapi", "crypt32", "gdi32"] }
 
-# SQLite and libpq for the drivers, built static by nix/windows.nix.
-# libpq's static library needs libpgcommon and libpgport, winpthreads
-# (pthread), and Windows' secur32 (SSPI) and shell32.
+# SQLite for its driver, built static by nix/windows.nix.
 syslib sqlite3 { libs = ["sqlite3"] }
-
-syslib libpq { libs = ["pq", "pgcommon", "pgport", "ssl", "crypto", "pthread", "secur32", "shell32", "ws2_32", "crypt32", "gdi32"] }
 
 # googletest for MinGW, built by nix/windows.nix.
 syslib gtest { libs = ["gtest_main", "gtest"] }
