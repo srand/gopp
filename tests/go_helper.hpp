@@ -12,6 +12,7 @@
 #include <gopp/context.hpp>
 #include <gopp/os.hpp>
 #include <gopp/os/exec.hpp>
+#include <gopp/syscall.hpp>
 
 #include <functional>
 #include <string>
@@ -33,6 +34,18 @@ gopp::ptr<gopp::os::exec::Cmd> helperCommandContext(gopp::ptr<gopp::context::Con
 
 inline gopp::ptr<gopp::os::exec::Cmd> helperCommand(const std::string& name, const std::vector<std::string>& args = {}) {
     return helperCommandContext(nullptr, name, args);
+}
+
+// Why AF_UNIX sockets can't be tested here, or "" if they can: on Windows
+// Go's testableNetwork("unix") asks whether the system has them
+// (windows.SupportUnixSocket); wine has none.
+inline std::string whyNoUnixSockets() {
+#if defined(_WIN32)
+    auto [s, err] = gopp::syscall::Socket(gopp::syscall::AF_UNIX_, gopp::syscall::SOCK_STREAM_, 0);
+    if (err) return "the system has no AF_UNIX sockets (wine has none): " + std::string(err.Error().view());
+    gopp::syscall::Closesocket(s);
+#endif
+    return {};
 }
 
 }  // namespace go_helper

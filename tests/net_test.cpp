@@ -236,6 +236,7 @@ TEST(Net, ZeroByteRead) {
 
 // Many clients over a Unix stream socket, through net::Listen and Dial.
 TEST(Net, UnixEchoServer) {
+    if (std::string why = go_helper::whyNoUnixSockets(); !why.empty()) GTEST_SKIP() << why;
     auto [dir, derr] = os::MkdirTemp("", "gopp-unix");
     ASSERT_FALSE(derr) << derr;
     std::string path = std::string(dir.view()) + "/echo.sock";

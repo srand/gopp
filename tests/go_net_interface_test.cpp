@@ -11,8 +11,13 @@
 
 #include <gtest/gtest.h>
 
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 #include <string>
 #include <vector>
@@ -21,10 +26,12 @@ using namespace gopp;
 using namespace gopp::net;
 using namespace std::chrono_literals;
 
+#if !defined(_WIN32)
 namespace gopp::net {
 std::vector<ptr<Addr>> parseProcNetIGMPForTest(const std::string& path, const Interface* ifi);
 std::vector<ptr<Addr>> parseProcNetIGMP6ForTest(const std::string& path, const Interface* ifi);
 }  // namespace gopp::net
+#endif
 
 namespace {
 
@@ -94,8 +101,24 @@ bool multicastRIBContains(const IP& ip) {
     return false;
 }
 
+// Why the multicast addresses of the interfaces can't be checked, or "":
+// wine's GetAdaptersAddresses reports none.
+std::string whyNoMulticastRIB() {
+#if defined(_WIN32)
+    auto [ift, err] = Interfaces();
+    for (auto& ifi : ift) {
+        if (!ifi.MulticastAddrs().first.empty()) return {};
+    }
+    return "the system reports no multicast addresses of interfaces (wine's GetAdaptersAddresses has none)";
+#else
+    return {};
+#endif
+}
+
 void checkMulticastListener(const ptr<UDPConn>& c, const IP& ip) {
-    EXPECT_TRUE(multicastRIBContains(ip)) << str(ip.String()) << " not found in multicast rib";
+    if (whyNoMulticastRIB().empty()) {
+        EXPECT_TRUE(multicastRIBContains(ip)) << str(ip.String()) << " not found in multicast rib";
+    }
     auto* la = dynamic_cast<UDPAddr*>(c->LocalAddr().get());
     EXPECT_TRUE(la && la->Port != 0) << "got " << (la ? str(la->String()) : "nil")
                                      << "; want a proper address with non-zero port number";
@@ -180,6 +203,7 @@ TEST(GoNetInterface, ParseMAC) {
 // ---------------------------------------------------------------------------
 // interface_linux_test.go
 
+#if !defined(_WIN32)
 TEST(GoNetInterface, ParseProcNet) {
     auto [dir, err] = os::MkdirTemp("", "gopp-procnet");
     ASSERT_FALSE(err);
@@ -208,6 +232,7 @@ TEST(GoNetInterface, ParseProcNet) {
     EXPECT_EQ(n6, 18u);  // numOfTestIPv6MCAddrs
     os::RemoveAll(dir.view());
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // interface_test.go
@@ -336,11 +361,19 @@ TEST(GoNetInterface, MulticastRoundTrip) {
     auto [rc, rerr] = s->SyscallConn();
     ASSERT_FALSE(rerr);
     rc->Control([&](uintptr fd) {
+#if defined(_WIN32)
+        // An interface index as the address 0.0.0.index.
+        DWORD idx = htonl(DWORD(ifi->Index));
+        ::setsockopt(SOCKET(fd), IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&idx), sizeof idx);
+        DWORD on = 1;
+        ::setsockopt(SOCKET(fd), IPPROTO_IP, IP_MULTICAST_LOOP, reinterpret_cast<const char*>(&on), sizeof on);
+#else
         ip_mreqn mreq{};
         mreq.imr_ifindex = ifi->Index;
         ::setsockopt(int(fd), IPPROTO_IP, IP_MULTICAST_IF, &mreq, sizeof(mreq));
         int on = 1;
         ::setsockopt(int(fd), IPPROTO_IP, IP_MULTICAST_LOOP, &on, sizeof(on));
+#endif
     });
     auto [n, werr] = s->WriteToUDP(as_bytes("to the group"), gaddr);
     ASSERT_FALSE(werr) << werr;

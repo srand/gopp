@@ -1560,14 +1560,13 @@ TEST(GoNetDNS, DNSPacketSize) {
             if (q.Questions[0].Type == dm::TypeA) r.Answers = {resource(q.Questions[0].Name, aRes(TestAddr))};
             return ok(r);
         }};
-        const char* old = std::getenv("GODEBUG");
-        std::string saved = old ? old : "";
-        if (disable) ::setenv("GODEBUG", "netedns0=0", 1);
+        auto [saved, had] = os::LookupEnv("GODEBUG");
+        if (disable) os::Setenv("GODEBUG", "netedns0=0");
         auto r = resolverWith(fake);
         auto [addrs, err] = r->LookupIPAddr(context::Background(), "go.dev");
         EXPECT_FALSE(err) << err;
-        if (old) ::setenv("GODEBUG", saved.c_str(), 1);
-        else ::unsetenv("GODEBUG");
+        if (had) os::Setenv("GODEBUG", saved.view());
+        else os::Unsetenv("GODEBUG");
     }
 }
 
@@ -1603,6 +1602,9 @@ TEST(GoNetDNS, DNSConfigNoReload) {
     ASSERT_FALSE(r->LookupHost(context::Background(), "go.dev").second);
 }
 
+// dnsclient_unix_test.go: the order is the Go resolver's, which Windows
+// doesn't use unless asked to.
+#if !defined(_WIN32)
 TEST(GoNetDNS, LookupOrderFilesNoSuchHost) {
     hostsFileGuard g;
     nssForceUpdate(parseNSSConf("hosts: files"));
@@ -1630,6 +1632,7 @@ TEST(GoNetDNS, LookupOrderFilesNoSuchHost) {
     check("NetIP", DefaultResolver->LookupNetIP(context::Background(), "ip", testName).second);
     nssForceUpdate(nullptr);
 }
+#endif
 
 TEST(GoNetDNS, ExtendedRCode) {
     fakeDNSServer fake{[](std::string_view, std::string_view, const dm::Message& q, time::Time) {
@@ -1893,10 +1896,12 @@ TEST(GoNetDNS, ResolverLookupIPWithEmptyHost) {
 
 TEST(GoNetDNS, DNSErrorUnwrap) {
     auto rDeadlineExceeded = make_ptr<Resolver>();
+    rDeadlineExceeded->PreferGo = true;
     rDeadlineExceeded->Dial = [](const ptr<context::Context>&, std::string_view, std::string_view) {
         return std::pair<ptr<Conn>, error>{nullptr, context::DeadlineExceeded};
     };
     auto rCancelled = make_ptr<Resolver>();
+    rCancelled->PreferGo = true;
     rCancelled->Dial = [](const ptr<context::Context>&, std::string_view, std::string_view) {
         return std::pair<ptr<Conn>, error>{nullptr, context::Canceled};
     };

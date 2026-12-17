@@ -22,12 +22,19 @@
 
 #include "net/dial.hpp"
 
+#include "go_helper.hpp"
+
 #include <gtest/gtest.h>
 
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -49,6 +56,56 @@ namespace {
 
 std::string str(const string& s) { return std::string(s.view()); }
 
+// The sockets the raw-connection tests use directly: Go's
+// rawconn_unix_test.go and rawconn_windows_test.go.
+#if defined(_WIN32)
+using rawsock = SOCKET;
+int sockErrno() { return ::WSAGetLastError(); }
+isize sockRecv(rawsock s, void* b, std::size_t n) { return ::recv(s, static_cast<char*>(b), int(n), 0); }
+isize sockSend(rawsock s, const void* b, std::size_t n) { return ::send(s, static_cast<const char*>(b), int(n), 0); }
+constexpr int sockWouldBlock = WSAEWOULDBLOCK;
+// ws2ipdef.h's keep-alive options (TCP_KEEPIDLE is TCP_KEEPALIVE).
+constexpr int TCP_KEEPIDLE_ = 3, TCP_KEEPCNT_ = 16, TCP_KEEPINTVL_ = 17;
+#else
+using rawsock = int;
+int sockErrno() { return errno; }
+isize sockRecv(rawsock s, void* b, std::size_t n) { return ::read(s, b, n); }
+isize sockSend(rawsock s, const void* b, std::size_t n) { return ::write(s, b, n); }
+constexpr int sockWouldBlock = EAGAIN;
+constexpr int TCP_KEEPIDLE_ = TCP_KEEPIDLE, TCP_KEEPCNT_ = TCP_KEEPCNT, TCP_KEEPINTVL_ = TCP_KEEPINTVL;
+#endif
+
+int getsockoptInt(uintptr s, int level, int opt, int* v) {
+    socklen_t len = sizeof(int);
+    return ::getsockopt(rawsock(s), level, opt, reinterpret_cast<char*>(v), &len);
+}
+
+int setsockoptInt(uintptr s, int level, int opt, int v) {
+    return ::setsockopt(rawsock(s), level, opt, reinterpret_cast<const char*>(&v), sizeof v);
+}
+
+// tcpconn_keepalive_conf_windows_test.go's maybeSkipKeepAliveTest: Windows
+// before 10 1709 can't read the keep-alive options back, nor can wine.
+std::string whyNoKeepAliveOptions() {
+#if defined(_WIN32)
+    auto [s, err] = syscall::Socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (err) return "socket: " + std::string(err.Error().view());
+    std::string why;
+    for (int opt : {TCP_KEEPIDLE_, TCP_KEEPINTVL_, TCP_KEEPCNT_}) {
+        int v;
+        if (getsockoptInt(uintptr(s), IPPROTO_TCP, opt, &v) < 0) {
+            why = "the system can't read the TCP keep-alive options back (getsockopt " + std::to_string(opt) +
+                  ": error " + std::to_string(sockErrno()) + ")";
+            break;
+        }
+    }
+    syscall::Closesocket(s);
+    return why;
+#else
+    return {};
+#endif
+}
+
 bool supportsIPv6() {
     static bool ok = [] {
         auto [ln, err] = net::Listen("tcp6", "[::1]:0");
@@ -59,7 +116,13 @@ bool supportsIPv6() {
     return ok;
 }
 
+// Go's testableNetwork: on Windows no "unixpacket" or "unixgram", and
+// "unix" only where the system has AF_UNIX sockets.
 bool testableNetwork(std::string_view network) {
+#if defined(_WIN32)
+    if (network == "unixpacket" || network == "unixgram") return false;
+    if (network == "unix") return go_helper::whyNoUnixSockets().empty();
+#endif
     if (network.back() == '6') return supportsIPv6();
     return true;
 }
@@ -102,20 +165,15 @@ error controlOnConnSetup(std::string_view network, std::string_view address, sys
     } else if (network == "unix" || network == "unixpacket" || network == "unixgram") {
         fn = [&](uintptr s) {
             int v;
-            socklen_t len = sizeof(v);
-            if (::getsockopt(int(s), SOL_SOCKET, SO_ERROR, &v, &len) < 0) operr = syscall::errnoError(errno);
+            if (getsockoptInt(s, SOL_SOCKET, SO_ERROR, &v) < 0) operr = syscall::errnoError(sockErrno());
         };
     } else if (network.back() == '4') {
         fn = [&](uintptr s) {
-            int one = 1;
-            if (::setsockopt(int(s), IPPROTO_IP, IP_TTL, &one, sizeof(one)) < 0) operr = syscall::errnoError(errno);
+            if (setsockoptInt(s, IPPROTO_IP, IP_TTL, 1) < 0) operr = syscall::errnoError(sockErrno());
         };
     } else if (network.back() == '6') {
         fn = [&](uintptr s) {
-            int one = 1;
-            if (::setsockopt(int(s), IPPROTO_IPV6, IPV6_UNICAST_HOPS, &one, sizeof(one)) < 0) {
-                operr = syscall::errnoError(errno);
-            }
+            if (setsockoptInt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 1) < 0) operr = syscall::errnoError(sockErrno());
         };
     } else {
         return errors::New("unknown network: " + std::string(network));
@@ -129,9 +187,9 @@ std::pair<isize, error> readRawConn(syscall::RawConn& c, std::span<byte> b) {
     error operr;
     isize n = 0;
     error err = c.Read([&](uintptr s) {
-        ssize_t r = ::read(int(s), b.data(), b.size());
-        if (r < 0 && errno == EAGAIN) return false;
-        if (r < 0) operr = syscall::errnoError(errno);
+        isize r = sockRecv(rawsock(s), b.data(), b.size());
+        if (r < 0 && sockErrno() == sockWouldBlock) return false;
+        if (r < 0) operr = syscall::errnoError(sockErrno());
         else n = r;
         return true;
     });
@@ -142,9 +200,9 @@ std::pair<isize, error> readRawConn(syscall::RawConn& c, std::span<byte> b) {
 error writeRawConn(syscall::RawConn& c, std::span<const byte> b) {
     error operr;
     error err = c.Write([&](uintptr s) {
-        ssize_t r = ::write(int(s), b.data(), b.size());
-        if (r < 0 && errno == EAGAIN) return false;
-        if (r < 0) operr = syscall::errnoError(errno);
+        isize r = sockSend(rawsock(s), b.data(), b.size());
+        if (r < 0 && sockErrno() == sockWouldBlock) return false;
+        if (r < 0) operr = syscall::errnoError(sockErrno());
         return true;
     });
     if (err) return err;
@@ -155,20 +213,18 @@ error controlRawConn(syscall::RawConn& c, const ptr<net::Addr>& addr) {
     error operr;
     auto fn = [&](uintptr s) {
         int v;
-        socklen_t len = sizeof(v);
-        if (::getsockopt(int(s), SOL_SOCKET, SO_REUSEADDR, &v, &len) < 0) {
-            operr = syscall::errnoError(errno);
+        if (getsockoptInt(s, SOL_SOCKET, SO_REUSEADDR, &v) < 0) {
+            operr = syscall::errnoError(sockErrno());
             return;
         }
         if (auto* a = dynamic_cast<net::TCPAddr*>(addr.get())) {
-            int one = 1;
             int r = 0;
             if (!a->IP.To16().empty() && a->IP.To4().empty()) {
-                r = ::setsockopt(int(s), IPPROTO_IPV6, IPV6_UNICAST_HOPS, &one, sizeof(one));
+                r = setsockoptInt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 1);
             } else if (a->IP.To16().empty() && !a->IP.To4().empty()) {
-                r = ::setsockopt(int(s), IPPROTO_IP, IP_TTL, &one, sizeof(one));
+                r = setsockoptInt(s, IPPROTO_IP, IP_TTL, 1);
             }
-            if (r < 0) operr = syscall::errnoError(errno);
+            if (r < 0) operr = syscall::errnoError(sockErrno());
         }
     };
     if (error err = c.Control(fn)) return err;
@@ -600,7 +656,8 @@ TEST(GoNetDial, RawConnReadWrite) {
         c->Close();
         ln->Close();
     }
-    // Deadline
+    // Deadline: not supported on Windows, as in Go.
+#if !defined(_WIN32)
     {
         auto ln = newLocalListener("tcp");
         auto [c, err] = net::Dial(ln->Addr()->Network().view(), ln->Addr()->String().view());
@@ -631,6 +688,7 @@ TEST(GoNetDial, RawConnReadWrite) {
         c->Close();
         ln->Close();
     }
+#endif
 }
 
 TEST(GoNetDial, RawConnControl) {
@@ -654,6 +712,7 @@ TEST(GoNetDial, RawConnControl) {
 
 TEST(GoNetDial, CloseRead) {
     for (std::string network : {"tcp", "unix", "unixpacket"}) {
+        if (!testableNetwork(network)) continue;
         auto ln = newLocalListener(network);
         auto [c, err] = net::Dial(ln->Addr()->Network().view(), ln->Addr()->String().view());
         ASSERT_FALSE(err) << err;
@@ -670,6 +729,7 @@ TEST(GoNetDial, CloseRead) {
 
 TEST(GoNetDial, CloseWrite) {
     for (std::string network : {"tcp", "unix", "unixpacket"}) {
+        if (!testableNetwork(network)) continue;
         SCOPED_TRACE(network);
         auto ln = newLocalListener(network);
         auto done = make_chan<empty>(1);
@@ -709,6 +769,7 @@ TEST(GoNetDial, CloseWrite) {
 
 TEST(GoNetDial, ConnClose) {
     for (std::string network : {"tcp", "unix", "unixpacket"}) {
+        if (!testableNetwork(network)) continue;
         auto ln = newLocalListener(network);
         auto [c, err] = net::Dial(ln->Addr()->Network().view(), ln->Addr()->String().view());
         ASSERT_FALSE(err) << err;
@@ -722,6 +783,7 @@ TEST(GoNetDial, ConnClose) {
 
 TEST(GoNetDial, ListenerClose) {
     for (std::string network : {"tcp", "unix", "unixpacket"}) {
+        if (!testableNetwork(network)) continue;
         auto ln = newLocalListener(network);
         ASSERT_FALSE(ln->Close());
         auto [c, err] = ln->Accept();
@@ -732,6 +794,7 @@ TEST(GoNetDial, ListenerClose) {
 
 TEST(GoNetDial, PacketConnClose) {
     for (std::string network : {"udp", "unixgram"}) {
+        if (!testableNetwork(network)) continue;
         auto c = newLocalPacketListener(network);
         ASSERT_FALSE(c->Close());
         byte b[1];
@@ -847,6 +910,9 @@ TEST(GoNetDial, Buffers_WriteTo) {
 }
 
 TEST(GoNetDial, WritevError) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "windows does not have problem sending large chunks of data";
+#endif
     auto ln = newLocalListener("tcp");
     auto ch = make_chan<ptr<net::Conn>>(1);
     go([ln, ch] {
@@ -1097,6 +1163,7 @@ TEST(GoNetDial, CopyPipeIntoTCP) {
 }
 
 TEST(GoNetDial, DialTCPDefaultKeepAlive) {
+    if (std::string why = whyNoKeepAliveOptions(); !why.empty()) GTEST_SKIP() << why;
     auto ln = newLocalListener("tcp");
     auto [c, err] = net::DialTCP("tcp", nullptr, ptr<net::TCPAddr>(dynamic_cast<net::TCPAddr*>(ln->Addr().get())));
     ASSERT_FALSE(err) << err;
@@ -1104,9 +1171,8 @@ TEST(GoNetDial, DialTCPDefaultKeepAlive) {
     ASSERT_FALSE(serr);
     int on = 0, idle = 0;
     rc->Control([&](uintptr s) {
-        socklen_t len = sizeof(int);
-        ::getsockopt(int(s), SOL_SOCKET, SO_KEEPALIVE, &on, &len);
-        ::getsockopt(int(s), IPPROTO_TCP, TCP_KEEPIDLE, &idle, &len);
+        getsockoptInt(s, SOL_SOCKET, SO_KEEPALIVE, &on);
+        getsockoptInt(s, IPPROTO_TCP, TCP_KEEPIDLE_, &idle);
     });
     EXPECT_EQ(on, 1);
     EXPECT_EQ(idle, 15);  // defaultTCPKeepAliveIdle
@@ -1169,11 +1235,10 @@ keepAliveOpts readKeepAlive(net::TCPConn& c) {
     auto [rc, err] = c.SyscallConn();
     EXPECT_FALSE(err);
     rc->Control([&](uintptr s) {
-        socklen_t len = sizeof(int);
-        ::getsockopt(int(s), SOL_SOCKET, SO_KEEPALIVE, &o.enable, &len);
-        ::getsockopt(int(s), IPPROTO_TCP, TCP_KEEPIDLE, &o.idle, &len);
-        ::getsockopt(int(s), IPPROTO_TCP, TCP_KEEPINTVL, &o.interval, &len);
-        ::getsockopt(int(s), IPPROTO_TCP, TCP_KEEPCNT, &o.count, &len);
+        getsockoptInt(s, SOL_SOCKET, SO_KEEPALIVE, &o.enable);
+        getsockoptInt(s, IPPROTO_TCP, TCP_KEEPIDLE_, &o.idle);
+        getsockoptInt(s, IPPROTO_TCP, TCP_KEEPINTVL_, &o.interval);
+        getsockoptInt(s, IPPROTO_TCP, TCP_KEEPCNT_, &o.count);
     });
     return o;
 }
@@ -1195,6 +1260,7 @@ std::vector<keepAliveCase> keepAliveCases() {
 }  // namespace
 
 TEST(GoNetDial, TCPConnKeepAliveConfigDialer) {
+    if (std::string why = whyNoKeepAliveOptions(); !why.empty()) GTEST_SKIP() << why;
     for (auto& tc : keepAliveCases()) {
         auto ln = newLocalListener("tcp");
         go([ln] {
@@ -1215,6 +1281,7 @@ TEST(GoNetDial, TCPConnKeepAliveConfigDialer) {
 }
 
 TEST(GoNetDial, TCPConnKeepAliveConfigListener) {
+    if (std::string why = whyNoKeepAliveOptions(); !why.empty()) GTEST_SKIP() << why;
     for (auto& tc : keepAliveCases()) {
         net::ListenConfig lc{.KeepAlive = -time::Second, .KeepAliveConfig = tc.cfg};
         auto [ln, err] = lc.Listen(context::Background(), "tcp", "127.0.0.1:0");
@@ -1235,6 +1302,7 @@ TEST(GoNetDial, TCPConnKeepAliveConfigListener) {
 }
 
 TEST(GoNetDial, TCPConnKeepAliveConfig) {
+    if (std::string why = whyNoKeepAliveOptions(); !why.empty()) GTEST_SKIP() << why;
     for (auto& tc : keepAliveCases()) {
         auto ln = newLocalListener("tcp");
         go([ln] {
@@ -1378,6 +1446,7 @@ TEST(GoNetDial, Splice) {
     std::vector<byte> data(size);
     for (std::size_t i = 0; i < size; i++) data[i] = byte(i * 7 + 3);
     for (std::string srcNet : {"tcp", "unix"}) {
+        if (!testableNetwork(srcNet)) continue;
         for (int64 limit : {int64(-1), int64(size / 2)}) {
             SCOPED_TRACE(srcNet + " limit " + std::to_string(limit));
             // The source: a connection the other end writes data to.
@@ -1410,6 +1479,7 @@ TEST(GoNetDial, Splice) {
         }
     }
     // TCPConn.WriteTo a Unix connection.
+    if (!testableNetwork("unix")) GTEST_SKIP() << "TCPConn.WriteTo a Unix connection: " << go_helper::whyNoUnixSockets();
     auto uln = newLocalListener("unix");
     auto got = make_chan<slice<byte>>(1);
     go([uln, got] {

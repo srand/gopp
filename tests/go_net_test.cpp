@@ -805,7 +805,9 @@ TEST(GoNet, UDPReadSizeError) {
             ptr<net::Addr> from;
             std::tie(m, from, rerr) = c1->ReadFrom(b2);
         }
+#if !defined(_WIN32)  // Windows returns WSAEMSGSIZE
         ASSERT_FALSE(rerr) << rerr;
+#endif
         ASSERT_EQ(m, static_cast<isize>(b1.size() - 1));
     }
     c2->Close();
