@@ -511,11 +511,48 @@ the process has no console: under wine, unless it runs on a terminal
 runs them, and they pass). `ReadPassword` isn't tested on Windows, as on
 Linux it reads a pseudo-terminal that the test writes to.
 
+A third part finishes the packages Jolt doesn't use: database/sql, the
+SQLite and PostgreSQL drivers, x/jose, x/oauth2, x/oidc and x/vfs.
+
+- `nix/windows.nix` builds static SQLite 3.54.0 and libpq 18.6.
+  - SQLite's configure turns on thread safety only where it finds
+    pthreads, on Windows too, where SQLite then uses Win32's mutexes
+    (`MUTEX_W32`): winpthreads, in its build only, lets the check pass.
+  - nixpkgs's libpq isn't marked for Windows. It builds without
+    client-side OAuth (curl), which PostgreSQL has only on Unix, without
+    nixpkgs's wrapper hook (which would cross-build bash), and with
+    winpthreads, whose `pthread.h` libpgport needs. PostgreSQL's
+    `Makefile.shlib` makes no static libpq for win32 (its `libpq.a` is
+    the DLL's import library), so the build archives libpq's objects
+    itself, as the static library's rule would (without the DLL's
+    `*_shlib.o` and version resource). Programs that link it link
+    winpthreads' `libpthread.a` too (`syslib.libpq` in
+    `rules/windows.rules`).
+- `jolt.build` gets tasks for x/jose, x/oauth2, x/oidc, x/vfs and the
+  drivers (`gopp.sqlite3`, `gopp.postgres`), which only the legacy build
+  had. The drivers' syslibs are Windows' (`rules/windows.rules`): Linux
+  builds the drivers with the legacy build.
+- `database/sql` formats times with `time.Time.String` (the same text)
+  instead of `gmtime_r`, which MinGW lacks.
+- x/vfs, after afero's Windows behaviour: `FilePathSeparator` is
+  `filepath::Separator`, and MemoryFs's root, its renames and RemoveAll,
+  BasePathFs's containment check (any root: `\`, `C:\`), Glob and
+  GetTempDir use it, where the port had `/`. afero's
+  `validateBasePathName` (an absolute Windows path doesn't exist in a
+  BasePathFs) and HttpFs's check for a `\` in a name are back.
+  `x/vfs`'s `BADFD` is Go's invented `syscall.EBADFD` on Windows, as in
+  afero's `const_win_unix.go`.
+
+The tests: Go's database/sql tests, mattn's go-sqlite3 tests (`TestOpenWithVFS`
+uses the `win32-none` VFS on Windows, as mattn's does), go-jose's,
+x/oauth2's, go-oidc's and afero's, with afero's Windows branches.
+afero's `TestIOFS` skips on Windows, as afero's does (`fstest.TestFS`'s
+bad-path cases expect `dir1\dir2` to fail to open, and `filepath::Clean`
+makes `\` a separator). The PostgreSQL tests skip unless
+`GOPP_POSTGRES_DSN` names a server, as on Linux.
+
 ## Packages beyond the runtime (later milestones)
 
-- `database/sql`, x/jose, x/oauth2, x/oidc, x/vfs and the drivers: not
-  yet on the Windows build list. Jolt doesn't use them.
-- `os.Root`.
 - Jolt's x/sys/unix and x/pty uses (Linux's): on Windows they would be
   x/sys/windows and ConPTY.
 
@@ -591,11 +628,13 @@ port of it isn't planned.
 | archive/tar, archive/zip | Done | as in Go, `FileInfoHeader` takes no uid, gid or names from Windows |
 | compress/bzip2 | Done | libbz2 1.0.8 for MinGW (nixpkgs, static) |
 | mime, mime/multipart | Done | the registry's types |
-| database/sql | Backend | portable, builds once its tests' dependencies do |
+| database/sql | Done | portable; times formatted with time.Time.String |
 | testing/fstest, io/fs's walk | Done | portable |
 | x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
 | x/term | Done | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does; fd is a console handle |
 | x/pflag, x/cmd | Done | portable |
 | x/protobuf, x/grpc | Done | net/http's HTTP/2 and crypto/tls; protoc-gen-gopp is a host program, not built for Windows |
 | x/zstd, x/lz4, x/xz | Done | libzstd 1.5.7, liblz4 1.10.0 and liblzma 5.8.4 for MinGW (nixpkgs, static) |
-| x/jose, x/oauth2, x/oidc, x/vfs, drivers | Backend | their dependencies (net/http, os, SQLite and libpq for MinGW) |
+| x/jose, x/oauth2, x/oidc | Done | portable over net/http and crypto |
+| x/vfs | Done | afero's separator and its Windows branches |
+| drivers (sqlite3, postgres) | Done | SQLite 3.54.0 and libpq 18.6 for MinGW (static, built by nix/windows.nix) |
