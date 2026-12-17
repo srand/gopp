@@ -31,6 +31,20 @@ pollDesc* pollOpen(uintptr_t handle, int* err) noexcept;
 // completion packet, which must come before its OVERLAPPED goes away.
 void pollWaitCanceled(pollDesc* pd, int mode) noexcept;
 
+// A pollDesc of no handle, for events of other threads (Windows): pollReady
+// makes it ready for reading, from any thread, by posting a completion
+// packet keyed by it. A fiber waits for it with pollWait(pd, 'r'), and
+// pollReset clears a readiness it already took. Close it with pollUnblock
+// and pollClose once no packet for it is in flight. os/signal's receiver
+// waits on one.
+pollDesc* pollOpenEvent() noexcept;
+void pollReady(pollDesc* pd) noexcept;
+// Parks the calling fiber until the handle (a process, an event, ...) is
+// signaled, without holding a thread: a wait of the thread pool
+// (RegisterWaitForSingleObject) readies a pollDesc of pollOpenEvent.
+// Returns 0, or the Windows error code of a wait that can't be registered.
+int pollWaitHandle(uintptr_t handle) noexcept;
+
 // The start of internal/poll's operations (Go's pollOperation): the
 // OVERLAPPED the I/O call is given (32 bytes on Windows x64), then the
 // pollDesc and the mode ('r' or 'w') its completion packet wakes.

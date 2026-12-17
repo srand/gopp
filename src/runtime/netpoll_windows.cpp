@@ -30,6 +30,7 @@ enum : ULONG_PTR {
     sourceReady = 1,
     sourceBreak = 2,
     sourceTimer = 3,
+    sourceEvent = 4,  // pollReady: the key carries the pollDesc
     sourceMask = 7,
 };
 
@@ -179,6 +180,14 @@ glist netpoll(int64_t delay) noexcept {
             }
             break;
         }
+        case sourceEvent: {
+            auto* pd = reinterpret_cast<pollDesc*>(e.lpCompletionKey & ~ULONG_PTR(sourceMask));
+            if (G* gp = netpollunblock(pd, 'r', true)) {
+                if (gp->isThread) ready(gp);
+                else list.push_back(gp);
+            }
+            break;
+        }
         case sourceBreak:
             wakeSig.store(0);
             if (delay == 0) netpollBreak();  // not consumed by a blocking poll: keep it for one
@@ -192,7 +201,10 @@ glist netpoll(int64_t delay) noexcept {
     return list;
 }
 
-pollDesc* pollOpen(uintptr_t handle, int* err) noexcept {
+namespace {
+
+// A pollDesc from the cache, in its initial state.
+pollDesc* newPd() noexcept {
     ensureInit();
     pollDesc* pd = allocPd();
     pd->lock.lock();
@@ -205,6 +217,42 @@ pollDesc* pollOpen(uintptr_t handle, int* err) noexcept {
     pd->rseq++;
     pd->wseq++;
     pd->lock.unlock();
+    return pd;
+}
+
+VOID CALLBACK handleSignaled(PVOID arg, BOOLEAN) { pollReady(static_cast<pollDesc*>(arg)); }
+
+}  // namespace
+
+pollDesc* pollOpenEvent() noexcept { return newPd(); }
+
+void pollReady(pollDesc* pd) noexcept {
+    ULONG_PTR key = reinterpret_cast<ULONG_PTR>(pd) | sourceEvent;
+    if (!::PostQueuedCompletionStatus(iocp, 0, key, nullptr)) fatal("pollReady: PostQueuedCompletionStatus failed");
+}
+
+int pollWaitHandle(uintptr_t handle) noexcept {
+    pollDesc* pd = newPd();
+    HANDLE wait = nullptr;
+    if (!::RegisterWaitForSingleObject(&wait, reinterpret_cast<HANDLE>(handle), handleSignaled, pd, INFINITE,
+                                       WT_EXECUTEONLYONCE | WT_EXECUTEINWAITTHREAD)) {
+        int err = static_cast<int>(::GetLastError());
+        freePd(pd);
+        return err;
+    }
+    // The callback's packet is the only way out: no deadline, no close.
+    while (!netpollblock(pd, 'r', true)) {
+    }
+    // The callback has posted the packet; wait for it to return before the
+    // wait's resources go (only an instant).
+    ::UnregisterWaitEx(wait, INVALID_HANDLE_VALUE);
+    pd->closing.store(true);
+    pollClose(pd);
+    return 0;
+}
+
+pollDesc* pollOpen(uintptr_t handle, int* err) noexcept {
+    pollDesc* pd = newPd();
     ULONG_PTR key = reinterpret_cast<ULONG_PTR>(pd) | sourceReady;
     if (!::CreateIoCompletionPort(reinterpret_cast<HANDLE>(handle), iocp, key, 0)) {
         *err = static_cast<int>(::GetLastError());
