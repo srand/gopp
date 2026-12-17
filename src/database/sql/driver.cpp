@@ -4,7 +4,6 @@
 #include <gopp/strings.hpp>
 
 #include <cstring>
-#include <ctime>
 
 namespace gopp::sql::driver {
 
@@ -19,26 +18,9 @@ std::string_view TypeName(const Value& v) noexcept {
 
 namespace {
 
-// Go's Time.String: "2006-01-02 15:04:05.999999999 +0000 UTC".
-std::string timeString(const time::Time& t) {
-    int64 ns = t.UnixNano();
-    int64 sec = ns >= 0 ? ns / 1000000000 : -((-ns + 999999999) / 1000000000);
-    int64 frac = ns - sec * 1000000000;
-    std::time_t tt = static_cast<std::time_t>(sec);
-    std::tm tm;
-    gmtime_r(&tt, &tm);
-    char buf[64];
-    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm);
-    std::string s = buf;
-    if (frac) {
-        char f[16];
-        std::snprintf(f, sizeof(f), ".%09lld", static_cast<long long>(frac));
-        std::string fs = f;
-        while (fs.back() == '0') fs.pop_back();
-        s += fs;
-    }
-    return s + " +0000 UTC";
-}
+// Go's Time.String of t in UTC: "2006-01-02 15:04:05.999999999 +0000
+// UTC" (UTC drops the monotonic reading).
+std::string timeString(const time::Time& t) { return std::string(t.UTC().String().view()); }
 
 }  // namespace
 
