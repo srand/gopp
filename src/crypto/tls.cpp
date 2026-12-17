@@ -13,7 +13,12 @@
 #include <gopp/strings.hpp>
 #include <gopp/sync.hpp>
 
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#endif
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
@@ -351,7 +356,14 @@ struct context {
                     }
                     ERR_clear_error();
                 } else {
+#if defined(_WIN32)
+                    // Windows' roots, as Go's verifies against the
+                    // system's store: OpenSSL's Windows store (3.2+).
+                    SSL_CTX_load_verify_store(c, "org.openssl.winstore:");
+                    ERR_clear_error();
+#else
                     SSL_CTX_set_default_verify_paths(c);
+#endif
                 }
             }
             if (!NextProtos.empty()) {
