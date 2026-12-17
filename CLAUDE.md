@@ -2,9 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 framework, on a Go-style runtime: stackful fibers (with their own context switch in assembly) scheduled M:N with work stealing, an epoll netpoller, and io_uring for file system calls. It keeps Go's names and semantics. Linux x86-64 only for now. It needs GCC 16 for static reflection (`-freflection`, P2996), which `encoding/json`, `encoding/binary`, `text/template` and `slog` rely on. Clang won't work.
+go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 framework, on a Go-style runtime: stackful fibers (with their own context switch in assembly) scheduled M:N with work stealing, an epoll netpoller, and io_uring for file system calls. It keeps Go's names and semantics. Linux x86-64 is the main platform; a Windows x86-64 backend (GCC 16 for MinGW-w64, Win32 API directly, IOCP) is being added, see `docs/windows-port.md`. It needs GCC 16 for static reflection (`-freflection`, P2996), which `encoding/json`, `encoding/binary`, `text/template` and `slog` rely on. Clang won't work.
 
 ## Build and test
+
+Windows: `nix-shell nix/windows.nix` gives the cross GCC and wine; `jolt build gopp.tests.windows@windows-amd64-gcc` (the new Jolt) builds `gopp_tests.exe`, which runs under wine. See `docs/windows-port.md`.
 
 Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, libzstd, liblz4, liblzma, libbz2, googletest), so the host compiler doesn't matter. With `GOPP_TOOLCHAIN=host` in the environment, the `gcc` and `g++` on PATH are used instead of building GCC 16 (they must be GCC 16, for example a Nix shell's); projects that include go++'s `build.jolt` can set it. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
 
@@ -61,7 +63,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
 - **Interfaces are abstract classes.** Type assertions are `dynamic_cast`.
 - **Names that collide with C macros take a trailing underscore**: `io::EOF_`, `os::O_RDONLY_`, `syscall::SIGTERM_`, `syscall::ECHILD_`.
 - Doc comments name the Go symbol they port (`// sync.Mutex, with Go's normal and starvation modes.`) and say where go++ differs from Go.
-- Don't reintroduce C++ coroutines, `shared_ptr`, or non-Linux backends.
+- Don't reintroduce C++ coroutines or `shared_ptr`. Windows is the only non-Linux backend (`docs/windows-port.md`): it calls the Win32 API directly, with no POSIX emulation layer, from files named `*_windows.cpp` (their contents inside `#if defined(_WIN32)`), as Go names its platform files; small differences inside a portable file use `#if defined(_WIN32)`. Keep Linux's code paths and performance unchanged.
 
 ## Tests
 

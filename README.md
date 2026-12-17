@@ -220,7 +220,10 @@ says what each example shows, and where to start.
 | `jolt build benchmarks/files-gopp` | `files -op stat\|read\|open\|write\|readdir -c 64 -d 3s`: file system calls per second from many fibers; run with `GOPP_IOURING=0` to compare |
 | `jolt build benchmark` | runs `examples/hello` and the same server in Go 1.27 (`benchmarks/hello-go`) under the same load; publishes `report/benchmark.md` and `.json` |
 
-Requirements: Linux, x86-64. go++ is C++26 with static reflection (P2996),
+Requirements: Linux, x86-64. A Windows x86-64 port (GCC 16 for MinGW-w64)
+is under way: the runtime and the packages that need nothing of the
+operating system pass their tests under wine; see
+[docs/windows-port.md](docs/windows-port.md). go++ is C++26 with static reflection (P2996),
 which GCC 16 implements (`-freflection`); Clang doesn't yet. Programs link
 libstdc++ statically.
 
