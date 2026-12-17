@@ -636,6 +636,11 @@ and `security_windows.cpp`:
   `errors::Is` takes for `fs::ErrExist`), and `SECURITY_CAPABILITIES`,
   whose `ProcThreadAttribute()` is the process attribute that starts a
   process in the AppContainer.
+- Semaphores (go++'s: x/sys has none), GNU make's jobserver on Windows:
+  `CreateSemaphore`, `OpenSemaphore` (`CreateSemaphoreW`,
+  `OpenSemaphoreW`; `SEMAPHORE_MODIFY_STATE_`, `SEMAPHORE_ALL_ACCESS_`)
+  and `ReleaseSemaphore` (more than the maximum is
+  `ERROR_TOO_MANY_POSTS_`); a count is taken with `WaitForSingleObject`.
 - Console events: `GenerateConsoleCtrlEvent` and the `CTRL_` events
   (`CTRL_BREAK_EVENT_` to a process group started with
   `CREATE_NEW_PROCESS_GROUP_`).
