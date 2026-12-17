@@ -33,6 +33,8 @@
 
 #include <windows.h>
 #undef CreateJobObject
+#undef CreateSemaphore
+#undef OpenSemaphore
 #undef GetNamedSecurityInfo
 #undef SetNamedSecurityInfo
 #undef ConvertStringSidToSid
@@ -1058,6 +1060,34 @@ TEST(GoXSysWindows, FileIdentity) {
     g->Close();
     if (ierr && isWine()) GTEST_SKIP() << "wine has no FileIdInfo: " << ierr;
     EXPECT_FALSE(ierr) << ierr;
+}
+
+// Semaphores: make's jobserver on Windows, one count per free slot, taken
+// by waiting and given back by releasing.
+TEST(GoXSysWindows, NamedSemaphore) {
+    using namespace gopp::windows;
+    const std::string name = "gopp_test_semaphore_" + std::to_string(gopp::windows::GetCurrentProcessId());
+    auto [s, err] = CreateSemaphore(nullptr, 2, 8, name);
+    ASSERT_FALSE(err) << err;
+    auto [o, oerr] = OpenSemaphore(SYNCHRONIZE_ | SEMAPHORE_MODIFY_STATE_, false, name);
+    ASSERT_FALSE(oerr) << oerr;
+    // Two counts are free: two waits take them, a third times out.
+    EXPECT_EQ(WaitForSingleObject(o, 0).first, WAIT_OBJECT_0_);
+    EXPECT_EQ(WaitForSingleObject(o, 0).first, WAIT_OBJECT_0_);
+    EXPECT_EQ(WaitForSingleObject(o, 10).first, WAIT_TIMEOUT_);
+    int32 prev = -1;
+    ASSERT_FALSE(ReleaseSemaphore(o, 1, &prev));
+    EXPECT_EQ(prev, 0);
+    ASSERT_FALSE(ReleaseSemaphore(s, 1, &prev));
+    EXPECT_EQ(prev, 1);
+    // More than its maximum: ERROR_TOO_MANY_POSTS_.
+    EXPECT_TRUE(gopp::errors::Is(ReleaseSemaphore(s, 7, nullptr), ERROR_TOO_MANY_POSTS_));
+    EXPECT_FALSE(CloseHandle(o));
+    EXPECT_FALSE(CloseHandle(s));
+    // Once closed, the name finds nothing.
+    auto [g, gerr] = OpenSemaphore(SYNCHRONIZE_, false, name);
+    EXPECT_TRUE(gopp::errors::Is(gerr, ERROR_FILE_NOT_FOUND_)) << gerr;
+    if (!gerr) CloseHandle(g);
 }
 
 #endif  // _WIN32

@@ -62,12 +62,16 @@
 #pragma push_macro("ConvertSidToStringSid")
 #pragma push_macro("GetNamedSecurityInfo")
 #pragma push_macro("SetNamedSecurityInfo")
+#pragma push_macro("CreateSemaphore")
+#pragma push_macro("OpenSemaphore")
 #undef GetDiskFreeSpaceEx
 #undef CreateJobObject
 #undef ConvertStringSidToSid
 #undef ConvertSidToStringSid
 #undef GetNamedSecurityInfo
 #undef SetNamedSecurityInfo
+#undef CreateSemaphore
+#undef OpenSemaphore
 
 namespace gopp::windows {
 
@@ -380,6 +384,28 @@ inline constexpr uint32 JobObjectLimitViolationInformation2 = 34;
 // empty, or the existing one of that name (the error is then nil, and
 // syscall::GetLastError() ERROR_ALREADY_EXISTS_, as for CreateJobObjectW).
 std::pair<Handle, gopp::error> CreateJobObject(const SecurityAttributes* jobAttr, std::string_view name);
+// Semaphores, as kernel32 has them (x/sys/windows has none): GNU make's
+// jobserver on Windows is a named semaphore, one count per free slot.
+inline constexpr uint32 SEMAPHORE_MODIFY_STATE_ = 0x0002;
+inline constexpr uint32 SEMAPHORE_ALL_ACCESS_ = 0x001F0003;
+// go++: CreateSemaphore (CreateSemaphoreW): a new semaphore with
+// initialCount of maximumCount counts free, named name unless it is empty,
+// or the existing one of that name (the error is then nil, and
+// syscall::GetLastError() ERROR_ALREADY_EXISTS_).
+std::pair<Handle, gopp::error> CreateSemaphore(const SecurityAttributes* sa, int32 initialCount, int32 maximumCount,
+                                               std::string_view name);
+// go++: OpenSemaphore (OpenSemaphoreW): the semaphore of that name, with
+// desiredAccess (SYNCHRONIZE_ to wait on it, SEMAPHORE_MODIFY_STATE_ to
+// release it); ERROR_FILE_NOT_FOUND_ if there is none.
+std::pair<Handle, gopp::error> OpenSemaphore(uint32 desiredAccess, bool inheritHandle, std::string_view name);
+// go++: ReleaseSemaphore: gives back releaseCount counts; the count before
+// in *previousCount unless it is null. ERROR_TOO_MANY_POSTS_ if that would
+// exceed its maximum count. A count is taken by waiting on the semaphore
+// (WaitForSingleObject).
+gopp::error ReleaseSemaphore(Handle semaphore, int32 releaseCount, int32* previousCount);
+// windows.ERROR_TOO_MANY_POSTS
+extern const error ERROR_TOO_MANY_POSTS_;  // 298
+
 // windows.AssignProcessToJobObject: process (with PROCESS_SET_QUOTA_ and
 // PROCESS_TERMINATE_ access) joins the job, and so will the processes it
 // starts. See syscall::SysProcAttr's JobObject for doing it before the
@@ -962,5 +988,7 @@ struct SECURITY_CAPABILITIES {
 #pragma pop_macro("ConvertSidToStringSid")
 #pragma pop_macro("GetNamedSecurityInfo")
 #pragma pop_macro("SetNamedSecurityInfo")
+#pragma pop_macro("CreateSemaphore")
+#pragma pop_macro("OpenSemaphore")
 
 #endif  // _WIN32

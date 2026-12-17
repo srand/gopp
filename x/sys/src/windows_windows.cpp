@@ -15,6 +15,8 @@
 // x/sys's function of that name.
 #undef GetDiskFreeSpaceEx
 #undef CreateJobObject
+#undef CreateSemaphore
+#undef OpenSemaphore
 
 #include <cstddef>
 
@@ -199,6 +201,41 @@ std::pair<Handle, gopp::error> CreateJobObject(const SecurityAttributes* jobAttr
                                   w.empty() ? nullptr : reinterpret_cast<const wchar_t*>(w.data()));
     if (!j) return {0, lastErr()};
     return {reinterpret_cast<Handle>(j), nullptr};
+}
+
+namespace {
+std::pair<std::vector<uint16>, gopp::error> wideName(std::string_view name) {
+    if (name.empty()) return {{}, nullptr};
+    return syscall::UTF16FromString(name);
+}
+}  // namespace
+
+const error ERROR_TOO_MANY_POSTS_ = syscall::errnoError(ERROR_TOO_MANY_POSTS);
+
+std::pair<Handle, gopp::error> CreateSemaphore(const SecurityAttributes* sa, int32 initialCount, int32 maximumCount,
+                                               std::string_view name) {
+    auto [w, err] = wideName(name);
+    if (err) return {0, err};
+    HANDLE s = ::CreateSemaphoreW(reinterpret_cast<LPSECURITY_ATTRIBUTES>(const_cast<SecurityAttributes*>(sa)), initialCount,
+                                  maximumCount, w.empty() ? nullptr : reinterpret_cast<const wchar_t*>(w.data()));
+    if (!s) return {0, lastErr()};
+    return {reinterpret_cast<Handle>(s), nullptr};
+}
+
+std::pair<Handle, gopp::error> OpenSemaphore(uint32 desiredAccess, bool inheritHandle, std::string_view name) {
+    auto [w, err] = wideName(name);
+    if (err) return {0, err};
+    if (w.empty()) return {0, syscall::errnoError(ERROR_INVALID_NAME)};
+    HANDLE s = ::OpenSemaphoreW(desiredAccess, inheritHandle, reinterpret_cast<const wchar_t*>(w.data()));
+    if (!s) return {0, lastErr()};
+    return {reinterpret_cast<Handle>(s), nullptr};
+}
+
+gopp::error ReleaseSemaphore(Handle semaphore, int32 releaseCount, int32* previousCount) {
+    LONG prev = 0;
+    if (!::ReleaseSemaphore(h(semaphore), releaseCount, &prev)) return lastErr();
+    if (previousCount) *previousCount = prev;
+    return nullptr;
 }
 
 gopp::error AssignProcessToJobObject(Handle job, Handle process) {
