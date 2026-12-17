@@ -27,6 +27,8 @@ export import gopp.crypto.sha256;
 export import gopp.crypto.sha512;
 export import gopp.crypto.subtle;
 export import gopp.crypto.tls;
+export import gopp.crypto.x509;
+export import gopp.crypto.x509.pkix;
 export import gopp.database.sql;
 export import gopp.database.sql.driver;
 export import gopp.encoding.base64;

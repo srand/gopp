@@ -15,6 +15,7 @@
 
 // The module interfaces (modules/) import these instead.
 #ifndef GOPP_MODULE
+#include <gopp/crypto/x509.hpp>
 #include <gopp/errors.hpp>
 #include <gopp/net.hpp>
 #include <gopp/ptr.hpp>
@@ -27,24 +28,6 @@
 #include <string_view>
 #include <vector>
 #endif
-
-namespace gopp::x509 {
-
-// x509.CertPool: trusted root certificates, as PEM.
-class CertPool final : public object {
-public:
-    // Adds the certificates in pem; false if it holds none.
-    bool AppendCertsFromPEM(std::string_view pem);
-    const std::vector<string>& Pems() const noexcept { return pems_; }
-
-private:
-    std::vector<string> pems_;
-};
-
-// x509.NewCertPool
-inline ptr<CertPool> NewCertPool() { return make_ptr<CertPool>(); }
-
-}  // namespace gopp::x509
 
 namespace gopp::tls {
 
@@ -101,7 +84,10 @@ struct Config {
     // server sent (DER, the leaf first) and the verified chains. With
     // InsecureSkipVerify, it is called without verification and with no
     // verified chains. An error fails the handshake with it. go++ gives the
-    // verified chains as DER too, since it has no x509.Certificate.
+    // verified chains as DER too (OpenSSL verifies them): parse them with
+    // x509::ParseCertificate. To pin a CA, set InsecureSkipVerify, find the
+    // pinned certificate in rawCerts and call x509::Certificate::Verify on
+    // the leaf with it as the only root.
     std::function<error(const std::vector<slice<byte>>& rawCerts, const std::vector<std::vector<slice<byte>>>& verifiedChains)>
         VerifyPeerCertificate{};
     // Trusted roots; the system's if nil.

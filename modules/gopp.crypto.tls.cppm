@@ -4,6 +4,7 @@ module;
 export module gopp.crypto.tls;
 
 import std.compat;
+export import gopp.crypto.x509;
 export import gopp.errors;
 export import gopp.net;
 export import gopp.ptr;

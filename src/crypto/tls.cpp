@@ -32,23 +32,6 @@
 
 namespace gopp {
 
-namespace x509 {
-
-bool CertPool::AppendCertsFromPEM(std::string_view pem) {
-    BIO* bio = BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()));
-    bool any = false;
-    while (X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
-        X509_free(cert);
-        any = true;
-    }
-    BIO_free(bio);
-    ERR_clear_error();
-    if (any) pems_.emplace_back(pem);
-    return any;
-}
-
-}  // namespace x509
-
 namespace tls {
 
 namespace {
@@ -346,13 +329,12 @@ struct context {
             if (!cfg.InsecureSkipVerify) {
                 if (cfg.RootCAs) {
                     X509_STORE* store = SSL_CTX_get_cert_store(c);
-                    for (const string& pem : cfg.RootCAs->Pems()) {
-                        BIO* bio = BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()));
-                        while (X509* x = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
+                    for (const auto& cert : cfg.RootCAs->certs()) {
+                        const unsigned char* p = cert->Raw.data();
+                        if (X509* x = d2i_X509(nullptr, &p, static_cast<long>(cert->Raw.len()))) {
                             X509_STORE_add_cert(store, x);
                             X509_free(x);
                         }
-                        BIO_free(bio);
                     }
                     ERR_clear_error();
                 } else {
