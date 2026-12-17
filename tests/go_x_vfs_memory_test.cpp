@@ -38,7 +38,8 @@ void expectMode(vfs::Fs& fs, std::string_view name, fs::FileMode want) {
 
 TEST(GoVfsMemory, NormalizePath) {
     std::pair<std::string_view, std::string_view> data[] = {
-        {".", "/"}, {"./", "/"}, {"..", "/"}, {"../", "/"}, {"./..", "/"}, {"./../", "/"},
+        {".", vfs::FilePathSeparator},  {"./", vfs::FilePathSeparator},   {"..", vfs::FilePathSeparator},
+        {"../", vfs::FilePathSeparator}, {"./..", vfs::FilePathSeparator}, {"./../", vfs::FilePathSeparator},
     };
     int i = 0;
     for (auto& [input, expected] : data) {
@@ -372,20 +373,22 @@ TEST(GoVfsMemory, MemMapFsConfurrentMkdir) {
 }
 
 TEST(GoVfsMemory, MemFsRenameDir) {
+    const std::string srcPath = "/src", dstPath = "/dst", subDir = "dir", subFile = "file.txt";
+    const std::string sep(vfs::FilePathSeparator);
     auto fs = vfs::NewMemoryFs();
-    ASSERT_FALSE(fs->MkdirAll("/src/dir", 0777));
-    auto [f, err] = fs->Create("/src/file.txt");
+    ASSERT_FALSE(fs->MkdirAll(srcPath + sep + subDir, 0777));
+    auto [f, err] = fs->Create(srcPath + sep + subFile);
     ASSERT_FALSE(err) << "Create failed: " << err;
     ASSERT_FALSE(f->Close());
 
-    ASSERT_FALSE(fs->Rename("/src", "/dst"));
-    EXPECT_TRUE(fs->Stat("/src/dir").second) << "SubDir still exists in the source dir";
-    EXPECT_TRUE(fs->Stat("/src/file.txt").second) << "SubFile still exists in the source dir";
-    EXPECT_FALSE(fs->Stat("/dst/dir").second) << "SubDir stat in the destination dir";
-    EXPECT_FALSE(fs->Stat("/dst/file.txt").second) << "SubFile stat in the destination dir";
+    ASSERT_FALSE(fs->Rename(srcPath, dstPath));
+    EXPECT_TRUE(fs->Stat(srcPath + sep + subDir).second) << "SubDir still exists in the source dir";
+    EXPECT_TRUE(fs->Stat(srcPath + sep + subFile).second) << "SubFile still exists in the source dir";
+    EXPECT_FALSE(fs->Stat(dstPath + sep + subDir).second) << "SubDir stat in the destination dir";
+    EXPECT_FALSE(fs->Stat(dstPath + sep + subFile).second) << "SubFile stat in the destination dir";
 
-    ASSERT_FALSE(fs->Mkdir("/src", 0777)) << "Cannot recreate the source dir";
-    EXPECT_FALSE(fs->Mkdir("/src/dir", 0777)) << "Cannot recreate the subdir in the source dir";
+    ASSERT_FALSE(fs->Mkdir(srcPath, 0777)) << "Cannot recreate the source dir";
+    EXPECT_FALSE(fs->Mkdir(srcPath + sep + subDir, 0777)) << "Cannot recreate the subdir in the source dir";
 }
 
 TEST(GoVfsMemory, MemMapFsRename) {

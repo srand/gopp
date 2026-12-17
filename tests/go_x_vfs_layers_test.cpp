@@ -377,7 +377,7 @@ TEST(GoVfsLayers, BasePathOutsideSibling) {
 
     // A relative base.
     auto rel = make_ptr<vfs::BasePathFs>(baseFs, "base");
-    EXPECT_EQ(rel->RealPath("x").first, "base/x");
+    EXPECT_EQ(rel->RealPath("x").first, filepath::FromSlash("base/x"));
     EXPECT_TRUE(rel->RealPath("../base-other/secret").second);
     auto dot = make_ptr<vfs::BasePathFs>(baseFs, ".");
     EXPECT_EQ(dot->RealPath("x").first, "x");
@@ -407,11 +407,16 @@ TEST(GoVfsLayers, RealPath) {
     EXPECT_FALSE(rerr) << rerr;
     EXPECT_EQ(realPath, subDir);
 
+#if defined(_WIN32)
+    auto [_, serr] = bp->RealPath(anotherDir);
+    EXPECT_EQ(serr, fs::ErrNotExist) << "Expected os.ErrNotExist";
+#else
     // On Unix, a name can't be told to be outside the base by looking at
     // it: anotherDir is under it. Opening it fails later.
     auto [surrealPath, serr] = bp->RealPath(anotherDir);
     EXPECT_FALSE(serr) << serr;
     EXPECT_EQ(surrealPath, filepath::Join(baseDir, anotherDir));
+#endif
 
     fs->RemoveAll(baseDir);
     fs->RemoveAll(anotherDir);
@@ -541,6 +546,12 @@ TEST(GoVfsLayers, FilterRegexReadDir) {
 // iofs_test.go
 
 TEST(GoVfsLayers, IOFS) {
+#if defined(_WIN32)
+    // As afero's: fstest::TestFS's bad-path checks fail on Windows, where
+    // filepath::Clean makes a backslash a separator, so that
+    // Open(`dir1\dir2`) succeeds.
+    GTEST_SKIP() << "afero skips TestIOFS on Windows: TestFS's bad-path checks fail where \\ separates names";
+#endif
     {
         SCOPED_TRACE("use MemoryFs");
         auto mmfs = vfs::NewMemoryFs();

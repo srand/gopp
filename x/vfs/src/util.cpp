@@ -250,7 +250,7 @@ std::pair<std::vector<string>, error> Glob(Fs& fsys, std::string_view pattern) {
     string dir(d);
     if (dir.view().empty()) {
         dir = string::fromStatic(".");
-    } else if (dir != "/") {
+    } else if (dir != FilePathSeparator) {
         dir = string(dir.view().substr(0, dir.size() - 1));  // the trailing separator
     }
 
@@ -275,9 +275,10 @@ namespace {
 
 error writeReader(Fs& fsys, std::string_view path, io::Reader& r, bool safe) {
     auto dir = filepath::Split(path).first;
-    if (!dir.empty()) {
+    string ospath = filepath::FromSlash(dir);
+    if (!ospath.view().empty()) {
         // rwx, rw, r
-        if (error err = fsys.MkdirAll(dir, 0777); err && (safe || err != fs::ErrExist)) return err;
+        if (error err = fsys.MkdirAll(ospath, 0777); err && (safe || err != fs::ErrExist)) return err;
     }
     if (safe) {
         auto [exists, err] = Exists(fsys, path);
@@ -298,10 +299,16 @@ error WriteReader(Fs& fsys, std::string_view path, io::Reader& r) { return write
 error SafeWriteReader(Fs& fsys, std::string_view path, io::Reader& r) { return writeReader(fsys, path, r, true); }
 
 string GetTempDir(Fs& fsys, std::string_view subPath) {
-    auto addSlash = [](string p) { return p.ends_with("/") ? p : p + "/"; };
+    auto addSlash = [](string p) { return p.ends_with(FilePathSeparator) ? p : p + FilePathSeparator; };
     string dir = addSlash(os::TempDir());
     if (!subPath.empty()) {
-        dir = dir + UnicodeSanitize(subPath);
+        // afero preserves Windows's backslashes.
+        if constexpr (FilePathSeparator == "\\") {
+            dir = dir + UnicodeSanitize(strings::ReplaceAll(subPath, "\\", "____"));
+            dir = strings::ReplaceAll(dir, "____", "\\");
+        } else {
+            dir = dir + UnicodeSanitize(subPath);
+        }
         if (auto [exists, _] = Exists(fsys, dir); exists) return addSlash(dir);
         if (error err = fsys.MkdirAll(dir, 0777)) panic(err.Error().view());
         dir = addSlash(dir);

@@ -261,16 +261,16 @@ namespace detail {
 
 string normalizePath(std::string_view path) {
     string p = filepath::Clean(path);
-    if (p == "." || p == "..") return string::fromStatic("/");
+    if (p == "." || p == "..") return string::fromStatic(FilePathSeparator);
     return p;
 }
 
 // The state of a MemoryFs. The ...Locked methods expect mu held.
 struct memoryFs {
     memoryFs() {
-        auto root = mem::CreateDir("/");
+        auto root = mem::CreateDir(FilePathSeparator);
         mem::SetMode(*root, fs::ModeDir | 0755);
-        data.emplace(string::fromStatic("/"), root);
+        data.emplace(string::fromStatic(FilePathSeparator), root);
     }
 
     // The named file, or nil.
@@ -331,14 +331,14 @@ struct memoryFs {
 
     // The files under name, shallowest first.
     std::vector<ptr<mem::FileData>> findDescendantsLocked(std::string_view name) {
-        string prefix = string(name) + "/";
+        string prefix = string(name) + FilePathSeparator;
         std::vector<ptr<mem::FileData>> descendants;
         for (auto& [p, f] : data) {
             if (p.starts_with(prefix)) descendants.push_back(f);
         }
         auto depth = [](const ptr<mem::FileData>& f) {
             string n = f->Name();
-            return std::count(n.view().begin(), n.view().end(), '/');
+            return std::count(n.view().begin(), n.view().end(), filepath::Separator);
         };
         std::stable_sort(descendants.begin(), descendants.end(),
                          [&](const ptr<mem::FileData>& a, const ptr<mem::FileData>& b) { return depth(a) < depth(b); });
@@ -481,7 +481,7 @@ error MemoryFs::Remove(std::string_view name) {
 
 error MemoryFs::RemoveAll(std::string_view path) {
     string p = detail::normalizePath(path);
-    string prefix = p + "/";
+    string prefix = p + FilePathSeparator;
     std::lock_guard lock(m_->mu);
     m_->unRegisterWithParentLocked(p);
     std::erase_if(m_->data, [&](const auto& kv) { return kv.first == p || kv.first.starts_with(prefix); });

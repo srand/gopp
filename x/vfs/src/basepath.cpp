@@ -10,9 +10,23 @@ namespace {
 // Whether the cleaned path p is base or under it. afero's test is
 // strings.HasPrefix(p, base), which lets "../base-other" out.
 bool within(std::string_view p, std::string_view base) {
-    if (base == "/") return true;
-    if (base == ".") return p != ".." && !p.starts_with("../") && !p.starts_with("/");
-    return p == base || (p.starts_with(base) && p[base.size()] == '/');
+    constexpr char sep = filepath::Separator;
+    // A root: "/", or on Windows "\" or "C:\", the only cleaned paths that
+    // end in a separator.
+    if (base.ends_with(sep)) return p.starts_with(base);
+    if (base == ".") return p != ".." && !(p.starts_with("..") && p[2] == sep) && !p.starts_with(sep);
+    return p == base || (p.starts_with(base) && p[base.size()] == sep);
+}
+
+// afero's validateBasePathName: on Windows, an absolute OS path, a common
+// mistake, doesn't exist. Every name looks absolute on Unix.
+error validateBasePathName(std::string_view name) {
+#if defined(_WIN32)
+    if (filepath::IsAbs(name)) return fs::ErrNotExist;
+#else
+    (void)name;
+#endif
+    return nullptr;
 }
 
 // vfs.BasePathFile: a file of a BasePathFs, named without the base.
@@ -36,6 +50,7 @@ BasePathFs::BasePathFs(ptr<Fs> source, std::string_view path) : source_(std::mov
 ptr<Fs> NewBasePathFs(ptr<Fs> source, std::string_view path) { return make_ptr<BasePathFs>(std::move(source), path); }
 
 std::pair<string, error> BasePathFs::RealPath(std::string_view name) const {
+    if (error err = validateBasePathName(name)) return {string(name), err};
     string bpath = filepath::Clean(path_);
     string path = filepath::Clean(filepath::Join(bpath, name));
     if (!within(path, bpath)) return {string(name), fs::ErrNotExist};

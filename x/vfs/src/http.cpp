@@ -30,7 +30,9 @@ public:
     httpDir(string basePath, ptr<HttpFs> fs) : basePath_(std::move(basePath)), fs_(std::move(fs)) {}
 
     std::pair<ptr<http::File>, error> Open(std::string_view name) override {
-        if (name.find('\0') != name.npos) return {nullptr, errInvalidCharacter};
+        if ((filepath::Separator != '/' && name.find(filepath::Separator) != name.npos) || name.find('\0') != name.npos) {
+            return {nullptr, errInvalidCharacter};
+        }
         std::string_view dir = basePath_;
         if (dir.empty()) dir = ".";
         return fs_->Open(filepath::Join(dir, filepath::FromSlash(path::Clean("/"_s + name))));

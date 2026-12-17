@@ -729,18 +729,19 @@ TEST(GoVfs, WriteToDisk) {
 }
 
 TEST(GoVfs, GetTempDir) {
+    std::string sep(vfs::FilePathSeparator);
     std::string dir = str(os::TempDir());
-    if (!dir.ends_with("/")) dir += "/";
-    std::string testDir = "hugoTestFolder/";
+    if (!dir.ends_with(sep)) dir += sep;
+    std::string testDir = "hugoTestFolder" + sep;
     std::pair<std::string, std::string> tests[] = {
         {"", dir},
-        {testDir + "  Foo bar  ", dir + testDir + "  Foo bar  /"},
-        {testDir + "Foo.Bar/foo_Bar-Foo", dir + testDir + "Foo.Bar/foo_Bar-Foo/"},
-        {testDir + "fOO,bar:foo%bAR", dir + testDir + "fOObarfoo%bAR/"},
-        {testDir + "FOo/BaR.html", dir + testDir + "FOo/BaR.html/"},
-        {testDir + "трям/трям", dir + testDir + "трям/трям/"},
-        {testDir + "은행", dir + testDir + "은행/"},
-        {testDir + "Банковский кассир", dir + testDir + "Банковский кассир/"},
+        {testDir + "  Foo bar  ", dir + testDir + "  Foo bar  " + sep},
+        {testDir + "Foo.Bar/foo_Bar-Foo", dir + testDir + "Foo.Bar/foo_Bar-Foo" + sep},
+        {testDir + "fOO,bar:foo%bAR", dir + testDir + "fOObarfoo%bAR" + sep},
+        {testDir + "FOo/BaR.html", dir + testDir + "FOo/BaR.html" + sep},
+        {testDir + "трям/трям", dir + testDir + "трям/трям" + sep},
+        {testDir + "은행", dir + testDir + "은행" + sep},
+        {testDir + "Банковский кассир", dir + testDir + "Банковский кассир" + sep},
     };
     for (auto& [input, expected] : tests) {
         EXPECT_EQ(str(vfs::GetTempDir(*vfs::NewMemoryFs(), input)), expected);
@@ -863,7 +864,11 @@ TEST(GoVfs, Glob) {
         {testDir + "/match", testDir + "/match"},
     };
     for (auto& fs : fss) {
-        for (auto& [pattern, result] : globTests) {
+        for (auto [pattern, result] : globTests) {
+#if defined(_WIN32)
+            pattern = filepath::Clean(pattern);
+            result = filepath::Clean(result);
+#endif
             auto [matches, err] = vfs::Glob(*fs, pattern);
             if (err) {
                 ADD_FAILURE() << "Glob error for " << pattern << ": " << err;

@@ -108,7 +108,8 @@ ptr<File> NewReadOnlyFileHandle(ptr<FileData> data);
 
 namespace gopp::vfs::detail {
 
-// A MemoryFs's name for path: cleaned, and "/" for ".", ".." and "/".
+// A MemoryFs's name for path: cleaned, and FilePathSeparator for ".",
+// ".." and "/".
 string normalizePath(std::string_view path);
 
 // The names of the files and directories a MemoryFs holds (Go's

@@ -137,8 +137,9 @@ inline const error& ErrFileNotFound = fs::ErrNotExist;
 inline const error& ErrFileExists = fs::ErrExist;
 inline const error& ErrDestinationExists = fs::ErrExist;
 
-// vfs.FilePathSeparator
-inline constexpr std::string_view FilePathSeparator = "/";
+// vfs.FilePathSeparator: filepath::Separator as a string, "/" on Linux
+// and "\\" on Windows.
+inline constexpr std::string_view FilePathSeparator{&filepath::Separator, 1};
 
 // ---------------------------------------------------------------------------
 // File systems
@@ -172,9 +173,9 @@ struct memoryFs;
 }
 
 // vfs.MemoryFs (afero's MemMapFs): a file system in memory, which starts
-// with an empty root directory, "/". Names are cleaned (filepath::Clean),
-// and ".", ".." and "/" are the root. Its files are safe to use from
-// several fibers at once.
+// with an empty root directory, FilePathSeparator. Names are cleaned
+// (filepath::Clean), and ".", ".." and "/" are the root. Its files are
+// safe to use from several fibers at once.
 //
 // afero's ways are kept: creating a file creates the directories it's in;
 // Remove removes a directory that isn't empty; MkdirAll succeeds where
@@ -209,8 +210,9 @@ private:
 ptr<Fs> NewMemoryFs();
 
 // vfs.BasePathFs: the tree at a directory of another Fs. Names are joined
-// to the directory, and a name that leads out of it doesn't exist. Errors
-// can show the full names.
+// to the directory, and a name that leads out of it doesn't exist; on
+// Windows, so does an absolute name such as C:\dir, as afero has it.
+// Errors can show the full names.
 class BasePathFs final : public Fs, public Symlinker {
 public:
     BasePathFs(ptr<Fs> source, std::string_view path);
