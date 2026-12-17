@@ -23,8 +23,15 @@
 #include <bit>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
+
+#if defined(_WIN32)
+#include "runtime/windows.hpp"
+
+#include <psapi.h>
+#else
+#include <unistd.h>
+#endif
 
 using namespace gopp;
 
@@ -757,11 +764,19 @@ TEST(GoLz4, ReaderSize) {
 
 namespace {
 
+// The process's resident memory: its working set on Windows.
 int64 rss() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS c{};
+    c.cb = sizeof c;
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c)) return 0;
+    return int64(c.WorkingSetSize);
+#else
     std::ifstream f("/proc/self/statm");
     int64 size = 0, resident = 0;
     f >> size >> resident;
     return resident * int64(sysconf(_SC_PAGESIZE));
+#endif
 }
 
 // A reader of n bytes of generated words, made as it's read.
