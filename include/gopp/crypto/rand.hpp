@@ -1,5 +1,5 @@
 // The crypto/rand package: cryptographically secure random bytes, from
-// getrandom(2).
+// the system: getrandom(2) on Linux, ProcessPrng on Windows.
 //
 //     std::array<byte, 32> key;
 //     rand::Read(key);

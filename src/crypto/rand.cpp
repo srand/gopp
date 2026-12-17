@@ -1,12 +1,10 @@
-// crypto/rand on getrandom(2).
+// crypto/rand, after Go 1.27.3's crypto/rand/rand.go and text.go. The
+// randomness is the system's (sysRead): getrandom(2) on Linux
+// (rand_linux.cpp), ProcessPrng on Windows (rand_windows.cpp).
 #include <gopp/crypto/rand.hpp>
 
-#include "runtime/runtime.hpp"
+#include "rand.hpp"
 
-#include <sys/random.h>
-
-#include <cerrno>
-#include <cstring>
 #include <string>
 
 namespace gopp::rand {
@@ -32,17 +30,7 @@ reader& theReader() {
 io::Reader& Reader = theReader();
 
 std::pair<isize, error> Read(std::span<byte> b) {
-    std::size_t n = 0;
-    while (n < b.size()) {
-        ssize_t r = ::getrandom(b.data() + n, b.size() - n, 0);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            std::string msg = "crypto/rand: failed to read random data (see https://go.dev/issue/66821): ";
-            msg += std::strerror(errno);
-            runtime::fatal(msg.c_str());
-        }
-        n += static_cast<std::size_t>(r);
-    }
+    sysRead(b);
     return {static_cast<isize>(b.size()), nullptr};
 }
 
