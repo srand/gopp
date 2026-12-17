@@ -116,7 +116,27 @@ bool IsTimeout(const gopp::error& err) noexcept;
 
 // The flags of OpenFile: one of O_RDONLY_, O_WRONLY_ and O_RDWR_, or'ed
 // with any of the others. Go's names with a trailing _, because <fcntl.h>
-// defines Go's names as macros. Linux's values.
+// defines Go's names as macros. Linux's values; on Windows, Go's invented
+// ones, which syscall::Open maps to CreateFileW's arguments (there the
+// flag may also carry syscall::FILE_FLAG_OVERLAPPED_, for a File that uses
+// the completion port, as in Go).
+#if defined(_WIN32)
+inline constexpr int O_RDONLY_ = syscall::O_RDONLY_;  // open the file read-only
+inline constexpr int O_WRONLY_ = syscall::O_WRONLY_;  // open the file write-only
+inline constexpr int O_RDWR_ = syscall::O_RDWR_;      // open the file read-write
+inline constexpr int O_CREATE_ = syscall::O_CREAT_;   // create a new file if none exists
+inline constexpr int O_EXCL_ = syscall::O_EXCL_;      // with O_CREATE_, the file must not exist
+inline constexpr int O_TRUNC_ = syscall::O_TRUNC_;    // truncate a regular writable file when opened
+inline constexpr int O_APPEND_ = syscall::O_APPEND_;  // append data to the file when writing
+inline constexpr int O_SYNC_ = syscall::O_SYNC_;      // open for synchronous I/O
+
+inline constexpr char PathSeparator = '\\';
+inline constexpr char PathListSeparator = ';';
+inline constexpr bool IsPathSeparator(char c) noexcept { return c == '\\' || c == '/'; }
+
+// os.DevNull
+inline constexpr std::string_view DevNull = "NUL";
+#else
 inline constexpr int O_RDONLY_ = 00;         // open the file read-only
 inline constexpr int O_WRONLY_ = 01;         // open the file write-only
 inline constexpr int O_RDWR_ = 02;           // open the file read-write
@@ -132,6 +152,7 @@ inline constexpr bool IsPathSeparator(char c) noexcept { return c == '/'; }
 
 // os.DevNull
 inline constexpr std::string_view DevNull = "/dev/null";
+#endif
 
 namespace detail {
 struct fileImpl;
@@ -542,12 +563,23 @@ public:
     // Go's SysUsage() any: the resource usage of the process.
     const syscall::Rusage* SysUsage() const noexcept { return &rusage_; }
     // The user and system CPU time of the process and its children.
+#if defined(_WIN32)
+    // On Windows, from GetProcessTimes's 100-nanosecond counts.
+    time::Duration UserTime() const noexcept { return time::Duration(filetimeNanos(rusage_.UserTime)); }
+    time::Duration SystemTime() const noexcept { return time::Duration(filetimeNanos(rusage_.KernelTime)); }
+#else
     time::Duration UserTime() const noexcept { return time::Duration(rusage_.Utime.Nano()); }
     time::Duration SystemTime() const noexcept { return time::Duration(rusage_.Stime.Nano()); }
+#endif
     // "exit status 1", "signal: killed", "stop signal: stopped", ...
     string String() const;
 
 private:
+#if defined(_WIN32)
+    static constexpr int64 filetimeNanos(syscall::Filetime t) noexcept {
+        return static_cast<int64>(uint64(t.HighDateTime) << 32 | t.LowDateTime) * 100;
+    }
+#endif
     int pid_;
     syscall::WaitStatus status_;
     syscall::Rusage rusage_;

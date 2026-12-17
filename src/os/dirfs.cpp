@@ -3,13 +3,34 @@
 
 #include <gopp/io.hpp>
 
+#include <string>
+
 namespace gopp::os {
 
 namespace {
 
-// Go's filepathlite.Localize on Unix: a valid io/fs path, without NULs.
-bool localize(std::string_view name) {
-    return fs::ValidPath(name) && name.find('\0') == name.npos;
+// Go's filepathlite.Localize: the system's path of a valid io/fs path;
+// false if it has none (a NUL; on Windows also ':', '\\' or a reserved
+// name such as NUL or COM1).
+std::pair<std::string, bool> localize(std::string_view name) {
+    if (!fs::ValidPath(name)) return {{}, false};
+#if defined(_WIN32)
+    for (char c : name) {
+        if (c == ':' || c == '\\' || c == '\0') return {{}, false};
+    }
+    std::string r(name);
+    for (std::size_t start = 0; start <= r.size();) {
+        std::size_t end = r.find('/', start);
+        if (end == std::string::npos) end = r.size();
+        if (filepath::detail::isReservedName(std::string_view(r).substr(start, end - start))) return {{}, false};
+        if (end < r.size()) r[end] = '\\';
+        start = end + 1;
+    }
+    return {r, true};
+#else
+    if (name.find('\0') != name.npos) return {{}, false};
+    return {std::string(name), true};
+#endif
 }
 
 // err, with name as its path where it's a PathError (Go assigns Path).
@@ -77,9 +98,10 @@ private:
     std::pair<std::string, error> join(std::string_view name) const {
         std::string_view dir = dir_.view();
         if (dir.empty()) return {{}, errors::New("os: DirFS with empty root")};
-        if (!localize(name)) return {{}, ErrInvalid};
-        if (IsPathSeparator(dir.back())) return {std::string(dir) + std::string(name), nullptr};
-        return {std::string(dir) + PathSeparator + std::string(name), nullptr};
+        auto [local, ok] = localize(name);
+        if (!ok) return {{}, ErrInvalid};
+        if (IsPathSeparator(dir.back())) return {std::string(dir) + local, nullptr};
+        return {std::string(dir) + PathSeparator + local, nullptr};
     }
 
     string dir_;
@@ -92,8 +114,9 @@ ptr<fs::FS> DirFS(std::string_view dir) { return make_ptr<dirFS>(string(dir)); }
 error CopyFS(std::string_view dir, fs::FS& fsys) {
     return fs::WalkDir(fsys, ".", [&](std::string_view path, const ptr<DirEntry>& d, error err) -> error {
         if (err) return err;
-        if (!localize(path)) return ErrInvalid;
-        std::string newPath = detail::joinPath(dir, path);
+        auto [local, ok] = localize(path);
+        if (!ok) return ErrInvalid;
+        std::string newPath = detail::joinPath(dir, local);
 
         FileMode type = d->Type();
         if (type == ModeDir) return MkdirAll(newPath, 0777);
