@@ -4,6 +4,8 @@
 // STARTUPINFO whose attribute list names the handles the process inherits
 // (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), so that a process started by one
 // thread doesn't inherit the handles another is passing to its own.
+// go++'s SysProcAttr adds more attributes (ProcThreadAttributes) and a job
+// object the process joins before it runs (JobObject).
 #if defined(_WIN32)
 
 #include <gopp/runtime.hpp>
@@ -212,7 +214,7 @@ std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0in, std:
         closeDups.n = i + 1;
     }
 
-    attributeList procAttrList(2);
+    attributeList procAttrList(static_cast<DWORD>(2 + sys->ProcThreadAttributes.size()));
     if (procAttrList.err()) return {0, 0, procAttrList.err()};
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
@@ -247,12 +249,22 @@ std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0in, std:
         }
     }
 
+    // go++'s more attributes (an AppContainer's security capabilities,
+    // ...).
+    for (const ProcThreadAttribute& a : sys->ProcThreadAttributes) {
+        if (gopp::error e = procAttrList.update(a.Attribute, const_cast<void*>(a.Value), a.Size)) return {0, 0, e};
+    }
+
     auto [envBlock, envErr] = createEnvBlock(attr->Env);
     if (envErr) return {0, 0, envErr};
 
     si.lpAttributeList = procAttrList.list();
     PROCESS_INFORMATION pi{};
     DWORD flags = sys->CreationFlags | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    // go++'s JobObject: the process starts suspended, joins the job, and
+    // only then runs, so that it and its children are in the job from
+    // their first instruction.
+    if (sys->JobObject) flags |= CREATE_SUSPENDED;
     auto wpOrNull = [](std::vector<uint16>& v) { return v.empty() ? nullptr : reinterpret_cast<wchar_t*>(v.data()); };
     BOOL ok;
     {
@@ -268,6 +280,21 @@ std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0in, std:
         }
     }
     if (!ok) return {0, 0, lastErr()};
+    if (sys->JobObject) {
+        gopp::error e;
+        if (!::AssignProcessToJobObject(h(sys->JobObject), pi.hProcess)) {
+            e = lastErr();
+        } else if (!(sys->CreationFlags & CREATE_SUSPENDED) && ::ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+            e = lastErr();
+        }
+        if (e) {
+            // The process hasn't run: end it.
+            ::TerminateProcess(pi.hProcess, 1);
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+            return {0, 0, e};
+        }
+    }
     ::CloseHandle(pi.hThread);
     return {static_cast<int>(pi.dwProcessId), reinterpret_cast<Handle>(pi.hProcess), nullptr};
 }

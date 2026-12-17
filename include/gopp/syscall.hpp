@@ -402,9 +402,21 @@ struct Rusage {
     Filetime UserTime;
 };
 
+// go++: an attribute of a new process's attribute list
+// (UpdateProcThreadAttribute), for SysProcAttr's ProcThreadAttributes:
+// Attribute is a PROC_THREAD_ATTRIBUTE_ value (x/sys/windows names them),
+// Value and Size the attribute's value, which must stay valid until
+// StartProcess returns.
+struct ProcThreadAttribute {
+    uintptr Attribute = 0;
+    const void* Value = nullptr;
+    uintptr Size = 0;
+};
+
 // syscall.SysProcAttr: Windows' attributes of a new process (os/exec).
 // (Go's ProcessAttributes and ThreadAttributes, security descriptors for
-// the new process and thread, aren't ported.)
+// the new process and thread, aren't ported.) ProcThreadAttributes and
+// JobObject are go++'s: Go's SysProcAttr has neither.
 struct SysProcAttr {
     // Starts the process with its window hidden (SW_HIDE).
     bool HideWindow = false;
@@ -425,6 +437,25 @@ struct SysProcAttr {
     // (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS); AdditionalInheritedHandles
     // must then be handles of that process.
     Handle ParentProcess = 0;
+    // go++: more attributes for the process's attribute list, after the
+    // handle list and the parent process, which StartProcess sets itself
+    // (don't repeat those): for example an AppContainer's
+    // SECURITY_CAPABILITIES (x/sys/windows's SECURITY_CAPABILITIES,
+    // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES). Go has no such field;
+    // x/sys/windows's ProcThreadAttributeListContainer serves its own
+    // CreateProcess instead.
+    std::vector<ProcThreadAttribute> ProcThreadAttributes{};
+    // go++: a job object (x/sys/windows's CreateJobObject) the process
+    // joins before it runs any code: StartProcess creates it suspended,
+    // assigns it to the job (AssignProcessToJobObject), then resumes its
+    // first thread, unless CreationFlags has CREATE_SUSPENDED_ (the
+    // process then stays suspended, as in Go, which doesn't return the
+    // thread's handle either). If the process can't join the job, StartProcess
+    // terminates it and returns the error. Go has no such field: a Go
+    // program assigns the process after it started, which races with the
+    // process's own children, or uses PROC_THREAD_ATTRIBUTE_JOB_LIST
+    // (Windows 10 and later) through x/sys's CreateProcess.
+    Handle JobObject = 0;
 };
 
 // syscall.ProcAttr: the attributes of StartProcess.
