@@ -3,12 +3,14 @@
 
 # The C++ settings go++ is compiled with: C++26 with static reflection,
 # warnings as errors. Its fiber switch doesn't keep a CET shadow stack,
-# which some distributions' GCC enables by default (-fcf-protection).
+# which some distributions' GCC enables by default (-fcf-protection). Its
+# raw flags are C++ options, in cxx.cxxflags, which C and assembly sources
+# don't get.
 preset gopp.cxx {
   cxx.std      = "c++26"
   cxx.optimize = "speed"
   cxx.warnings = "error"
-  cxx.flags    = ["-freflection", "-pedantic", "-Wno-unused-parameter", "-fno-omit-frame-pointer"]
+  cxx.cxxflags = ["-freflection", "-pedantic", "-Wno-unused-parameter", "-fno-omit-frame-pointer"]
 }
 
 # go++'s programs, which carry their C++ runtime with them.
@@ -21,11 +23,11 @@ preset gopp.program {
 task gopp {
   use rule.cxx.library
   use preset.gopp.cxx
-  requires     = [syslib.liburing, syslib.openssl, syslib.zlib, syslib.stdcxxexp]
-  cxx.sources  = glob("src/**/*.cpp")
-  cxx.headers  = glob("include/**/*.hpp", "src/**/*.hpp")
-  cxx.incpaths = ["src"]
-  cxx.flags   += ["-fcf-protection=none"]
+  requires      = [syslib.liburing, syslib.openssl, syslib.zlib, syslib.stdcxxexp]
+  cxx.sources   = glob("src/**/*.cpp")
+  cxx.headers   = glob("include/**/*.hpp", "src/**/*.hpp")
+  cxx.incpaths  = ["src"]
+  cxx.cxxflags += ["-fcf-protection=none"]
   export headers { incpaths = ["include"] }
 }
 
