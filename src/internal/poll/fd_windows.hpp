@@ -1,4 +1,4 @@
-// A handle of the os package (and later net's sockets), after Go's
+// A handle of the os package or a socket of net, after Go's
 // internal/poll.FD on Windows (fd_windows.go).
 //
 // A handle opened for overlapped I/O (FILE_FLAG_OVERLAPPED; sockets) is
@@ -18,6 +18,7 @@
 #include "../../runtime/netpoll.hpp"
 
 #include <gopp/errors.hpp>
+#include <gopp/slice.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
@@ -42,6 +43,9 @@ extern const error ErrNetClosing;
 // Go's fileKind.
 enum class fileKind : uint8 { net, file, console, pipe };
 
+// Go's InitWSA: starts Winsock once; the error of its start, if it failed.
+error InitWSA();
+
 // An I/O operation in flight (Go's operation): the OVERLAPPED the call is
 // given, followed by what the poller needs to wake the fiber.
 struct operation {
@@ -54,6 +58,9 @@ struct operation {
 class FD {
 public:
     explicit FD(syscall::Handle h) noexcept : sysfd_(h) {}
+    // A handle of kind, which Init will confirm (a socket is closed with
+    // closesocket even if Init isn't called).
+    FD(syscall::Handle h, fileKind kind) noexcept : sysfd_(h), kind_(kind) {}
     // Closes the handle if Close wasn't called, as Go's finalizer does.
     ~FD();
     FD(const FD&) = delete;
@@ -102,6 +109,38 @@ public:
     error RawRead(const std::function<bool(uintptr)>& f);
     error RawWrite(const std::function<bool(uintptr)>& f);
     error RawControl(const std::function<void(uintptr)>& f);
+
+    // The calls of sockets (Go's ReadFrom, WriteTo, ReadMsg, WriteMsg,
+    // Writev, Accept, ConnectEx and WSAIoctl). Read and Write use WSARecv
+    // and WSASend for a socket. from gets the sender's address (a
+    // SOCKADDR_STORAGE) and *fromlen its length; to is the receiver's (or
+    // null, for a connected socket).
+    std::pair<isize, error> ReadFrom(std::span<byte> p, void* from, int* fromlen);
+    std::pair<isize, error> WriteTo(std::span<const byte> p, const void* to, int tolen);
+    // WSARecvMsg and WSASendMsg, for control messages; without them, the
+    // same as ReadFrom and WriteTo. ReadMsg returns n, oobn and flags.
+    std::tuple<isize, isize, int, error> ReadMsg(std::span<byte> p, std::span<byte> oob, int flags, void* from,
+                                                 int* fromlen);
+    std::tuple<isize, isize, error> WriteMsg(std::span<const byte> p, std::span<const byte> oob, const void* to,
+                                             int tolen);
+    // One WSASend of the buffers, consuming what was written.
+    std::pair<int64, error> Writev(std::vector<slice<byte>>& bufs);
+    // AcceptEx into a socket from sysSocket, made anew after a connection
+    // reset before it was accepted, as Go does; the socket and the
+    // AcceptEx buffer of addresses (two of addrlen bytes each), or the
+    // name of the failed call and its error.
+    static constexpr uint32 acceptAddrLen = 128 + 16;
+    std::tuple<syscall::Handle, std::string_view, error> Accept(
+        const std::function<std::pair<syscall::Handle, error>()>& sysSocket, std::span<byte, 2 * acceptAddrLen> addrs);
+    // ConnectEx to the address of a bound, unconnected socket.
+    error ConnectEx(const syscall::Sockaddr& ra);
+    // WSAIoctl, synchronously; the bytes written to out.
+    std::pair<uint32, error> WSAIoctl(uint32 code, std::span<const byte> in, std::span<byte> out);
+
+    // Go's IsStream and ZeroReadIsEOF: a stream socket; a read of no bytes
+    // is the end of the stream (not for datagrams).
+    bool IsStream = false;
+    bool ZeroReadIsEOF = false;
 
     // Go's DisassociateIOCP: takes the handle off the completion port, for
     // use outside the FD (os::File::Fd). Fails while I/O is in flight.
