@@ -13,7 +13,7 @@
 # the library path, so -static fails to find -lmcfgthread: the drivers here
 # wrap the cross GCC's and add it, so that programs link fully statically
 # (only system DLLs: KERNEL32, ntdll and the UCRT's api-ms-win-crt-*), and
-# the directories of googletest, zlib and OpenSSL.
+# the directories of googletest, zlib, OpenSSL and the codecs.
 let
   nixpkgs = builtins.fetchTarball {
     url = "https://github.com/NixOS/nixpkgs/archive/2786a2a72088ecf32aea5b3ec52099e6a7cff78f.tar.gz";
@@ -30,6 +30,17 @@ let
   # libssl.a, libcrypto.a) -static links.
   zlib = cross.zlib;
   openssl = cross.openssl;
+  # The codecs of x/zstd, x/lz4, x/xz and compress/bzip2. nixpkgs's MinGW
+  # builds are DLLs only (libzstd.dll.a and the like); these are their
+  # static builds, made here as the binary cache doesn't have them.
+  # liblzma's header declares its functions dllimport unless
+  # LZMA_API_STATIC is defined, which the drivers below do.
+  zstd = cross.zstd.override { static = true; };
+  lz4 = cross.lz4.overrideAttrs (o: {
+    cmakeFlags = (o.cmakeFlags or [ ]) ++ [ "-DBUILD_SHARED_LIBS=OFF" "-DBUILD_STATIC_LIBS=ON" ];
+  });
+  xz = cross.xz.override { enableStatic = true; };
+  bzip2 = cross.bzip2.override { enableStatic = true; enableShared = false; };
   wine = pkgs.wineWow64Packages.stable;
   prefix = "x86_64-w64-mingw32-";
 
@@ -47,7 +58,7 @@ let
       rm $out/bin/${prefix}$d
       cat > $out/bin/${prefix}$d <<EOF
     #!${pkgs.runtimeShell}
-    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -isystem ${zlib.dev}/include -isystem ${openssl.dev}/include -B${mcfgthread}/lib/ -B${gtest}/lib/ -B${zlib}/lib/ -B${openssl.out}/lib/ "\$@"
+    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -isystem ${zlib.dev}/include -isystem ${openssl.dev}/include -isystem ${zstd.dev}/include -isystem ${lz4.dev}/include -isystem ${xz.dev}/include -isystem ${bzip2.dev}/include -DLZMA_API_STATIC -B${mcfgthread}/lib/ -B${gtest}/lib/ -B${zlib}/lib/ -B${openssl.out}/lib/ -B${zstd.out}/lib/ -B${lz4.lib}/lib/ -B${xz.out}/lib/ -B${bzip2.out}/lib/ "\$@"
     EOF
       chmod +x $out/bin/${prefix}$d
     done
@@ -55,7 +66,7 @@ let
 in
 pkgs.mkShell {
   packages = [ toolchain wine pkgs.python3 ];
-  passthru = { inherit toolchain gcc wine gtest zlib openssl; };
+  passthru = { inherit toolchain gcc wine gtest zlib openssl zstd lz4 xz bzip2; };
   shellHook = ''
     export WINEDEBUG=-all
     export WINEPREFIX=''${WINEPREFIX:-$HOME/.cache/gopp-wine}
