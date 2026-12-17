@@ -8,6 +8,10 @@
 // thread hands its processor to another thread meanwhile.
 #pragma once
 
+#if defined(_WIN32)
+#include "fd_windows.hpp"
+#else
+
 #include "../../runtime/netpoll.hpp"
 
 #include <gopp/errors.hpp>
@@ -124,3 +128,5 @@ private:
 };
 
 }  // namespace gopp::poll
+
+#endif  // _WIN32
