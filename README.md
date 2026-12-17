@@ -226,8 +226,9 @@ operating system, `syscall`, `os`, `io/fs` and `path/filepath` with
 Windows' paths, files and errors, processes (`os/exec`, `os/signal`), and
 `net`, `net/http`, `crypto`, `compress`, `math/big` and `mime` (with
 zlib and OpenSSL built for MinGW), and `x/protobuf`, `x/grpc`, `x/zstd`,
-`x/lz4`, `x/xz` and `compress/bzip2` (with their codecs built for MinGW)
-pass their tests under wine; see
+`x/lz4`, `x/xz` and `compress/bzip2` (with their codecs built for MinGW),
+`archive/tar`, `archive/zip`, `x/term`, `x/pflag` and `x/cmd` pass their
+tests under wine; see
 [docs/windows-port.md](docs/windows-port.md). go++ is C++26 with static reflection (P2996),
 which GCC 16 implements (`-freflection`); Clang doesn't yet. Programs link
 libstdc++ statically.

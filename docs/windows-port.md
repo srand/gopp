@@ -4,8 +4,9 @@ Status: milestones 1 (runtime core and the pure packages), 2 (syscall,
 os, io/fs, path/filepath), 3 (processes: os/exec, os/signal), 4
 (networking: net, net/netip, net/textproto, net/http; crypto/*,
 compress/*, math/big, mime with zlib and OpenSSL for MinGW) and 5's first
-part (x/protobuf, x/grpc, and the codecs x/zstd, x/lz4, x/xz and
-compress/bzip2) on the `windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
+two parts (x/protobuf, x/grpc, and the codecs x/zstd, x/lz4, x/xz and
+compress/bzip2; archive/*, x/term, x/pflag and x/cmd) on the
+`windows-port` branch. Asked for on 2026-12-11, for Jolt's Windows client
 and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
@@ -451,9 +452,10 @@ The Go-resolver tests that are Unix-only in Go (`dnsclient_unix_test.go`'s
 `go_net_windows_test.cpp` checks `GetAddrInfoW` on `localhost`, the
 adapters' configuration and the lookup order.
 
-## x/protobuf, x/grpc and the codecs (milestone 5)
+## x/protobuf, x/grpc, the codecs, archive, x/term, x/pflag, x/cmd (milestone 5)
 
-What Jolt's Windows client and workers need first: protocol buffers and
+What Jolt's Windows client and workers need first, in two parts. The
+first: protocol buffers and
 gRPC for the scheduler's and the cache's protocols, and the codecs of
 artifacts. None of them has code of its own for Windows. x/protobuf and
 x/grpc are portable over net/http's HTTP/2 and crypto/tls, and the codecs
@@ -481,11 +483,41 @@ interop tests with the `zstd`, `lz4`, `xz` and `bzip2` tools skip where
 they aren't on PATH (under wine they aren't), as on Linux, and grpc-go's
 interop test skips unless `GOPP_GRPC_INTEROP` names its Go program.
 
+The second, the rest of what Jolt uses: archive/tar, archive/zip, x/term,
+and x/cmd with x/pflag.
+
+- `archive/tar`: as in Go, `FileInfoHeader` takes nothing more from a
+  Windows `FileInfo` (Go's `stat_unix.go`, the uid, gid, user and group
+  names, access and change times and device numbers, is Unix's), so the
+  `/etc/passwd` and `/etc/group` lookups are Linux's alone. archive/zip
+  has nothing of the operating system's.
+- `x/term` (`x/term/src/term_windows.cpp`), after x/term's
+  `term_windows.go`: `fd` is a console handle, as x/term's
+  `windows.Handle(fd)` (`int(os::Stdin.Fd())` and the like, not Unix's 0,
+  1 and 2), and `State` holds the console mode. `MakeRaw` clears echo,
+  line input and processed input and sets virtual terminal input;
+  `GetSize` is the console window's size (`GetConsoleScreenBufferInfo`);
+  `ReadPassword` reads a duplicate of the handle as an `os::File`, with
+  echo and line input off. `gopp.term` doesn't need x/sys on Windows.
+- `x/pflag` and `x/cmd` build unchanged. (cobra's mousetrap, the message
+  for a program started from Explorer, isn't ported on any platform.)
+
+The tests: Go's archive/tar and archive/zip tests, spf13's pflag and
+cobra tests, and x/term's `TestIsTerminalTempFile` and
+`TestMakeRawState`, with go++'s Windows tests of a pipe and of the
+console's input and screen buffer (`CONIN$`, `CONOUT$`), which skip where
+the process has no console: under wine, unless it runs on a terminal
+(`script -qec "wine gopp_tests.exe --gtest_filter='*XTerm*'" /dev/null`
+runs them, and they pass). `ReadPassword` isn't tested on Windows, as on
+Linux it reads a pseudo-terminal that the test writes to.
+
 ## Packages beyond the runtime (later milestones)
 
-- `archive/tar` (uid and gid names from `/etc/passwd`), `archive/zip`,
-  `database/sql`, and the x packages other than x/protobuf, x/grpc and
-  the codecs: not yet on the Windows build list.
+- `database/sql`, x/jose, x/oauth2, x/oidc, x/vfs and the drivers: not
+  yet on the Windows build list. Jolt doesn't use them.
+- `os.Root`.
+- Jolt's x/sys/unix and x/pty uses (Linux's): on Windows they would be
+  x/sys/windows and ConPTY.
 
 `time` is ported already: the local zone from `GetTimeZoneInformation`
 (Go's `zoneinfo_windows.go`; abbreviations are the capitals of Windows'
@@ -521,7 +553,10 @@ sockets; and five that Go skips on Windows or that are Linux-only:
 x/zstd, x/lz4, x/xz and compress/bzip2: 1977 tests from 127 suites, 1956
 passing and 21 skipped under wine (the sixteen above; the four codecs'
 interop tests with their command-line tools, which aren't on wine's
-PATH; and the interop test with grpc-go, without `GOPP_GRPC_INTEROP`). go++'s Linux tests (legacy build): 3113,
+PATH; and the interop test with grpc-go, without `GOPP_GRPC_INTEROP`). Its second part adds archive/tar, archive/zip, x/term, x/pflag and
+x/cmd: 2271 tests from 133 suites, 2247 passing and 24 skipped under
+wine (the twenty-one above, and x/term's three console tests, which wine
+runs only on a terminal). go++'s Linux tests (legacy build): 3113,
 3094 passing and 19 skipped, as before. Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
@@ -553,13 +588,14 @@ port of it isn't planned.
 | net/http/cgi | Builds | its tests run Unix programs and aren't built for Windows |
 | crypto/* (OpenSSL), math/big, crypto/tls | Done | OpenSSL 3.5.9 for MinGW (nixpkgs, static); roots from Windows' store |
 | compress/flate, compress/gzip, compress/zlib, hash/* | Done | zlib 1.3.2 for MinGW (nixpkgs, static) |
-| archive/* | Backend | archive/tar's user names |
+| archive/tar, archive/zip | Done | as in Go, `FileInfoHeader` takes no uid, gid or names from Windows |
 | compress/bzip2 | Done | libbz2 1.0.8 for MinGW (nixpkgs, static) |
 | mime, mime/multipart | Done | the registry's types |
 | database/sql | Backend | portable, builds once its tests' dependencies do |
 | testing/fstest, io/fs's walk | Done | portable |
 | x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
-| x/term | Backend | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does |
+| x/term | Done | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does; fd is a console handle |
+| x/pflag, x/cmd | Done | portable |
 | x/protobuf, x/grpc | Done | net/http's HTTP/2 and crypto/tls; protoc-gen-gopp is a host program, not built for Windows |
 | x/zstd, x/lz4, x/xz | Done | libzstd 1.5.7, liblz4 1.10.0 and liblzma 5.8.4 for MinGW (nixpkgs, static) |
-| x/jose, x/oauth2, x/oidc, x/pflag, x/cmd, x/vfs, drivers | Backend | their dependencies (net/http, os, SQLite and libpq for MinGW) |
+| x/jose, x/oauth2, x/oidc, x/vfs, drivers | Backend | their dependencies (net/http, os, SQLite and libpq for MinGW) |
