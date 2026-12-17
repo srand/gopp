@@ -11,7 +11,7 @@ toolchain mingw : gcc {
 # The Win32 libraries the runtime calls beyond kernel32: WaitOnAddress
 # (synchronization), the wait completion packets (ntdll) and
 # timeBeginPeriod (winmm).
-syslib win32 { libs = ["synchronization", "ntdll", "winmm"] }
+syslib win32 { libs = ["synchronization", "ntdll", "winmm", "ws2_32", "iphlpapi"] }
 
 # googletest for MinGW, built by nix/windows.nix.
 syslib gtest { libs = ["gtest_main", "gtest"] }
