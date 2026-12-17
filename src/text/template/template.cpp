@@ -2,10 +2,9 @@
 #include "goconv.hpp"
 #include "internal.hpp"
 
-#include <glob.h>
+#include <gopp/os.hpp>
+#include <gopp/path/filepath.hpp>
 
-#include <fstream>
-#include <sstream>
 
 namespace gopp::text::tmpl {
 
@@ -254,29 +253,18 @@ ptr<Template> Must(std::pair<ptr<Template>, gopp::error> r) {
 
 namespace {
 
-std::pair<std::string, gopp::error> readFile(std::string_view file) {
-    std::ifstream in{std::string(file), std::ios::binary};
-    if (!in) return {{}, errors::New("open " + string(file) + ": no such file or directory")};
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return {ss.str(), nullptr};
-}
-
-std::string baseName(std::string_view path) {
-    while (path.size() > 1 && path.back() == '/') path.remove_suffix(1);
-    auto slash = path.rfind('/');
-    return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
-}
-
 std::pair<ptr<Template>, gopp::error> parseFiles(ptr<Template> t, std::span<const string> filenames) {
     if (filenames.empty()) {
         // Not really a problem, but be consistent.
         return {nullptr, errors::New("template: no files named in call to ParseFiles")};
     }
     for (auto& filename : filenames) {
-        auto [s, err] = readFile(filename);
+        // Go's readFileOS: os.ReadFile, and the template's name is
+        // filepath.Base of the file's.
+        auto [b, err] = os::ReadFile(filename);
         if (err) return {nullptr, err};
-        std::string name = baseName(filename);
+        std::string s(asStringView(b));
+        std::string name = filepath::Base(filename).str();
         // First template becomes return value if not already defined, and
         // we use that one for subsequent New calls to associate all the
         // templates together. Also, if this file has the same name as t,
@@ -293,14 +281,8 @@ std::pair<ptr<Template>, gopp::error> parseFiles(ptr<Template> t, std::span<cons
 }
 
 std::pair<ptr<Template>, gopp::error> parseGlob(ptr<Template> t, std::string_view pattern) {
-    glob_t g{};
-    int rc = ::glob(std::string(pattern).c_str(), 0, nullptr, &g);
-    std::vector<string> names;
-    if (rc == 0) {
-        for (std::size_t i = 0; i < g.gl_pathc; i++) names.emplace_back(g.gl_pathv[i]);
-    }
-    globfree(&g);
-    if (rc != 0 && rc != GLOB_NOMATCH) return {nullptr, errors::New("syntax error in pattern")};
+    auto [names, err] = filepath::Glob(pattern);
+    if (err) return {nullptr, err};
     if (names.empty()) return {nullptr, errors::New("template: pattern matches no files: " + string(detail::quote(pattern)))};
     return parseFiles(std::move(t), names);
 }

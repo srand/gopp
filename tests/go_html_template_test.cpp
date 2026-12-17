@@ -3,6 +3,7 @@
 // TestParseFS and TestParseZipFS are left out (no io/fs), and so is
 // TestTemplateLookUp, which Go skips. The multi tests run with the part of
 // execTest.go's data they use.
+#include <gopp/os.hpp>
 #include <gopp/bytes.hpp>
 #include <gopp/chan.hpp>
 #include <gopp/encoding/json.hpp>
@@ -530,13 +531,8 @@ const std::string multiText2 = R"(
 // Go's testdata, written to a temporary directory.
 std::string testdata() {
     static std::string dir = [] {
-        char tmplDir[] = "/tmp/gopp_html_template_testXXXXXX";
-        std::string d = ::mkdtemp(tmplDir);
-        auto write = [&](const char* name, std::string_view text) {
-            std::FILE* f = std::fopen((d + "/" + name).c_str(), "w");
-            std::fwrite(text.data(), 1, text.size(), f);
-            std::fclose(f);
-        };
+        std::string d = os::MkdirTemp("", "gopp_html_template_test").first.str();
+        auto write = [&](const char* name, std::string_view text) { os::WriteFile(d + "/" + name, text, 0644); };
         write("file1.tmpl", "{{define \"x\"}}TEXT{{end}}\n{{define \"dotV\"}}{{.V}}{{end}}\n");
         write("file2.tmpl", "{{define \"dot\"}}{{.}}{{end}}\n{{define \"nested\"}}{{template \"dot\" .}}{{end}}\n");
         write("tmpl1.tmpl", "template1\n{{define \"x\"}}x{{end}}\n{{template \"y\"}}\n");
