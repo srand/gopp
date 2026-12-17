@@ -255,6 +255,11 @@ std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0in, std:
         if (gopp::error e = procAttrList.update(a.Attribute, const_cast<void*>(a.Value), a.Size)) return {0, 0, e};
     }
 
+    // A process in a JobObject is resumed by StartProcess, which keeps no
+    // handle of its thread: one that should stay suspended would stay so
+    // for good.
+    if (sys->JobObject && (sys->CreationFlags & CREATE_SUSPENDED)) return {0, 0, EINVAL_};
+
     auto [envBlock, envErr] = createEnvBlock(attr->Env);
     if (envErr) return {0, 0, envErr};
 
@@ -284,7 +289,7 @@ std::tuple<int, Handle, gopp::error> StartProcess(std::string_view argv0in, std:
         gopp::error e;
         if (!::AssignProcessToJobObject(h(sys->JobObject), pi.hProcess)) {
             e = lastErr();
-        } else if (!(sys->CreationFlags & CREATE_SUSPENDED) && ::ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+        } else if (::ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
             e = lastErr();
         }
         if (e) {

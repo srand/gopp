@@ -568,6 +568,11 @@ gopp::error DeleteAppContainerProfile(std::string_view name) {
         runtime::blockingCall b;
         hr = f(wp(n));
     }
+    // A profile that doesn't exist is already deleted.
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) {
+        return nullptr;
+    }
     return hresultErr(hr);
 }
 

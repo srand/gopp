@@ -906,8 +906,9 @@ gopp::error SetSecurityInfo(Handle handle, SE_OBJECT_TYPE objectType, SECURITY_I
 std::pair<ptr<SID>, gopp::error> CreateAppContainerProfile(std::string_view name, std::string_view displayName,
                                                            std::string_view description,
                                                            std::span<const SIDAndAttributes> capabilities);
-// go++: DeleteAppContainerProfile, with Windows's result as the error
-// (go++ doesn't add a check of its own for a profile that doesn't exist).
+// go++: DeleteAppContainerProfile, with Windows's result as the error,
+// except that deleting a profile that doesn't exist succeeds (Windows
+// reports it as ERROR_NOT_FOUND or a file or path not found).
 gopp::error DeleteAppContainerProfile(std::string_view name);
 // go++: DeriveAppContainerSidFromAppContainerName: the SID of the
 // AppContainer name (S-1-15-2-...), whether its profile exists or not.

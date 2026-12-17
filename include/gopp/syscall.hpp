@@ -448,9 +448,10 @@ struct SysProcAttr {
     // go++: a job object (x/sys/windows's CreateJobObject) the process
     // joins before it runs any code: StartProcess creates it suspended,
     // assigns it to the job (AssignProcessToJobObject), then resumes its
-    // first thread, unless CreationFlags has CREATE_SUSPENDED_ (the
-    // process then stays suspended, as in Go, which doesn't return the
-    // thread's handle either). If the process can't join the job, StartProcess
+    // first thread. With CreationFlags's CREATE_SUSPENDED_ too,
+    // StartProcess fails with EINVAL_: it returns no handle of the thread
+    // (as in Go), so the process could never be resumed. If the process
+    // can't join the job, StartProcess
     // terminates it and returns the error. Go has no such field: a Go
     // program assigns the process after it started, which races with the
     // process's own children, or uses PROC_THREAD_ATTRIBUTE_JOB_LIST

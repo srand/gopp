@@ -760,6 +760,15 @@ TEST(GoXSysWindows, StartProcessInJob) {
     auto cmd3 = helperCommand("xsys-whoami");
     cmd3->SysProcAttr = bad;
     EXPECT_TRUE(cmd3->Start());
+    // JobObject with CREATE_SUSPENDED_: refused, as the process could never
+    // be resumed.
+    syscall::SysProcAttr suspended;
+    suspended.JobObject = jo.h;
+    suspended.CreationFlags = windows::CREATE_SUSPENDED_;
+    auto cmd4 = helperCommand("xsys-whoami");
+    cmd4->SysProcAttr = suspended;
+    error startErr = cmd4->Start();
+    EXPECT_TRUE(errors::Is(startErr, syscall::EINVAL_)) << startErr;
 }
 
 // JOB_OBJECT_LIMIT_ACTIVE_PROCESS_: a process beyond the limit can't join.
@@ -913,6 +922,8 @@ struct appContainer {
 TEST(GoXSysWindows, AppContainerProfile) {
     appContainer ac("gopp.test.profile");
     if (ac.err && isWine()) GTEST_SKIP() << "wine has no AppContainer profiles: " << ac.err;
+    // Deleting a profile that doesn't exist succeeds.
+    EXPECT_FALSE(windows::DeleteAppContainerProfile(ac.name + ".none"));
     ASSERT_FALSE(ac.err) << ac.err;
     auto [derived, derr] = windows::DeriveAppContainerSidFromAppContainerName(ac.name);
     ASSERT_FALSE(derr) << derr;
