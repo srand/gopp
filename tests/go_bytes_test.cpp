@@ -1086,7 +1086,12 @@ TEST(GoBytes, RepeatCatchesOverflow) {
     EXPECT_DEATH((void)bytes::Repeat(as_bytes("-"), -1), "negative");
     EXPECT_DEATH((void)bytes::Repeat(as_bytes("--"), -102), "negative");
     EXPECT_DEATH((void)bytes::Repeat(as_bytes(std::string(255, '\0')), isize(~std::size_t(0) / 255 + 1)), "overflow");
+#if defined(_WIN32)
+    // googletest's simple regular expressions on Windows have no '|'.
+    EXPECT_DEATH((void)bytes::Repeat(as_bytes("-"), maxInt), "out of range");
+#else
     EXPECT_DEATH((void)bytes::Repeat(as_bytes("-"), maxInt), "out of range|overflow|bad_alloc|memory");
+#endif
 }
 
 TEST(GoBytes, Runes) {
