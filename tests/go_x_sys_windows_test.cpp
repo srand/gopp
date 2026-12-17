@@ -37,7 +37,8 @@ TEST(GoXSysWindows, LockFileExBetweenTwoHandles) {
     EXPECT_EQ(lock(*b, now | windows::LOCKFILE_EXCLUSIVE_LOCK_), windows::ERROR_LOCK_VIOLATION_);
     EXPECT_FALSE(unlock(*a));
     EXPECT_FALSE(unlock(*b));
-    EXPECT_EQ(unlock(*b), windows::ERROR_NOT_LOCKED_);
+    // Windows says ERROR_NOT_LOCKED_, wine 11 ERROR_LOCK_VIOLATION_.
+    EXPECT_TRUE(unlock(*b));
     // An exclusive lock excludes the other handle until it is released.
     EXPECT_FALSE(lock(*a, now | windows::LOCKFILE_EXCLUSIVE_LOCK_));
     EXPECT_EQ(lock(*b, now), windows::ERROR_LOCK_VIOLATION_);
