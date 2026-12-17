@@ -6,8 +6,11 @@ os, io/fs, path/filepath), 3 (processes: os/exec, os/signal), 4
 compress/*, math/big, mime with zlib and OpenSSL for MinGW) and 5 (the
 rest: x/protobuf, x/grpc, the codecs, archive/*, x/term, x/pflag, x/cmd,
 database/sql, the SQLite driver, x/jose, x/oauth2, x/oidc, x/vfs and
-os.Root) on the `windows-port` branch. Left out: the PostgreSQL driver
-(libpq), and x/sys and x/pty, which are Linux's. Asked for on
+os.Root) on the `windows-port` branch; then, on `windows-sandbox-apis`,
+x/sys/windows's job objects, SIDs, tokens, ACLs, AppContainers and
+registry for Jolt's Windows sandbox (see "x/sys/windows for Jolt's
+sandbox"). Left out: the PostgreSQL driver (libpq), x/sys/unix and
+x/pty, which are Linux's. Asked for on
 2026-12-11, for Jolt's Windows client and workers (Jolt's ADR-0001: Windows builds need GCC 16 targeting
 Windows; ADR-0003: the macOS and Windows backends live in go++).
 
@@ -585,6 +588,131 @@ resolve a relative link to `..`) and the root-relative case of
 `TestRootSymlinkRelativity` (wine's `CreateSymbolicLinkW` makes `\foo`
 absolute) return early.
 
+## x/sys/windows for Jolt's sandbox
+
+Jolt's Windows sandbox (its milestone 2; Jolt's ADR-0008, "Windows
+(partial)") runs each job's command with an AppContainer token in a job
+object. `<gopp/sys/windows.hpp>` (`gopp.sys`) has what it calls, after
+golang.org/x/sys v0.49.0's windows package (`security_windows.go`,
+`syscall_windows.go`, `types_windows.go`), in `x/sys/src/windows_windows.cpp`
+and `security_windows.cpp`:
+
+- Job objects: `CreateJobObject`, `AssignProcessToJobObject`,
+  `TerminateJobObject`, `QueryInformationJobObject`,
+  `SetInformationJobObject` with x/sys's `JOBOBJECT_BASIC_LIMIT_INFORMATION`,
+  `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` (KILL_ON_JOB_CLOSE, process and
+  job memory, the active process limit, the affinity) and
+  `JOBOBJECT_BASIC_UI_RESTRICTIONS`; go++'s additions:
+  `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION`,
+  `JOBOBJECT_CPU_RATE_CONTROL_INFORMATION`, `GROUP_AFFINITY` (for
+  `JobObjectGroupInformationEx`) and `IsProcessInJob`.
+- Processes and threads: `ResumeThread`, `SuspendThread`, `CloseHandle`,
+  `CurrentProcess`, `GetCurrentProcessId`, and syscall's process calls
+  under x/sys's names; the `PROC_THREAD_ATTRIBUTE_` values.
+- SIDs (`SID`, an object that owns its bytes, `ptr<SID>`): `StringToSid`,
+  `ConvertStringSidToSid`, `ConvertSidToStringSid`, `CreateWellKnownSid`
+  with the well-known types (ALL APPLICATION PACKAGES is
+  `WinBuiltinAnyPackageSid`, the integrity labels, the capabilities).
+- Access tokens (`Token`): `OpenProcessToken`, `GetCurrentProcessToken`,
+  `GetTokenInformation`, `SetTokenInformation`, `DuplicateTokenEx`, and the
+  methods `GetTokenUser`, `GetTokenGroups`, `IsElevated`, `IsMember`,
+  `IsRestricted`; go++'s additions: `CreateRestrictedToken`,
+  `Token::GetIntegrityLevel` / `SetIntegrityLevel`, `IsAppContainer` and
+  `GetAppContainerSid`.
+- ACLs and security descriptors (`ACL`, `SECURITY_DESCRIPTOR`, objects
+  that own their bytes): `ACLFromEntries` (SetEntriesInAcl) with
+  `EXPLICIT_ACCESS_` and `TRUSTEE_` (windows.h's macros `EXPLICIT_ACCESS`
+  and `TRUSTEE` give them the `_`) and the inheritance flags, `GetAce`,
+  `GetNamedSecurityInfo`, `SetNamedSecurityInfo` (protected and
+  unprotected DACLs), `GetSecurityInfo`, `SetSecurityInfo`,
+  `SecurityDescriptorFromString`, and the descriptor's `DACL`, `SACL`,
+  `Owner`, `Group`, `Control` and `String`.
+- AppContainers (go++'s: x/sys has none): `CreateAppContainerProfile`,
+  `DeleteAppContainerProfile`, `DeriveAppContainerSidFromAppContainerName`
+  (userenv.dll, loaded on first use; an HRESULT that wraps a Windows error
+  is that error, so an existing profile is `ERROR_ALREADY_EXISTS_`, which
+  `errors::Is` takes for `fs::ErrExist`), and `SECURITY_CAPABILITIES`,
+  whose `ProcThreadAttribute()` is the process attribute that starts a
+  process in the AppContainer.
+- Console events: `GenerateConsoleCtrlEvent` and the `CTRL_` events
+  (`CTRL_BREAK_EVENT_` to a process group started with
+  `CREATE_NEW_PROCESS_GROUP_`).
+- File identities: `GetFileInformationByHandle` (volume serial number and
+  file index, which `os::SameFile` compares; it already worked for
+  `Stat`, `Lstat` and `File.Stat` results, loading the index lazily as Go
+  does) and `GetFileInformationByHandleEx` with `FILE_ID_INFO`, the 128-bit
+  id that is unique on ReFS too.
+- The registry, `<gopp/sys/windows/registry.hpp>` (namespace
+  `gopp::registry`, `registry_windows.cpp`), after x/sys's
+  windows/registry: `OpenKey`, `CreateKey`, `DeleteKey`, `ExpandString`,
+  and `Key`'s `Close`, `ReadSubKeyNames`, `ReadValueNames`, `Stat`,
+  `GetValue`, `GetStringValue`, `GetStringsValue`, `GetIntegerValue`,
+  `GetBinaryValue`, the `Set*Value` calls and `DeleteValue`; constants with
+  a trailing `_` (`READ`, `DWORD`, ... are windows.h's names).
+  `OpenRemoteKey` and `GetMUIStringValue` aren't ported.
+
+`syscall::SysProcAttr` has two go++ fields that Go's lacks, which
+os/exec passes on:
+
+- `ProcThreadAttributes`: more attributes for the new process's attribute
+  list (UpdateProcThreadAttribute), after the handle list and the parent
+  process `StartProcess` sets itself, such as an AppContainer's
+  `SECURITY_CAPABILITIES`. (x/sys's `ProcThreadAttributeListContainer`
+  serves its own `CreateProcess`; go++ keeps one way to start processes.)
+- `JobObject`: a job the process joins before it runs any code:
+  `StartProcess` creates it suspended (`CREATE_SUSPENDED`), assigns it to
+  the job, then resumes its first thread, unless the caller asked for
+  `CREATE_SUSPENDED_`; if it can't join, the process is terminated and
+  the error returned. A Go program assigns the process after it started,
+  which races with the process's own children, or uses
+  `PROC_THREAD_ATTRIBUTE_JOB_LIST` (Windows 10 and later).
+
+Where the header's names collide with windows.h's macros
+(`CreateJobObject`, `GetNamedSecurityInfo`, `SetNamedSecurityInfo`,
+`ConvertStringSidToSid`, `ConvertSidToStringSid`, `GetDiskFreeSpaceEx`),
+it declares them under its own names whatever was included before
+(`push_macro`); a file that includes windows.h `#undef`s them to call
+them.
+
+The tests (`go_x_sys_windows_test.cpp`, `go_x_sys_windows_registry_test.cpp`,
+x/sys's `TestJobObjectInfo` and registry tests ported, with go++'s own):
+under wine 11, 18 of the 31 `GoXSysWindows*` tests (the four of
+milestone 1 among them) pass and 13 skip, each with what wine lacks; on
+Windows none should skip but `CtrlBreakThenTerminateJob` without a
+console. Wine:
+
+- checks no access against ACLs, restricted tokens, integrity levels or
+  AppContainers (`RestrictedTokenDeniesWrites` skips; the checks that the
+  AppContainer's process writes where its SID is granted and not elsewhere
+  are in `AppContainerProcess`);
+- keeps no file DACL but what its Unix mode bits say:
+  `SetNamedSecurityInfo` succeeds and `GetNamedSecurityInfo` reads back
+  SYSTEM, the user and Everyone (`NamedSecurityInfo` skips after the call);
+- has no AppContainers: `DeriveAppContainerSidFromAppContainerName`
+  isn't exported, `CreateAppContainerProfile` returns `E_NOTIMPL`
+  (`DeriveAppContainerSid`, `AppContainerProfile`, `AppContainerProcess`
+  skip);
+- has no capability SIDs in `CreateWellKnownSid`, doesn't change a token's
+  integrity level (SetTokenInformation succeeds, the level stays), and
+  doesn't implement `TokenRestrictedSids` (`IsRestricted` fails with
+  "Invalid function"; the tests don't check it under wine);
+- doesn't deliver `CTRL_BREAK_EVENT` to a process group, even on a
+  terminal (`GenerateConsoleCtrlEvent` succeeds; `CtrlBreakThenTerminateJob`
+  then checks that the job ends the process, and skips; without a console
+  it skips at once);
+- keeps no process memory and no active process limit of a job, doesn't
+  apply a job's affinity to its processes, and has no CPU rate control or
+  processor groups of jobs (`JobObjectInfo`, `JobObjectActiveProcessLimit`,
+  `JobObjectAffinity`, `JobObjectCpuRate`, `JobObjectGroupAffinity` skip);
+- passes the rest: SIDs, tokens and restricted tokens (a child started
+  with one), SDDL, KILL_ON_JOB_CLOSE (the job's process and its child
+  end), `TerminateJobObject`'s exit code, the process in its job from its
+  start, file identities and the registry.
+
+What only Windows can verify, then: AppContainers and their processes,
+the denials of ACLs and restricted tokens, file DACLs and their
+inheritance, integrity levels, and the job limits wine doesn't keep.
+
 ## Packages beyond the runtime (later milestones)
 
 - The PostgreSQL driver (drivers/postgres, over libpq): left out for now.
@@ -632,10 +760,13 @@ runs only on a terminal). Its third part, with os.Root, adds database/sql,
 the SQLite driver, x/jose, x/oauth2, x/oidc and x/vfs: 2747 tests from
 150 suites, 2702 passing and 45 skipped under wine (the twenty-four
 above; afero's `TestIOFS`, which afero skips on Windows; and os.Root's
-twenty under wine, see milestone 5). The test program, 550 MB with its
+twenty under wine, see milestone 5). With x/sys/windows's sandbox APIs
+and the registry (see "x/sys/windows for Jolt's sandbox"): 2778 tests from
+152 suites, 2720 passing and 58 skipped under wine (the forty-five above
+and x/sys/windows's thirteen). The test program, 550 MB with its
 debug information, needs more than 6 GB under wine for
 `GoOsExec.ConcurrentExec`, which runs two copies per CPU of it at once. go++'s Linux tests (legacy build): 3113,
-3094 passing and 19 skipped, as before. Backend: needs a Windows
+3094 passing and 19 skipped, as before (again so with the sandbox APIs). Backend: needs a Windows
 backend, to come. Go: Go itself leaves it out of Windows, or a Windows
 port of it isn't planned.
 
@@ -671,7 +802,8 @@ port of it isn't planned.
 | mime, mime/multipart | Done | the registry's types |
 | database/sql | Done | portable; times formatted with time.Time.String |
 | testing/fstest, io/fs's walk | Done | portable |
-| x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be x/sys/windows and ConPTY |
+| x/sys (unix), x/pty | Go | Linux-only, as golang.org/x/sys/unix and creack/pty's ptys are; Windows would be ConPTY for x/pty |
+| x/sys (windows), x/sys/windows/registry | Done (subset) | file locks, free space, memory and processors; job objects, SIDs, tokens, restricted tokens, ACLs, security descriptors, AppContainers, console events, file ids, the registry (see "x/sys/windows for Jolt's sandbox"); AppContainers and access checks untested under wine |
 | x/term | Done | console modes (GetConsoleMode/SetConsoleMode), as golang.org/x/term does; fd is a console handle |
 | x/pflag, x/cmd | Done | portable |
 | x/protobuf, x/grpc | Done | net/http's HTTP/2 and crypto/tls; protoc-gen-gopp is a host program, not built for Windows |
