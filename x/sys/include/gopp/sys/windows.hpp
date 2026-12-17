@@ -4,8 +4,8 @@
 // (GlobalMemoryStatusEx) and its processors (GetActiveProcessorCount);
 // for its sandbox, job objects, threads, SIDs, access tokens (restricted
 // ones too), ACLs and security descriptors, and AppContainers; console
-// control events and file identities. The registry is
-// <gopp/sys/windows/registry.hpp>.
+// control events and console modes, and file identities. The registry is
+// <gopp/sys/windows/registry.hpp>, services <gopp/sys/windows/svc.hpp>.
 //
 //     windows::Overlapped ol;
 //     err = windows::LockFileEx(windows::Handle(f->Fd()),
@@ -199,6 +199,36 @@ inline constexpr uint32 CTRL_SHUTDOWN_EVENT_ = 6;
 // CREATE_NEW_PROCESS_GROUP_) of this process's console; CTRL_C_EVENT_
 // can't be sent to a group, only CTRL_BREAK_EVENT_.
 gopp::error GenerateConsoleCtrlEvent(uint32 ctrlEvent, uint32 processGroupID);
+
+// windows.ENABLE_PROCESSED_INPUT and friends: a console input handle's
+// modes (GetConsoleMode, SetConsoleMode).
+inline constexpr uint32 ENABLE_PROCESSED_INPUT_ = 0x1;
+inline constexpr uint32 ENABLE_LINE_INPUT_ = 0x2;
+inline constexpr uint32 ENABLE_ECHO_INPUT_ = 0x4;
+inline constexpr uint32 ENABLE_WINDOW_INPUT_ = 0x8;
+inline constexpr uint32 ENABLE_MOUSE_INPUT_ = 0x10;
+inline constexpr uint32 ENABLE_INSERT_MODE_ = 0x20;
+inline constexpr uint32 ENABLE_QUICK_EDIT_MODE_ = 0x40;
+inline constexpr uint32 ENABLE_EXTENDED_FLAGS_ = 0x80;
+inline constexpr uint32 ENABLE_AUTO_POSITION_ = 0x100;
+inline constexpr uint32 ENABLE_VIRTUAL_TERMINAL_INPUT_ = 0x200;
+// windows.ENABLE_PROCESSED_OUTPUT and friends: a console screen buffer's
+// (output handle's) modes. ENABLE_VIRTUAL_TERMINAL_PROCESSING_ makes the
+// console interpret VT escape sequences (colours, cursor movement), on
+// Windows 10 1511 and later.
+inline constexpr uint32 ENABLE_PROCESSED_OUTPUT_ = 0x1;
+inline constexpr uint32 ENABLE_WRAP_AT_EOL_OUTPUT_ = 0x2;
+inline constexpr uint32 ENABLE_VIRTUAL_TERMINAL_PROCESSING_ = 0x4;
+inline constexpr uint32 DISABLE_NEWLINE_AUTO_RETURN_ = 0x8;
+inline constexpr uint32 ENABLE_LVB_GRID_WORLDWIDE_ = 0x10;
+// windows.GetConsoleMode: the modes of a console handle (input or screen
+// buffer). A handle that isn't a console's fails (ERROR_INVALID_HANDLE),
+// which is how x/term's IsTerminal tells a console.
+gopp::error GetConsoleMode(Handle console, uint32* mode);
+// windows.SetConsoleMode: sets the modes of a console handle. A mode the
+// console doesn't support (ENABLE_VIRTUAL_TERMINAL_PROCESSING_ before
+// Windows 10) fails with ERROR_INVALID_PARAMETER_ and changes nothing.
+gopp::error SetConsoleMode(Handle console, uint32 mode);
 
 // The attributes of a process's attribute list (UpdateProcThreadAttribute),
 // for syscall::SysProcAttr's ProcThreadAttributes. StartProcess sets

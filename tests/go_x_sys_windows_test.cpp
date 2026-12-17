@@ -27,6 +27,7 @@
 #include <gopp/path/filepath.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/sys/windows.hpp>
+#include <gopp/sys/windows/svc.hpp>
 #include <gopp/time.hpp>
 
 #include <gtest/gtest.h>
@@ -913,6 +914,68 @@ TEST(GoXSysWindows, CtrlBreakThenTerminateJob) {
     EXPECT_EQ(p.cmd->ProcessState->ExitCode(), 1);
     if (!got && isWine()) GTEST_SKIP() << "wine didn't deliver CTRL_BREAK_EVENT to the process group in 10 s";
     EXPECT_EQ(got.value_or("(nothing)"), "interrupt=interrupt");
+}
+
+// A console's modes: GetConsoleMode fails on what isn't a console (how
+// x/term tells one), and SetConsoleMode changes them, virtual terminal
+// processing on a screen buffer and echo alone on an input handle, which
+// GetConsoleMode reads back.
+TEST(GoXSysWindows, ConsoleMode) {
+    auto [r, w, perr] = os::Pipe();
+    ASSERT_FALSE(perr) << perr;
+    uint32 mode = 0;
+    EXPECT_TRUE(windows::GetConsoleMode(windows::Handle(w->Fd()), &mode)) << "a pipe isn't a console";
+    r->Close();
+    w->Close();
+
+    auto [out, oerr] = os::OpenFile("CONOUT$", os::O_RDWR_, 0);
+    if (oerr) GTEST_SKIP() << "no console: CONOUT$ can't be opened: " << oerr;
+    uint32 saved = 0;
+    ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(out->Fd()), &saved));
+    error verr = windows::SetConsoleMode(windows::Handle(out->Fd()), saved | windows::ENABLE_VIRTUAL_TERMINAL_PROCESSING_);
+    if (verr) {
+        EXPECT_TRUE(errors::Is(verr, windows::ERROR_INVALID_PARAMETER_)) << verr;
+    } else {
+        uint32 now = 0;
+        ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(out->Fd()), &now));
+        EXPECT_TRUE(now & windows::ENABLE_VIRTUAL_TERMINAL_PROCESSING_) << now;
+    }
+    ASSERT_FALSE(windows::SetConsoleMode(windows::Handle(out->Fd()), saved));
+    uint32 back = 0;
+    ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(out->Fd()), &back));
+    EXPECT_EQ(back, saved);
+    out->Close();
+
+    auto [in, ierr] = os::OpenFile("CONIN$", os::O_RDWR_, 0);
+    if (ierr) GTEST_SKIP() << "CONIN$ can't be opened: " << ierr;
+    ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(in->Fd()), &saved));
+    ASSERT_FALSE(windows::SetConsoleMode(windows::Handle(in->Fd()), saved & ~windows::ENABLE_ECHO_INPUT_));
+    ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(in->Fd()), &back));
+    EXPECT_FALSE(back & windows::ENABLE_ECHO_INPUT_) << back;
+    EXPECT_EQ(back & windows::ENABLE_LINE_INPUT_, saved & windows::ENABLE_LINE_INPUT_) << "line input stays as it was";
+    ASSERT_FALSE(windows::SetConsoleMode(windows::Handle(in->Fd()), saved));
+    ASSERT_FALSE(windows::GetConsoleMode(windows::Handle(in->Fd()), &back));
+    EXPECT_EQ(back, saved);
+    in->Close();
+}
+
+// svc: the test program isn't a service (its parent isn't services.exe),
+// and connecting it to the SCM fails as StartServiceCtrlDispatcher does
+// for a process that the SCM didn't start
+// (ERROR_FAILED_SERVICE_CONTROLLER_CONNECT); Stopped then does nothing.
+// Running as a service is tested in Jolt (tests/cli/service_test.cpp),
+// with sc.exe, which needs an administrator.
+TEST(GoXSysWindows, SvcOutsideAService) {
+    auto [is, err] = svc::IsWindowsService();
+    ASSERT_FALSE(err) << err;
+    EXPECT_FALSE(is);
+    error serr = svc::Start();
+    ASSERT_TRUE(serr);
+    auto* en = errors::As<syscall::Errno>(serr);
+    ASSERT_TRUE(en) << serr;
+    EXPECT_EQ(en->Code, 1063) << serr;  // ERROR_FAILED_SERVICE_CONTROLLER_CONNECT
+    svc::Stopped(0);
+    EXPECT_TRUE(svc::Start()) << "once per process";
 }
 
 // AppContainer SIDs are derived from the name, profile or not.

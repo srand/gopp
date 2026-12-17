@@ -177,6 +177,15 @@ gopp::error GenerateConsoleCtrlEvent(uint32 ctrlEvent, uint32 processGroupID) {
     return ::GenerateConsoleCtrlEvent(ctrlEvent, processGroupID) ? nullptr : lastErr();
 }
 
+gopp::error GetConsoleMode(Handle console, uint32* mode) {
+    DWORD m = 0;
+    if (!::GetConsoleMode(h(console), &m)) return lastErr();
+    if (mode) *mode = m;
+    return nullptr;
+}
+
+gopp::error SetConsoleMode(Handle console, uint32 mode) { return ::SetConsoleMode(h(console), mode) ? nullptr : lastErr(); }
+
 gopp::error GetFileInformationByHandleEx(Handle handle, uint32 cls, void* outBuffer, uint32 outBufferLen) {
     BOOL ok;
     {

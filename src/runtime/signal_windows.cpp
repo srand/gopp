@@ -203,6 +203,11 @@ void signalIgnore(uint32_t s) noexcept {
     sig.lock.unlock();
 }
 
+bool QueueSignal(uint32 s) noexcept {
+    initsig();
+    return sigsend(s);
+}
+
 bool signalIgnored(uint32_t s) noexcept { return s < nsig && test(sig.ignored, s); }
 
 uint32_t signalRecv() noexcept {

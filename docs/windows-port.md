@@ -644,6 +644,21 @@ and `security_windows.cpp`:
 - Console events: `GenerateConsoleCtrlEvent` and the `CTRL_` events
   (`CTRL_BREAK_EVENT_` to a process group started with
   `CREATE_NEW_PROCESS_GROUP_`).
+- Console modes: `GetConsoleMode` and `SetConsoleMode`, with the input
+  modes (`ENABLE_ECHO_INPUT_`, `ENABLE_LINE_INPUT_`, ...) and the output
+  modes (`ENABLE_VIRTUAL_TERMINAL_PROCESSING_`, ...), for a console's VT
+  sequences and reading without echo while keeping line input, which
+  x/term changes only together (`MakeRaw`, `ReadPassword`).
+- Services, `<gopp/sys/windows/svc.hpp>` (namespace `gopp::svc`,
+  `svc_windows.cpp`), after x/sys's windows/svc: `IsWindowsService` (the
+  parent is `services.exe`, session 0, as Go checks), and in place of Go's
+  `Run` and its `Handler`, `Start`, which runs the SCM's dispatcher
+  (`StartServiceCtrlDispatcherW`) on a thread of its own and reports the
+  own-process service running, and `Stopped`, which reports it stopped
+  with the program's exit code. A stop or shutdown request is reported as
+  stop pending and reaches the program as SIGTERM through os/signal, as a
+  console's `CTRL_CLOSE_EVENT` does: `runtime::QueueSignal`, which queues
+  a signal from a thread of the OS's (`signal_windows.cpp`).
 - File identities: `GetFileInformationByHandle` (volume serial number and
   file index, which `os::SameFile` compares; it already worked for
   `Stat`, `Lstat` and `File.Stat` results, loading the index lazily as Go

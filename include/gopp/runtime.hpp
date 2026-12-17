@@ -57,6 +57,15 @@ public:
     blockingCall& operator=(const blockingCall&) = delete;
 };
 
+#if defined(_WIN32)
+// go++ (Windows): queues signal sig (Go's numbers: syscall::SIGTERM_ is 15)
+// for os/signal from a thread of the OS's, as the console control handler
+// does for its events: a Windows service's control handler
+// (<gopp/sys/windows/svc.hpp>) sends a stop as SIGTERM. Whether Notify
+// asked for it; if not, nothing happens.
+bool QueueSignal(uint32 sig) noexcept;
+#endif
+
 // Run f as a blocking call.
 template <typename F>
 decltype(auto) blocking(F&& f) {
