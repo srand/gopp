@@ -16,9 +16,13 @@
 
 #include <gtest/gtest.h>
 
+#if defined(_WIN32)
+#include "runtime/windows.hpp"
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -131,15 +135,48 @@ inline bool isErrno(const error& err, int code) {
     auto* e = errnoOf(err);
     return e && e->Code == code;
 }
+// Whether err is the Errno code is (syscall::ENOTDIR_ and the like, which
+// are Windows' codes or Go's invented ones there).
+inline bool isErrno(const error& err, const error& code) {
+    auto* c = errnoOf(code);
+    return c && isErrno(err, c->Code);
+}
 
 // The files of Go's "dot" test directory.
 inline const std::vector<std::string> dot = {
     "dir_unix.go", "env.go", "error.go", "file.go", "os_test.go", "types.go", "stat_darwin.go", "stat_linux.go",
 };
 
+#if defined(_WIN32)
+inline const std::string sfdir = std::string(os::Getenv("SystemRoot").view()) + "\\system32\\drivers\\etc";
+inline const std::vector<std::string> sysdirFiles = {"networks", "protocol", "services"};
+inline const std::string sfname = "networks";
+
+// Whether the test runs under wine, whose ntdll exports wine_get_version:
+// the few checks that depend on what wine doesn't emulate skip there.
+inline bool isWine() {
+    HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+    return ntdll && ::GetProcAddress(ntdll, "wine_get_version");
+}
+
+// Whether the volume of dir supports object ids: without them, as on
+// wine's volumes, os's directory entries carry no file ids and SameFile
+// can't tell them apart (Go's dir_windows.go reads them the same way).
+inline bool volumeHasFileIds(std::string_view dir) {
+    std::wstring w(dir.begin(), dir.end());
+    HANDLE h = ::CreateFileW(w.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD flags = 0;
+    BOOL ok = ::GetVolumeInformationByHandleW(h, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0);
+    ::CloseHandle(h);
+    return ok && (flags & FILE_SUPPORTS_OBJECT_IDS);
+}
+#else
 inline const std::string sfdir = "/etc";
 inline const std::vector<std::string> sysdirFiles = {"group", "hosts", "passwd"};
 inline const std::string sfname = "group";
+#endif
 
 inline int64 fileSize(std::string_view name) {
     auto [file, err] = os::Open(name);

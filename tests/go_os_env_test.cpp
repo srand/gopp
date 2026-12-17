@@ -128,6 +128,14 @@ TEST(GoOs, EnvironConsistency) {
 TEST(GoOs, SetenvInvalid) {
     for (std::string_view key : {std::string_view(""), std::string_view("A=B"), std::string_view("A\0B", 3)}) {
         error err = os::Setenv(key, "x");
+#if defined(_WIN32)
+        // Go's syscall.Setenv on Windows checks only for NULs: the others
+        // are SetEnvironmentVariableW's errors.
+        if (key.find('\0') == std::string_view::npos) {
+            EXPECT_TRUE(err) << "Setenv(" << key << ")";
+            continue;
+        }
+#endif
         EXPECT_TRUE(errors::Is(err, syscall::EINVAL_)) << "Setenv(" << key << "): " << err;
     }
     EXPECT_TRUE(errors::Is(os::Setenv("GO_TEST_NUL", std::string_view("a\0b", 3)), syscall::EINVAL_));

@@ -1,6 +1,11 @@
 // Ported from Go 1.27.3's os tests: read_test.go, path_test.go,
 // tempfile_test.go, removeall_test.go and getwd_unix_test.go, with Go's
-// test names. See go_os_test.cpp.
+// test names. See go_os_test.cpp. On Windows, the tests of Unix
+// permissions and file descriptors (ReadDirFD, the chmod cases of
+// RemoveAll, RemoveAllButReadOnlyAndPathError,
+// RemoveAllSymlinkRemovalFailure), RemoveAllLongPath (Go's is Unix-only)
+// and getwd_unix_test.go are left out: go_os_windows_test.cpp has Go's
+// Windows versions.
 #include "go_os_test_util.hpp"
 
 #include <cstdlib>
@@ -76,7 +81,7 @@ TEST(GoOs, WriteFile) {
 }
 
 TEST(GoOs, ReadOnlyWriteFile) {
-    if (::getuid() == 0) GTEST_SKIP() << "Root can write to read-only files anyway, so skip the read-only test.";
+    if (os::Getuid() == 0) GTEST_SKIP() << "Root can write to read-only files anyway, so skip the read-only test.";
     TempDir tmp;
     std::string filename = join(tmp, "blurp.txt");
     ASSERT_FALSE(os::WriteFile(filename, "shmorp", 0444));
@@ -92,7 +97,7 @@ TEST(GoOs, ReadDir) {
     std::string filename = join(tmp, "foo");
     touch(filename);
     auto [list, ferr] = os::ReadDir(filename);
-    ASSERT_TRUE(list.empty() && isErrno(errors::Unwrap(ferr), ENOTDIR))
+    ASSERT_TRUE(list.empty() && isErrno(errors::Unwrap(ferr), syscall::ENOTDIR_))
         << "ReadDir " << filename << ": (nil, ENOTDIR) expected, got " << ferr;
 
     // Go reads its source directory, with read_test.go and exec/.
@@ -114,11 +119,13 @@ TEST(GoOs, ReadDir) {
     EXPECT_EQ(dlist[2]->Name(), "read_test.go");
 }
 
+#if !defined(_WIN32)  // /dev/fd is Linux's
 TEST(GoOs, ReadDirFD) {
     if (auto [_, err] = os::Stat("/dev/fd"); err) GTEST_SKIP() << err;
     auto [_, err] = os::ReadDir("/dev/fd");
     ASSERT_FALSE(err) << err;
 }
+#endif
 
 // path_test.go
 
@@ -194,7 +201,7 @@ TEST(GoOs, CreateTempPattern) {
             continue;
         }
         std::string name = str(f->Name());
-        std::string base = name.substr(name.rfind('/') + 1);
+        std::string base = name.substr(name.find_last_of(os::IsPathSeparator('\\') ? "\\/" : "/") + 1);
         f->Close();
         os::Remove(name);
         EXPECT_TRUE(base.starts_with(test.prefix) && base.ends_with(test.suffix))
@@ -249,7 +256,7 @@ TEST(GoOs, MkdirTemp) {
         {"*xyz", "", "xyz"},
     };
     std::string dir = str(os::TempDir());
-    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    while (dir.size() > 1 && os::IsPathSeparator(dir.back())) dir.pop_back();
     for (auto& tt : tests) {
         SCOPED_TRACE(tt.pattern);
         auto [n, merr] = os::MkdirTemp(dir, tt.pattern);
@@ -257,7 +264,7 @@ TEST(GoOs, MkdirTemp) {
         std::string s = str(n);
         os::Remove(s);
         // ^dir/prefix[0-9]+suffix$
-        std::string wantPrefix = dir + "/" + tt.wantPrefix;
+        std::string wantPrefix = dir + std::string(1, os::PathSeparator) + tt.wantPrefix;
         ASSERT_TRUE(s.starts_with(wantPrefix) && s.ends_with(tt.wantSuffix)) << "MkdirTemp created bad name " << s;
         std::string digits = s.substr(wantPrefix.size(), s.size() - wantPrefix.size() - tt.wantSuffix.size());
         EXPECT_TRUE(!digits.empty() && digits.find_first_not_of("0123456789") == std::string::npos)
@@ -322,7 +329,8 @@ TEST(GoOs, RemoveAll) {
 
     // Chmod is not supported under Windows or wasip1 and test fails as
     // root.
-    if (::getuid() != 0) {
+#if !defined(_WIN32)
+    if (os::Getuid() != 0) {
         // Make directory with file and subdirectory and trigger error.
         ASSERT_FALSE(os::MkdirAll(dpath, 0777));
         for (auto& s : {fpath, dpath + "/file1", path + "/zzz"}) touch(s);
@@ -338,6 +346,7 @@ TEST(GoOs, RemoveAll) {
             ASSERT_TRUE(os::Lstat(s).second) << "Lstat " << s << " succeeded after partial RemoveAll";
         }
     }
+#endif
     ASSERT_FALSE(os::RemoveAll(path)) << "RemoveAll " << path << " after partial RemoveAll";
     ASSERT_TRUE(os::Lstat(path).second) << "Lstat " << path << " succeeded after RemoveAll (final)";
 }
@@ -352,6 +361,7 @@ TEST(GoOs, RemoveAllLarge) {
     ASSERT_TRUE(os::Lstat(path).second) << "Lstat " << path << " succeeded after RemoveAll";
 }
 
+#if !defined(_WIN32)  // Go skips it on Windows
 TEST(GoOs, RemoveAllLongPath) {
     TempDir tmp;
     std::string startPath = join(tmp, "start");
@@ -369,6 +379,7 @@ TEST(GoOs, RemoveAllLongPath) {
         EXPECT_FALSE(os::RemoveAll(startPath)) << "RemoveAll could not remove long file path";
     }
 }
+#endif
 
 TEST(GoOs, RemoveAllDot) {
     InTempDir tmp;
@@ -396,8 +407,9 @@ TEST(GoOs, RemoveReadOnlyDir) {
 }
 
 // Issue #29983.
+#if !defined(_WIN32)  // Go skips it on Windows: read-only directories don't stop removals there (testRequiresPermissions)
 TEST(GoOs, RemoveAllButReadOnlyAndPathError) {
-    if (::getuid() == 0) GTEST_SKIP() << "skipping test: running as root (which ignores file permissions)";
+    if (os::Getuid() == 0) GTEST_SKIP() << "skipping test: running as root (which ignores file permissions)";
     TempDir tmp;
     std::string tempDir = tmp.path();
     std::vector<std::string> dirs = {"a", "a/x", "a/x/1", "b", "b/y", "b/y/2", "c", "c/z", "c/z/3"};
@@ -435,9 +447,10 @@ TEST(GoOs, RemoveAllButReadOnlyAndPathError) {
         }
     }
 }
+#endif
 
 TEST(GoOs, RemoveUnreadableDir) {
-    if (::getuid() == 0) GTEST_SKIP() << "skipping test when running as root";
+    if (os::Getuid() == 0) GTEST_SKIP() << "skipping test when running as root";
     TempDir tmp;
     std::string target = tmp.path() + "/d0/d1/d2";
     ASSERT_FALSE(os::MkdirAll(target, 0755));
@@ -458,11 +471,16 @@ TEST(GoOs, RemoveAllWithMoreErrorThanReqSize) {
     error err = os::RemoveAll(path);
     os::Chmod(path, 0755);
 
-    if (::getuid() == 0) {
+    if (os::Getuid() == 0) {
         // On many platforms, root can remove files from read-only
         // directories.
         return;
     }
+#if defined(_WIN32)
+    // Marking a directory as read-only in Windows doesn't prevent
+    // RemoveAll from creating or removing files within it.
+    return;
+#endif
     ASSERT_TRUE(err) << "RemoveAll(<read-only directory>) = nil; want error";
 
     auto [dir, oerr] = os::Open(path);
@@ -481,8 +499,9 @@ TEST(GoOs, RemoveAllTrailingSlash) {
     EXPECT_TRUE(os::IsNotExist(os::Stat(path).second)) << "after RemoveAll(" << path << "/), directory still exists";
 }
 
+#if !defined(_WIN32)  // Go skips it on Windows
 TEST(GoOs, RemoveAllSymlinkRemovalFailure) {
-    if (::getuid() == 0) GTEST_SKIP() << "skipping test: running as root (which ignores file permissions)";
+    if (os::Getuid() == 0) GTEST_SKIP() << "skipping test: running as root (which ignores file permissions)";
     TempDir tmp;
     std::string dir = makefs(tmp, {"parent/", "parent/link => target"});
     // Prevent the symlink from being removed.
@@ -492,6 +511,9 @@ TEST(GoOs, RemoveAllSymlinkRemovalFailure) {
     ASSERT_TRUE(errors::Is(err, os::ErrPermission)) << "RemoveAll = " << err << "; want ErrPermission";
     (void)err.Error();
 }
+#endif
+
+#if !defined(_WIN32)  // Linux's: $PWD, umask and Unix paths (go_os_windows_test.cpp has Windows' TestSplitPath)
 
 // getwd_unix_test.go
 
@@ -574,3 +596,5 @@ TEST(GoOs, MkdirStickyUmask) {
     EXPECT_EQ(uint32(fi->Mode()), uint32(want)) << "Mkdir(_, ModeSticky|0755) created dir with mode " << fi->Mode()
                                                 << "; want " << want;
 }
+
+#endif  // !_WIN32

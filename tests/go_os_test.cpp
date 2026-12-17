@@ -6,9 +6,15 @@
 // CopyFS, Hostname, the User*Dir functions, SyscallConn), of Go internals
 // (the stat and testlog hooks, allocations, finalizers, nil *File
 // methods: a ptr<File> can't be nil and called), and of other systems.
+// On Windows, the tests Go skips there are left out too (TestPipeThreads,
+// TestRemoveAllRace), with ReadFileProc (/proc is Linux's); FileReadDir
+// skips SameFile on volumes without object ids (wine's), where directory
+// entries carry no file ids.
 // Go's "." directory, its own source directory, is a temporary directory
 // with the same file names.
 #include "go_os_test_util.hpp"
+
+#include <gopp/path/filepath.hpp>
 
 using namespace os_test;
 
@@ -152,6 +158,9 @@ void testReadDir(std::string_view dir, const std::vector<std::string>& contents)
                 ADD_FAILURE() << m << ": Info: " << ierr;
                 continue;
             }
+#if defined(_WIN32)
+            if (!volumeHasFileIds(dir)) continue;
+#endif
             EXPECT_TRUE(os::SameFile(info, lstat)) << m << ": Info: SameFile(info, lstat) = false";
         }
     }
@@ -187,7 +196,11 @@ TEST(GoOs, FileReadDir) {
 // Check that reading a directory one entry at a time gives the same result
 // as reading it all at once.
 TEST(GoOs, ReaddirnamesOneAtATime) {
+#if defined(_WIN32)
+    std::string dir = str(os::Getenv("SystemRoot")) + "\\system32";
+#else
     std::string dir = "/usr/bin";
+#endif
     auto [file, err] = os::Open(dir);
     ASSERT_FALSE(err) << "open " << dir << " failed: " << err;
     auto [all, err1] = file->Readdirnames(-1);
@@ -490,6 +503,7 @@ void mkdirTree(const std::string& root, int level, int max) {
 
 // Test that simultaneous RemoveAll do not report an error.
 // As long as it gets removed, we should be happy.
+#if !defined(_WIN32)  // Go skips it on Windows: a directory another has open can't be removed
 TEST(GoOs, RemoveAllRace) {
     TempDir tmp;
     std::string root = tmp.path();
@@ -508,8 +522,10 @@ TEST(GoOs, RemoveAllRace) {
     hold.close();  // let workers race to remove root
     wg.Wait();
 }
+#endif
 
 // Test that reading from a pipe doesn't use up a thread.
+#if !defined(_WIN32)  // Go skips it on Windows (issue 19098)
 TEST(GoOs, PipeThreads) {
     constexpr int threads = 100;
     std::vector<ptr<File>> r(threads), w(threads);
@@ -542,6 +558,7 @@ TEST(GoOs, PipeThreads) {
         cdone.recv();
     }
 }
+#endif
 
 namespace {
 
@@ -619,6 +636,7 @@ TEST(GoOs, OpenFileKeepsPermissions) {
     }
 }
 
+#if !defined(_WIN32)  // /proc is Linux's
 TEST(GoOs, ReadFileProc) {
     // Linux files in /proc report 0 size, but then if ReadFile reads just
     // a single byte at offset 0, the read at offset 1 returns EOF instead
@@ -628,6 +646,7 @@ TEST(GoOs, ReadFileProc) {
     std::string data = readFile(name);
     ASSERT_TRUE(!data.empty() && data.back() == '\n') << "read " << name << ": not newline-terminated: " << data;
 }
+#endif
 
 TEST(GoOs, FileIOCloseRace) {
     TempDir tmp;
@@ -657,7 +676,17 @@ TEST(GoOs, PipeIOCloseRace) {
         for (;;) {
             auto [n, werr] = w->Write(b("hi"));
             if (werr) {
-                if (!errors::Is(werr, os::ErrClosed) && !strings::Contains(werr.Error(), "broken pipe")) {
+                // Go looks at the error strings, as the expected errors
+                // are OS-specific; wine's messages for Windows' two
+                // aren't Windows', so their codes stand for them.
+                bool expected = errors::Is(werr, os::ErrClosed) || strings::Contains(werr.Error(), "broken pipe") ||
+                                strings::Contains(werr.Error(), "pipe is being closed") ||
+                                strings::Contains(werr.Error(), "hungup channel");
+#if defined(_WIN32)
+                expected = expected || errors::Is(werr, syscall::errnoError(109)) ||  // ERROR_BROKEN_PIPE
+                           errors::Is(werr, syscall::errnoError(232));                // ERROR_NO_DATA
+#endif
+                if (!expected) {
                     ADD_FAILURE() << werr;
                 }
                 break;
@@ -720,14 +749,14 @@ TEST(GoOs, RandomLen) {
         TempDir tmp;
         auto [dir, err] = os::MkdirTemp(tmp, "*");
         ASSERT_FALSE(err) << err;
-        std::string base = str(dir).substr(str(dir).rfind('/') + 1);
+        std::string base = str(filepath::Base(str(dir)));
         EXPECT_LE(base.size(), 10u) << "MkdirTemp returned " << base;
     }
     for (int i = 0; i < 5; i++) {
         TempDir tmp;
         auto [f, err] = os::CreateTemp(tmp, "*");
         ASSERT_FALSE(err) << err;
-        std::string base = str(f->Name()).substr(str(f->Name()).rfind('/') + 1);
+        std::string base = str(filepath::Base(str(f->Name())));
         f->Close();
         EXPECT_LE(base.size(), 10u) << "CreateTemp returned " << base;
     }

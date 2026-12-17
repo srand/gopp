@@ -6,12 +6,17 @@
 //
 // Adapted: Go's testdata/dirfs (files a, b and dir/x) is made in a
 // temporary directory; the Windows cases (NUL, backslashes) stay, as names
-// that must fail.
+// that must fail. On Windows: RootDirFS waits for os.Root's port,
+// DirFSPathsValid is skipped as Go skips it (':' and '\\' can't be in a
+// name), DirFSReadFileProc needs Linux's /proc, and the symlink walks
+// (DirFSWalkDir, CopyFSWithSymlinks) skip under wine, whose directory
+// entries have no reparse tags.
 #include "go_os_test_util.hpp"
 
 #include <gopp/fmt.hpp>
 #include <gopp/io/fs.hpp>
 #include <gopp/path.hpp>
+#include <gopp/path/filepath.hpp>
 #include <gopp/testing/fstest.hpp>
 
 #include <map>
@@ -70,6 +75,7 @@ TEST(GoOsDirFS, DirFS) {
     testDirFS(os::DirFS(td.dir), td.tmp.path());
 }
 
+#if !defined(_WIN32)  // os.Root isn't ported to Windows yet
 TEST(GoOsDirFS, RootDirFS) {
     dirfsData td;
     auto [r, err] = os::OpenRoot(td.dir);
@@ -77,12 +83,23 @@ TEST(GoOsDirFS, RootDirFS) {
     testDirFS(r->FS(), td.tmp.path());
     r->Close();
 }
+#endif
 
 TEST(GoOsDirFS, DirFSRootDir) {
     dirfsData td;
     // Test that Open can open a path starting at /.
+#if defined(_WIN32)
+    // "/" is the root of the current drive: the temporary directory's.
+    Chdir cd(td.tmp.path());
+#endif
     auto d = os::DirFS("/");
-    auto [f, err] = d->Open(td.dir.substr(1) + "/a");
+#if defined(_WIN32)
+    // Without the volume name (C:), with slashes.
+    std::string rel = str(filepath::ToSlash(td.dir.substr(filepath::VolumeName(td.dir).size()))).substr(1);
+#else
+    std::string rel = td.dir.substr(1);
+#endif
+    auto [f, err] = d->Open(rel + "/a");
     ASSERT_FALSE(err) << err;
     f->Close();
 }
@@ -100,6 +117,7 @@ TEST(GoOsDirFS, DirFSEmptyDir) {
     }
 }
 
+#if !defined(_WIN32)  // Go skips it on Windows: ':' and '\\' can't be in a name
 TEST(GoOsDirFS, DirFSPathsValid) {
     TempDir d;
     ASSERT_FALSE(os::WriteFile(join(d, "control.txt"), "Hello, world!", 0644));
@@ -112,7 +130,9 @@ TEST(GoOsDirFS, DirFSPathsValid) {
     });
     ASSERT_FALSE(err) << err;
 }
+#endif
 
+#if !defined(_WIN32)  // /proc is Linux's
 TEST(GoOsDirFS, DirFSReadFileProc) {
     auto fsys = os::DirFS("/");
     std::string name = "proc/sys/fs/pipe-max-size";
@@ -122,28 +142,30 @@ TEST(GoOsDirFS, DirFSReadFileProc) {
     ASSERT_TRUE(data.size() > 0 && data[data.size() - 1] == '\n')
         << "read " << name << ": not newline-terminated: " << asStringView(data);
 }
+#endif
 
 TEST(GoOsDirFS, DirFSReadLink) {
     TempDir root;
     std::string subdir = join(root, "dir");
     ASSERT_FALSE(os::Mkdir(subdir, 0777));
+    auto fj = [](std::initializer_list<std::string_view> elem) { return str(filepath::Join(elem)); };
     std::map<std::string, std::string> links = {
-        {join(root, "parent-link"), "../foo"},
-        {join(root, "sneaky-parent-link"), "dir/../../foo"},
+        {join(root, "parent-link"), fj({"..", "foo"})},
+        {join(root, "sneaky-parent-link"), fj({"dir", "..", "..", "foo"})},
         {join(root, "abs-link"), join(root, "foo")},
         {join(root, "rel-link"), "foo"},
-        {join(root, "rel-sub-link"), "dir/foo"},
-        {join(subdir, "parent-link"), "../foo"},
+        {join(root, "rel-sub-link"), fj({"dir", "foo"})},
+        {join(subdir, "parent-link"), fj({"..", "foo"})},
     };
     for (auto& [newname, oldname] : links) ASSERT_FALSE(os::Symlink(oldname, newname));
 
     auto fsys = os::DirFS(root.path());
     std::map<std::string, std::string> want = {
         {"rel-link", "foo"},
-        {"rel-sub-link", "dir/foo"},
-        {"dir/parent-link", "../foo"},
-        {"parent-link", "../foo"},
-        {"sneaky-parent-link", "dir/../../foo"},
+        {"rel-sub-link", fj({"dir", "foo"})},
+        {"dir/parent-link", fj({"..", "foo"})},
+        {"parent-link", fj({"..", "foo"})},
+        {"sneaky-parent-link", fj({"dir", "..", "..", "foo"})},
         {"abs-link", join(root, "foo")},
     };
     for (auto& [name, w] : want) {
@@ -205,6 +227,11 @@ void checkWalk(fs::FS& fsys, std::string_view root, const std::map<std::string, 
 }  // namespace
 
 TEST(GoOsDirFS, DirFSWalkDir) {
+#if defined(_WIN32)
+    // Wine's directory entries don't carry a reparse point's tag (in
+    // EaSize), so a symlink's entry isn't one.
+    if (isWine()) GTEST_SKIP() << "wine's directory entries have no reparse tags";
+#endif
     TempDir root;
     ASSERT_FALSE(os::Mkdir(join(root, "dir"), 0777));
     ASSERT_FALSE(os::Symlink("dir", join(root, "link")));
@@ -346,6 +373,11 @@ TEST(GoOsDirFS, CopyFS) {
 }
 
 TEST(GoOsDirFS, CopyFSWithSymlinks) {
+#if defined(_WIN32)
+    // Wine's directory entries don't carry a reparse point's tag (in
+    // EaSize), so a symlink's entry isn't one.
+    if (isWine()) GTEST_SKIP() << "wine's directory entries have no reparse tags";
+#endif
     // Test it with absolute and relative symlinks that point inside and
     // outside the tree.
 
