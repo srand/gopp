@@ -1,5 +1,6 @@
 // The path/filepath package: the operating system's paths, ported from Go
-// 1.27.3 for Linux, where they are slash-separated.
+// 1.27.3 for Linux, where they are slash-separated, and Windows, where '\\'
+// and '/' separate them and a path may start with a volume name.
 //
 //     filepath::Join(dir, "conf", name + ".json");
 //     auto [abs, err] = filepath::Abs("data");
@@ -11,8 +12,8 @@
 //         return nullptr;
 //     });
 //
-// The lexical functions (Clean, Join, Split, Base, Dir, Ext, IsAbs, Match)
-// are path's, as Linux paths are slash-separated.
+// On Linux, the lexical functions (Clean, Join, Split, Base, Dir, Ext,
+// IsAbs, Match) are path's, as Linux paths are slash-separated.
 #pragma once
 
 // The module interfaces (modules/) import these instead.
@@ -34,9 +35,15 @@
 
 namespace gopp::filepath {
 
-// filepath.Separator and filepath.ListSeparator: '/' and ':' on Linux.
+// filepath.Separator and filepath.ListSeparator: '/' and ':' on Linux,
+// '\\' and ';' on Windows.
+#if defined(_WIN32)
+inline constexpr char Separator = '\\';
+inline constexpr char ListSeparator = ';';
+#else
 inline constexpr char Separator = '/';
 inline constexpr char ListSeparator = ':';
+#endif
 
 // filepath.ErrBadPattern: a malformed pattern for Match and Glob.
 extern const error ErrBadPattern;
@@ -45,6 +52,45 @@ extern const error ErrBadPattern;
 inline const error& SkipDir = fs::SkipDir;
 inline const error& SkipAll = fs::SkipAll;
 
+#if defined(_WIN32)
+// filepath.Clean: the shortest equivalent path, with Windows' rules: '/'
+// and '\\' are separators (the result has '\\'), and the volume name
+// (C:, \\\\host\\share) is kept as it is.
+string Clean(std::string_view path);
+// filepath.Split: the directory, up to and including the last separator,
+// and the file name.
+std::pair<string, string> Split(std::string_view path);
+// filepath.Join: the non-empty elements joined with separators, then
+// cleaned; "" if all are empty.
+string Join(std::span<const std::string_view> elem);
+inline string Join(std::initializer_list<std::string_view> elem) {
+    return Join(std::span<const std::string_view>(elem.begin(), elem.size()));
+}
+template <typename... S>
+    requires(sizeof...(S) > 0 && (std::is_convertible_v<const S&, std::string_view> && ...))
+string Join(const S&... elem) {
+    return Join({std::string_view(elem)...});
+}
+// filepath.Ext: the extension, from the last dot of the last element.
+string Ext(std::string_view path);
+// filepath.Base: the last element; "." for "", "\\" for separators only.
+string Base(std::string_view path);
+// filepath.Dir: all but the last element, cleaned.
+string Dir(std::string_view path);
+// filepath.IsAbs: whether the path has a volume name (C:, a UNC share)
+// followed by a separator, or is a UNC path.
+bool IsAbs(std::string_view path);
+// filepath.VolumeName: the leading volume name: "C:" for "C:\\foo",
+// "\\\\host\\share" for "\\\\host\\share\\foo"; "" for none.
+string VolumeName(std::string_view path);
+// filepath.ToSlash and filepath.FromSlash: path with its separators
+// replaced by '/', and its '/' by separators.
+string ToSlash(std::string_view path);
+string FromSlash(std::string_view path);
+// filepath.HasPrefix: whether p begins with prefix, ignoring case (Go
+// keeps it for compatibility; it doesn't respect path boundaries).
+bool HasPrefix(std::string_view p, std::string_view prefix);
+#else
 // filepath.Clean: the shortest equivalent path (path::Clean).
 inline string Clean(std::string_view path) { return path::Clean(path); }
 // filepath.Split: the directory, up to and including the last separator,
@@ -72,6 +118,7 @@ inline string VolumeName(std::string_view path) { return {}; }
 // filepath.ToSlash and filepath.FromSlash: path itself on Linux.
 inline string ToSlash(std::string_view path) { return string(path); }
 inline string FromSlash(std::string_view path) { return string(path); }
+#endif
 
 // filepath.IsLocal: whether path is lexically within the directory it's
 // evaluated in: not absolute, not empty, and without ".." leading out of
