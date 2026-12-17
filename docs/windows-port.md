@@ -813,7 +813,7 @@ port of it isn't planned.
 | os/signal | Done | console control handler (SIGINT, SIGTERM) |
 | syscall | Done (subset) | Go's `syscall_windows.go` and `exec_windows.go`: Errno, UTF-16, the file, directory, environment and process calls; the Linux calls (ForkExec, namespaces, Mount, ...) are Linux-only, as in Go |
 | net/url | Done | pure |
-| net, net/netip, net/textproto | Done | Winsock on the completion port, GetAdaptersAddresses, GetAddrInfoW; AF_UNIX untested under wine |
+| net, net/netip, net/textproto, net/smtp | Done | Winsock on the completion port, GetAdaptersAddresses, GetAddrInfoW; AF_UNIX untested under wine; net/smtp is portable (built, its tests not yet run under wine) |
 | crypto/rand, crypto/subtle | Done | ProcessPrng |
 | net/http, net/http/httptest, net/http/httputil | Done | crypto/tls and compress; `Dir` with `filepath.Localize` |
 | net/http/cgi | Builds | its tests run Unix programs and aren't built for Windows |
