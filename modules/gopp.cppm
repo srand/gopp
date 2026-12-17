@@ -34,6 +34,7 @@ export import gopp.encoding.binary;
 export import gopp.encoding.csv;
 export import gopp.encoding.hex;
 export import gopp.encoding.json;
+export import gopp.encoding.pem;
 export import gopp.errors;
 export import gopp.flag;
 export import gopp.fmt;
