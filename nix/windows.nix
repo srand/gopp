@@ -12,7 +12,8 @@
 # directly. nixpkgs's cc-wrapper doesn't put mcfgthread's static library on
 # the library path, so -static fails to find -lmcfgthread: the drivers here
 # wrap the cross GCC's and add it, so that programs link fully statically
-# (only system DLLs: KERNEL32, ntdll and the UCRT's api-ms-win-crt-*).
+# (only system DLLs: KERNEL32, ntdll and the UCRT's api-ms-win-crt-*), and
+# the directories of googletest, zlib and OpenSSL.
 let
   nixpkgs = builtins.fetchTarball {
     url = "https://github.com/NixOS/nixpkgs/archive/2786a2a72088ecf32aea5b3ec52099e6a7cff78f.tar.gz";
@@ -24,6 +25,11 @@ let
   mcfgthread = cross.windows.mcfgthreads;
   # googletest for the test program, as a static library.
   gtest = cross.gtest.override { static = true; };
+  # zlib and OpenSSL for compress, crypto and net/http: nixpkgs's MinGW
+  # builds, from the binary cache, whose static libraries (libz.a,
+  # libssl.a, libcrypto.a) -static links.
+  zlib = cross.zlib;
+  openssl = cross.openssl;
   wine = pkgs.wineWow64Packages.stable;
   prefix = "x86_64-w64-mingw32-";
 
@@ -41,7 +47,7 @@ let
       rm $out/bin/${prefix}$d
       cat > $out/bin/${prefix}$d <<EOF
     #!${pkgs.runtimeShell}
-    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -B${mcfgthread}/lib/ -B${gtest}/lib/ "\$@"
+    exec ${gcc}/bin/${prefix}$d -isystem ${mcfgthread.dev}/include -isystem ${gtest.dev}/include -isystem ${zlib.dev}/include -isystem ${openssl.dev}/include -B${mcfgthread}/lib/ -B${gtest}/lib/ -B${zlib}/lib/ -B${openssl.out}/lib/ "\$@"
     EOF
       chmod +x $out/bin/${prefix}$d
     done
@@ -49,7 +55,7 @@ let
 in
 pkgs.mkShell {
   packages = [ toolchain wine pkgs.python3 ];
-  passthru = { inherit toolchain gcc wine gtest; };
+  passthru = { inherit toolchain gcc wine gtest zlib openssl; };
   shellHook = ''
     export WINEDEBUG=-all
     export WINEPREFIX=''${WINEPREFIX:-$HOME/.cache/gopp-wine}

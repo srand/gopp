@@ -8,10 +8,11 @@ toolchain mingw : gcc {
   cxx     = "x86_64-w64-mingw32-g++"
 }
 
-# The Win32 libraries the runtime calls beyond kernel32: WaitOnAddress
-# (synchronization), the wait completion packets (ntdll) and
-# timeBeginPeriod (winmm).
-syslib win32 { libs = ["synchronization", "ntdll", "winmm", "ws2_32", "iphlpapi"] }
+# The Win32 libraries go++ calls beyond kernel32: WaitOnAddress
+# (synchronization), the wait completion packets (ntdll), timeBeginPeriod
+# (winmm), Winsock (ws2_32), GetAdaptersAddresses (iphlpapi), and those
+# of the static OpenSSL (crypt32, gdi32).
+syslib win32 { libs = ["synchronization", "ntdll", "winmm", "ws2_32", "iphlpapi", "crypt32", "gdi32"] }
 
 # googletest for MinGW, built by nix/windows.nix.
 syslib gtest { libs = ["gtest_main", "gtest"] }
