@@ -97,6 +97,27 @@ struct TypeError : errorInterface {
     string Error() const override;
 };
 
+// yaml.ParserError, from go.yaml.in/yaml/v4 (v4.0.0-rc.2): what Unmarshal,
+// Decoder.Decode and Node decoding return when the text isn't valid YAML.
+// Its Error() is v3's message, "yaml: line N: problem" ("yaml: problem"
+// when Line is 0). go++ adds Column, which v4.0.0-rc.2 doesn't have.
+//
+// Line is the line v3's message names, 0 when it names none: the line of
+// the problem's context (the token being scanned, the block being parsed)
+// if it isn't on the first line, otherwise of the problem itself. Column
+// is the 1-based column of that same position, 0 when Line is 0. Scanner
+// errors (a character that can't start a token, a tab in indentation)
+// count lines from 1; parser errors (a missing key or node), as in v3,
+// name the line before the one Column is on.
+struct ParserError : errorInterface {
+    string Message;
+    int Line = 0;
+    int Column = 0;
+    ParserError() = default;
+    ParserError(string message, int line, int column) : Message(std::move(message)), Line(line), Column(column) {}
+    string Error() const override;
+};
+
 // ---------------------------------------------------------------------------
 // Annotations
 

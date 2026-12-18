@@ -28,6 +28,11 @@ string TypeError::Error() const {
     return string(s);
 }
 
+string ParserError::Error() const {
+    if (Line != 0) return string(std::format("yaml: line {}: {}", Line, Message.view()));
+    return string::concat("yaml: ", Message);
+}
+
 // ---------------------------------------------------------------------------
 // Node
 

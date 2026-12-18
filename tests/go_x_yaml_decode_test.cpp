@@ -1514,3 +1514,78 @@ TEST(GoYaml, ExampleUnmarshal_embedded) {
     EXPECT_EQ(b.structA.A, "a string from struct A");
     EXPECT_EQ(b.B, "a string from struct B");
 }
+
+// go++'s own: ParserError (go.yaml.in/yaml/v4's name) with the line of v3's
+// message and the column go++ adds.
+
+namespace {
+
+struct parserErrorTest {
+    std::string data;
+    int line, column;
+    std::string error;
+};
+
+std::vector<parserErrorTest> parserErrorTests() {
+    return {
+        // Scanner errors: the problem's line and column, from 1.
+        {"a: 1\nb: 2\nc 2\nd: 3\n", 3, 1, "yaml: line 3: could not find expected ':'"},
+        {"a: 1\nb: [x, @y]\n", 2, 8, "yaml: line 2: found character that cannot start any token"},
+        // The context's position, where there is one: the scalar the tab
+        // follows, not the tab.
+        {"a:\n  b: 1\n\tc: 2\n", 2, 6, "yaml: line 2: found a tab character that violates indentation"},
+        {"a:\n  b: 1\n  c: \"x\n", 3, 6, "yaml: line 3: found unexpected end of stream"},
+        // A scanner error on the first line names no line, as in v3.
+        {"a: @b\n", 0, 0, "yaml: found character that cannot start any token"},
+        // A parser error: v3's line, and the column of that position.
+        {"v:\n- [A,", 2, 1, "yaml: line 2: did not find expected node content"},
+    };
+}
+
+}  // namespace
+
+TEST(GoYaml, ParserErrorLineAndColumn) {
+    auto tests = parserErrorTests();
+    for (std::size_t i = 0; i < tests.size(); i++) {
+        const auto& item = tests[i];
+        SCOPED_TRACE("test " + std::to_string(i) + ": " + quoted(item.data));
+        for (bool decoder : {false, true}) {
+            yaml::Value value;
+            error err;
+            if (decoder) {
+                auto r = strings::NewReader(string(item.data));
+                err = yaml::NewDecoder(*r).Decode(&value);
+            } else {
+                err = yaml::Unmarshal(std::string_view(item.data), &value);
+            }
+            ASSERT_TRUE(err);
+            auto* pe = errors::As<yaml::ParserError>(err);
+            ASSERT_NE(pe, nullptr) << err;
+            EXPECT_EQ(err.Error().view(), item.error);
+            EXPECT_EQ(pe->Line, item.line);
+            EXPECT_EQ(pe->Column, item.column);
+        }
+    }
+}
+
+TEST(GoYaml, ParserErrorInALaterDocument) {
+    auto r = strings::NewReader(string("a: 1\n---\nb: 2\nc: [x, @y]\n"));
+    auto dec = yaml::NewDecoder(*r);
+    yaml::Value v;
+    ASSERT_FALSE(dec.Decode(&v));
+    error err = dec.Decode(&v);
+    auto* pe = errors::As<yaml::ParserError>(err);
+    ASSERT_NE(pe, nullptr) << err;
+    EXPECT_EQ(pe->Line, 4);
+    EXPECT_EQ(pe->Column, 8);
+    EXPECT_EQ(pe->Message.view(), "found character that cannot start any token");
+}
+
+TEST(GoYaml, ParserErrorIntoNode) {
+    yaml::Node n;
+    error err = yaml::Unmarshal(std::string_view("k:\n  - a\n  - [b, @c]\n"), &n);
+    auto* pe = errors::As<yaml::ParserError>(err);
+    ASSERT_NE(pe, nullptr) << err;
+    EXPECT_EQ(pe->Line, 3);
+    EXPECT_EQ(pe->Column, 9);
+}

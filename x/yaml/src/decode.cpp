@@ -84,22 +84,23 @@ yaml_event_type_t parser::peek() {
 }
 
 void parser::fail() {
-    std::string where;
-    int line = 0;
+    // go++ adds the column of the mark whose line v3 reports.
+    int line = 0, column = 0;
     if (parser_.context_mark.line != 0) {
         line = parser_.context_mark.line;
+        column = parser_.context_mark.column + 1;
         // Scanner errors don't iterate line before returning error
         if (parser_.error == yaml_SCANNER_ERROR) line++;
     } else if (parser_.problem_mark.line != 0) {
         line = parser_.problem_mark.line;
+        column = parser_.problem_mark.column + 1;
         // Scanner errors don't iterate line before returning error
         if (parser_.error == yaml_SCANNER_ERROR) line++;
     }
-    if (line != 0) where = std::format("line {}: ", line);
     std::string msg;
     if (!parser_.problem.empty()) msg = parser_.problem;
     else msg = "unknown problem parsing YAML content";
-    failf(where + msg);
+    yaml::detail::fail(make_ptr<ParserError>(string(msg), line, column));
 }
 
 void parser::anchor(Node* n, const std::string& anchor) {
