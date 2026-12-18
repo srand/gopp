@@ -257,6 +257,27 @@ class GoppCmd(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppYaml(GoppProject, cxx.Library):
+    """
+    YAML (<gopp/yaml.hpp>), after go.yaml.in/yaml/v3. A library of its own,
+    like the third-party libraries that go++ ports.
+    """
+    name = "gopp/x/yaml"
+    requires = ["gopp"]
+    incpaths = ["x/yaml/include", "x/yaml/src"]
+    sources = [
+        "x/yaml/include/gopp/*.hpp",
+        "x/yaml/src/*.hpp",
+        "x/yaml/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/yaml/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppVfs(GoppProject, cxx.Library):
     """
     File systems to read and write, real or in memory (<gopp/vfs.hpp>,
@@ -685,6 +706,7 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/x/pflag:coverage={coverage},leaks={leaks}",
                 "gopp/x/cmd:coverage={coverage},leaks={leaks}",
                 "gopp/x/vfs:coverage={coverage},leaks={leaks}",
+                "gopp/x/yaml:coverage={coverage},leaks={leaks}",
                 "gopp/x/zstd:coverage={coverage},leaks={leaks}",
                 "gopp/x/lz4:coverage={coverage},leaks={leaks}",
                 "gopp/x/xz:coverage={coverage},leaks={leaks}",
@@ -695,11 +717,12 @@ class Tests(GoppProject, cxx.Executable):
     # Tests ported from Go's in-package tests use the internal headers.
     incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src", "x/protobuf/src",
                 "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata", "x/cmd/src", "x/vfs/src", "x/sys/src", "x/term/src",
-                "x/pty/src"]
+                "x/pty/src", "x/yaml/src"]
     sources = ["tests/*.cpp", "tests/*.hpp", "src/**/*.hpp", "drivers/sqlite3/src/*.hpp", "drivers/libpq/src/*.hpp", "x/jose/src/*.hpp",
                "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp", "x/protobuf/src/*.hpp",
                "x/protobuf/testdata/*.hpp", "x/protobuf/testdata/*.cpp", "x/grpc/src/*.hpp",
-               "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp", "x/cmd/src/*.hpp", "x/vfs/src/*.hpp"]
+               "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp", "x/cmd/src/*.hpp", "x/vfs/src/*.hpp",
+               "x/yaml/src/*.hpp"]
 
 
 @googletest.filter()
