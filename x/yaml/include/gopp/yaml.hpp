@@ -1055,8 +1055,10 @@ bool mappingMap(decoder& d, Node* n, M& out, bool mapIsNew) {
     std::size_t l = n->Content.size();
     using K = typename M::key_type;
     using E = typename M::mapped_type;
-    auto mergedFields = std::move(d.mergedFields);
-    d.mergedFields.reset();
+    // Swapped rather than moved: MinGW's GCC 16 warns at -O2 that a moved
+    // optional<set> may be uninitialized (-Wmaybe-uninitialized).
+    std::optional<std::set<Value, Value::keyLess>> mergedFields;
+    mergedFields.swap(d.mergedFields);
     Node* mergeNode = nullptr;
     for (std::size_t i = 0; i < l; i += 2) {
         if (isMerge(n->Content[i].get())) {
@@ -1081,7 +1083,7 @@ bool mappingMap(decoder& d, Node* n, M& out, bool mapIsNew) {
                 out.insert_or_assign(std::move(k), std::move(e));
         }
     }
-    d.mergedFields = std::move(mergedFields);
+    d.mergedFields.swap(mergedFields);
     if (mergeNode) merge(d, n, mergeNode, out);
     return true;
 }
@@ -1129,8 +1131,10 @@ bool mappingStruct(decoder& d, Node* n, T& out) {
         u.prepare(d, n, field);
     }
 
-    auto mergedFields = std::move(d.mergedFields);
-    d.mergedFields.reset();
+    // Swapped rather than moved: MinGW's GCC 16 warns at -O2 that a moved
+    // optional<set> may be uninitialized (-Wmaybe-uninitialized).
+    std::optional<std::set<Value, Value::keyLess>> mergedFields;
+    mergedFields.swap(d.mergedFields);
     Node* mergeNode = nullptr;
     std::vector<bool> doneFields;
     if (d.uniqueKeys) doneFields.assign(sinfo.FieldsList.size(), false);
@@ -1165,7 +1169,7 @@ bool mappingStruct(decoder& d, Node* n, T& out) {
             d.terrors.push_back(fieldNotFound(ni, name, typeName<T>()));
         }
     }
-    d.mergedFields = std::move(mergedFields);
+    d.mergedFields.swap(mergedFields);
     if (mergeNode) merge(d, n, mergeNode, out);
     return true;
 }
