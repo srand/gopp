@@ -4,6 +4,7 @@
 // The module interfaces (modules/) import these instead.
 #ifndef GOPP_MODULE
 #include <gopp/errors.hpp>
+#include <gopp/ptr.hpp>
 #include <gopp/string.hpp>
 
 #include <string_view>
@@ -34,10 +35,33 @@ private:
     std::vector<std::pair<string, string>> kv_;
 };
 
+// url.Userinfo: the username and optional password of a URL. Immutable.
+class Userinfo final : public object {
+public:
+    Userinfo(string username, string password, bool passwordSet)
+        : username_(std::move(username)), password_(std::move(password)), passwordSet_(passwordSet) {}
+    string Username() const { return username_; }
+    // The password, and whether it is set.
+    std::pair<string, bool> Password() const { return {password_, passwordSet_}; }
+    // "username[:password]", escaped.
+    string String() const;
+
+private:
+    string username_;
+    string password_;
+    bool passwordSet_;
+};
+
+// url.User: a Userinfo with a username and no password.
+ptr<Userinfo> User(string username);
+// url.UserPassword
+ptr<Userinfo> UserPassword(string username, string password);
+
 // url.URL
 struct URL {
     string Scheme;
     string Opaque;
+    ptr<Userinfo> User;  // username and password; nil if none
     string Host;       // host or host:port
     string Path;       // decoded
     string RawPath;   // encoded path hint, empty if path encodes as is
@@ -52,6 +76,8 @@ struct URL {
     Values Query() const;
     // The URL as a string.
     string String() const;
+    // url.URL.Redacted: String with the password, if any, as "xxxxx".
+    string Redacted() const;
     // Host without the port.
     string Hostname() const;
     string Port() const;

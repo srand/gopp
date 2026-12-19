@@ -9,7 +9,7 @@ namespace gopp::url {
 
 namespace {
 
-enum class encoding { path, pathSegment, queryComponent, fragment };
+enum class encoding { path, pathSegment, userPassword, queryComponent, fragment };
 
 bool ishex(char c) noexcept { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
@@ -27,6 +27,10 @@ bool shouldEscape(unsigned char c, encoding mode) noexcept {
         switch (mode) {
         case encoding::path: return c == '?';
         case encoding::pathSegment: return c == '/' || c == ';' || c == ',' || c == '?';
+        // RFC 3986 section 3.2.1: userinfo may hold ';', ':', '&', '=',
+        // '+', '$' and ','; '@', '/' and '?' must be escaped, and ':' too,
+        // which separates the password.
+        case encoding::userPassword: return c == '@' || c == '/' || c == '?' || c == ':';
         case encoding::queryComponent: return true;
         case encoding::fragment: return false;
         }
@@ -98,6 +102,22 @@ string escape(std::string_view s, encoding mode) {
     return string(out);
 }
 
+// Go's validUserinfo: the characters RFC 3986 allows in userinfo, and '%'
+// and '@' (which earlier escaping may have let through).
+bool validUserinfo(std::string_view s) noexcept {
+    for (char c : s) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) continue;
+        switch (c) {
+        case '-': case '.': case '_': case ':': case '~': case '!': case '$': case '&': case '\'':
+        case '(': case ')': case '*': case '+': case ',': case ';': case '=': case '%': case '@':
+            continue;
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
 // Splits "scheme:rest" off rawurl if it has a valid scheme.
 std::pair<std::string_view, std::string_view> getScheme(std::string_view raw) {
     for (std::size_t i = 0; i < raw.size(); i++) {
@@ -159,7 +179,23 @@ std::pair<URL, error> parseImpl(std::string_view rawurl, bool viaRequest) {
         } else {
             rest = {};
         }
-        if (auto at = authority.rfind('@'); at != authority.npos) authority = authority.substr(at + 1);  // drop userinfo
+        // Go's parseAuthority: userinfo before the last '@'.
+        if (auto at = authority.rfind('@'); at != authority.npos) {
+            std::string_view userinfo = authority.substr(0, at);
+            authority = authority.substr(at + 1);
+            if (!validUserinfo(userinfo)) return fail("net/url: invalid userinfo");
+            if (auto colon = userinfo.find(':'); colon == userinfo.npos) {
+                auto [name, uerr] = unescape(userinfo, encoding::userPassword);
+                if (uerr) return fail(uerr.Error());
+                u.User = User(name);
+            } else {
+                auto [name, uerr] = unescape(userinfo.substr(0, colon), encoding::userPassword);
+                if (uerr) return fail(uerr.Error());
+                auto [password, perr] = unescape(userinfo.substr(colon + 1), encoding::userPassword);
+                if (perr) return fail(perr.Error());
+                u.User = UserPassword(name, password);
+            }
+        }
         u.Host = string(authority);
     }
 
@@ -172,6 +208,18 @@ std::pair<URL, error> parseImpl(std::string_view rawurl, bool viaRequest) {
 }
 
 }  // namespace
+
+ptr<Userinfo> User(string username) { return make_ptr<Userinfo>(std::move(username), string(), false); }
+
+ptr<Userinfo> UserPassword(string username, string password) {
+    return make_ptr<Userinfo>(std::move(username), std::move(password), true);
+}
+
+string Userinfo::String() const {
+    string s = escape(username_, encoding::userPassword);
+    if (passwordSet_) s = s + ":" + escape(password_, encoding::userPassword);
+    return s;
+}
 
 string Error::message() const { return Op + " " + strconv::Quote(URL) + ": " + Err.Error(); }
 
@@ -225,8 +273,12 @@ string URL::String() const {
     if (!Opaque.empty()) {
         s += Opaque.view();
     } else {
-        if (!Scheme.empty() || !Host.empty()) {
+        if (!Scheme.empty() || !Host.empty() || User) {
             s += "//";
+            if (User) {
+                s += User->String().view();
+                s += '@';
+            }
             s += Host.view();
         }
         string ep = EscapedPath();
@@ -248,6 +300,13 @@ string URL::String() const {
         s += escape(Fragment, encoding::fragment).view();
     }
     return string(s);
+}
+
+string URL::Redacted() const {
+    if (!User || !User->Password().second) return String();
+    URL ru = *this;
+    ru.User = UserPassword(User->Username(), string::fromStatic("xxxxx"));
+    return ru.String();
 }
 
 string URL::Hostname() const {
