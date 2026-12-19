@@ -6,6 +6,7 @@
 #include "liburing.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -186,7 +187,9 @@ int uringCall(void (*prep)(io_uring_sqe*, void*), void* arg) noexcept {
             reap(rg, nullptr);
             continue;
         }
-        fatal("io_uring_submit failed");
+        char msg[96];  // fatal doesn't return
+        std::snprintf(msg, sizeof msg, "io_uring_submit failed: errno %d, fd %d", -r, rg->r.ring_fd);
+        fatal(msg);
     }
     // A call that didn't have to wait, such as a read from the page cache,
     // has completed already.
