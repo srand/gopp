@@ -363,6 +363,29 @@ class GoppPty(GoppProject, cxx.Library):
         artifact.cxxinfo.incpaths.append("include")
 
 
+class GoppFsnotify(GoppProject, cxx.Library):
+    """
+    File system notifications (<gopp/fsnotify.hpp>), after
+    github.com/fsnotify/fsnotify: inotify on Linux, ReadDirectoryChangesW on
+    Windows, over gopp/x/sys. A library of its own, like the third-party
+    libraries that go++ ports.
+    """
+    name = "gopp/x/fsnotify"
+    requires = ["gopp", "gopp/x/sys"]
+    incpaths = ["x/fsnotify/include", "x/fsnotify/src"]
+    sources = [
+        "x/fsnotify/include/gopp/*.hpp",
+        "x/fsnotify/src/*.hpp",
+        "x/fsnotify/src/*.cpp",
+    ]
+
+    def publish(self, artifact, tools):
+        super().publish(artifact, tools)
+        with tools.cwd("x/fsnotify/include"):
+            artifact.collect("gopp/*.hpp", "include/")
+        artifact.cxxinfo.incpaths.append("include")
+
+
 class GoppZstd(GoppProject, cxx.Library):
     """
     Zstandard compression (<gopp/zstd.hpp>), after klauspost/compress/zstd,
@@ -713,16 +736,17 @@ class Tests(GoppProject, cxx.Executable):
                 "gopp/compress/bzip2:coverage={coverage},leaks={leaks}",
                 "gopp/x/sys:coverage={coverage},leaks={leaks}",
                 "gopp/x/term:coverage={coverage},leaks={leaks}",
-                "gopp/x/pty:coverage={coverage},leaks={leaks}", "google/test/main"]
+                "gopp/x/pty:coverage={coverage},leaks={leaks}",
+                "gopp/x/fsnotify:coverage={coverage},leaks={leaks}", "google/test/main"]
     # Tests ported from Go's in-package tests use the internal headers.
     incpaths = ["src", "drivers/sqlite3/src", "drivers/postgres/src", "x/jose/src", "x/oauth2/src", "x/oidc/src", "x/protobuf/src",
                 "x/protobuf/testdata", "x/grpc/src", "x/grpc/testdata", "x/cmd/src", "x/vfs/src", "x/sys/src", "x/term/src",
-                "x/pty/src", "x/yaml/src"]
+                "x/pty/src", "x/yaml/src", "x/fsnotify/src"]
     sources = ["tests/*.cpp", "tests/*.hpp", "src/**/*.hpp", "drivers/sqlite3/src/*.hpp", "drivers/libpq/src/*.hpp", "x/jose/src/*.hpp",
                "x/oauth2/src/*.hpp", "x/oidc/src/*.hpp", "x/protobuf/src/*.hpp",
                "x/protobuf/testdata/*.hpp", "x/protobuf/testdata/*.cpp", "x/grpc/src/*.hpp",
                "x/grpc/testdata/*.hpp", "x/grpc/testdata/*.cpp", "x/cmd/src/*.hpp", "x/vfs/src/*.hpp",
-               "x/yaml/src/*.hpp"]
+               "x/yaml/src/*.hpp", "x/fsnotify/src/*.hpp"]
 
 
 @googletest.filter()

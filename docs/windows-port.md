@@ -504,6 +504,16 @@ and x/cmd with x/pflag.
   echo and line input off. `gopp.term` doesn't need x/sys on Windows.
 - `x/pflag` and `x/cmd` build unchanged. (cobra's mousetrap, the message
   for a program started from Explorer, isn't ported on any platform.)
+- `x/fsnotify` (`x/fsnotify/src/backend_windows.cpp`), after fsnotify's
+  `backend_windows.go`: ReadDirectoryChangesW on a completion port of
+  the Watcher's own, which its reader fiber waits on in
+  `GetQueuedCompletionStatus`, a blocking call (fsnotify locks its
+  goroutine to its thread). Reads are cancelled with `CancelIoEx`, as the
+  fiber may change threads, and a watch lives until its pending read
+  completes. x/sys/windows gained the calls it needs: `CreateFile`,
+  `GetFileAttributes`, `CreateIoCompletionPort`,
+  `GetQueuedCompletionStatus`, `PostQueuedCompletionStatus`,
+  `ReadDirectoryChanges` and `CancelIo`, with `FileNotifyInformation`.
 
 The tests: Go's archive/tar and archive/zip tests, spf13's pflag and
 cobra tests, and x/term's `TestIsTerminalTempFile` and
