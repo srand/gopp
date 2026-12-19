@@ -4,7 +4,9 @@
 // (GlobalMemoryStatusEx) and its processors (GetActiveProcessorCount);
 // for its sandbox, job objects, threads, SIDs, access tokens (restricted
 // ones too), ACLs and security descriptors, and AppContainers; console
-// control events and console modes, and file identities. The registry is
+// control events and console modes, file identities, and for fsnotify
+// directory changes on completion ports (CreateFile, CreateIoCompletionPort,
+// ReadDirectoryChanges, GetQueuedCompletionStatus). The registry is
 // <gopp/sys/windows/registry.hpp>, services <gopp/sys/windows/svc.hpp>.
 //
 //     windows::Overlapped ol;
@@ -64,6 +66,10 @@
 #pragma push_macro("SetNamedSecurityInfo")
 #pragma push_macro("CreateSemaphore")
 #pragma push_macro("OpenSemaphore")
+#pragma push_macro("CreateFile")
+#pragma push_macro("GetFileAttributes")
+#undef CreateFile
+#undef GetFileAttributes
 #undef GetDiskFreeSpaceEx
 #undef CreateJobObject
 #undef ConvertStringSidToSid
@@ -146,6 +152,8 @@ using syscall::ERROR_ALREADY_EXISTS_;
 using syscall::ERROR_FILE_NOT_FOUND_;
 using syscall::ERROR_INSUFFICIENT_BUFFER_;
 using syscall::ERROR_PROC_NOT_FOUND_;
+using syscall::ERROR_MORE_DATA_;
+using syscall::ERROR_OPERATION_ABORTED_;
 // windows.ERROR_INVALID_PARAMETER
 extern const error ERROR_INVALID_PARAMETER_;  // 87
 // windows.ERROR_NOT_SUPPORTED
@@ -1010,6 +1018,78 @@ struct SECURITY_CAPABILITIES {
     std::vector<nativeSid_t> caps_{};
 };
 
+// Files, I/O completion ports and directory changes, for fsnotify
+// (ReadDirectoryChangesW on a completion port of its own).
+
+inline constexpr uint32 FILE_SHARE_READ_ = 0x00000001;
+inline constexpr uint32 FILE_SHARE_WRITE_ = 0x00000002;
+inline constexpr uint32 FILE_SHARE_DELETE_ = 0x00000004;
+inline constexpr uint32 OPEN_EXISTING_ = 3;
+inline constexpr uint32 FILE_FLAG_BACKUP_SEMANTICS_ = 0x02000000;
+inline constexpr uint32 FILE_FLAG_OVERLAPPED_ = 0x40000000;
+inline constexpr uint32 FILE_ATTRIBUTE_DIRECTORY_ = 0x00000010;
+
+// ReadDirectoryChanges's mask.
+inline constexpr uint32 FILE_NOTIFY_CHANGE_FILE_NAME_ = 0x001;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_DIR_NAME_ = 0x002;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_ATTRIBUTES_ = 0x004;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_SIZE_ = 0x008;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_LAST_WRITE_ = 0x010;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_LAST_ACCESS_ = 0x020;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_CREATION_ = 0x040;
+inline constexpr uint32 FILE_NOTIFY_CHANGE_SECURITY_ = 0x100;
+
+// FileNotifyInformation's Action.
+inline constexpr uint32 FILE_ACTION_ADDED_ = 0x00000001;
+inline constexpr uint32 FILE_ACTION_REMOVED_ = 0x00000002;
+inline constexpr uint32 FILE_ACTION_MODIFIED_ = 0x00000003;
+inline constexpr uint32 FILE_ACTION_RENAMED_OLD_NAME_ = 0x00000004;
+inline constexpr uint32 FILE_ACTION_RENAMED_NEW_NAME_ = 0x00000005;
+
+// windows.FileNotifyInformation: FILE_NOTIFY_INFORMATION, one entry of
+// ReadDirectoryChanges's buffer; FileName is the first of the name's
+// FileNameLength bytes (UTF-16, not terminated).
+struct FileNotifyInformation {
+    uint32 NextEntryOffset = 0;
+    uint32 Action = 0;
+    uint32 FileNameLength = 0;
+    uint16 FileName = 0;
+};
+
+// windows.CreateFile: opens name (CreateFileW), with x/sys's arguments;
+// sa may be null. name is UTF-8, not x/sys's *uint16.
+std::pair<Handle, gopp::error> CreateFile(std::string_view name, uint32 access, uint32 mode,
+                                          const SecurityAttributes* sa, uint32 createmode, uint32 attrs,
+                                          Handle templatefile);
+// windows.GetFileAttributes: name's attributes (FILE_ATTRIBUTE_DIRECTORY_
+// and the like).
+std::pair<uint32, gopp::error> GetFileAttributes(std::string_view name);
+// windows.CreateIoCompletionPort: a new completion port if cphandle is 0
+// (and filehandle InvalidHandle), or associates filehandle with cphandle
+// under key; returns the port.
+std::pair<Handle, gopp::error> CreateIoCompletionPort(Handle filehandle, Handle cphandle, uintptr key,
+                                                      uint32 threadcnt);
+// windows.GetQueuedCompletionStatus: waits up to timeout milliseconds
+// (INFINITE_ for ever) for a completion on cphandle, and stores
+// its byte count, key and Overlapped (the one the I/O was started with,
+// or a post's, null for none). An I/O that failed is its error, with
+// the outputs set. A blocking call: its thread hands its processor to
+// another meanwhile.
+gopp::error GetQueuedCompletionStatus(Handle cphandle, uint32* qty, uintptr* key, Overlapped** overlapped,
+                                      uint32 timeout);
+// windows.PostQueuedCompletionStatus: queues a completion on cphandle,
+// which GetQueuedCompletionStatus returns as it is.
+gopp::error PostQueuedCompletionStatus(Handle cphandle, uint32 qty, uintptr key, Overlapped* overlapped);
+// windows.ReadDirectoryChanges: ReadDirectoryChangesW on the directory
+// handle (opened with FILE_LIST_DIRECTORY_ and
+// FILE_FLAG_BACKUP_SEMANTICS_). With an overlapped handle and an
+// Overlapped, the call starts the read and returns; buf and *overlapped
+// must then live, unmoved, until it completes. completionRoutine must be 0.
+gopp::error ReadDirectoryChanges(Handle handle, byte* buf, uint32 buflen, bool watchSubTree, uint32 mask,
+                                 uint32* retlen, Overlapped* overlapped, uintptr completionRoutine);
+// windows.CancelIo: cancels the I/O that this thread started on s.
+gopp::error CancelIo(Handle s);
+
 }  // namespace gopp::windows
 
 #pragma pop_macro("GetDiskFreeSpaceEx")
@@ -1020,5 +1100,7 @@ struct SECURITY_CAPABILITIES {
 #pragma pop_macro("SetNamedSecurityInfo")
 #pragma pop_macro("CreateSemaphore")
 #pragma pop_macro("OpenSemaphore")
+#pragma pop_macro("CreateFile")
+#pragma pop_macro("GetFileAttributes")
 
 #endif  // _WIN32

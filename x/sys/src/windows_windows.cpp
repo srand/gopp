@@ -17,6 +17,8 @@
 #undef CreateJobObject
 #undef CreateSemaphore
 #undef OpenSemaphore
+#undef CreateFile
+#undef GetFileAttributes
 
 #include <cstddef>
 
@@ -274,6 +276,83 @@ gopp::error IsProcessInJob(Handle process, Handle job, bool* result) {
     *result = r != FALSE;
     return nullptr;
 }
+
+static_assert(sizeof(FileNotifyInformation) == sizeof(FILE_NOTIFY_INFORMATION) &&
+              offsetof(FileNotifyInformation, FileName) == offsetof(FILE_NOTIFY_INFORMATION, FileName));
+static_assert(FILE_NOTIFY_CHANGE_FILE_NAME_ == FILE_NOTIFY_CHANGE_FILE_NAME &&
+              FILE_NOTIFY_CHANGE_DIR_NAME_ == FILE_NOTIFY_CHANGE_DIR_NAME &&
+              FILE_NOTIFY_CHANGE_LAST_WRITE_ == FILE_NOTIFY_CHANGE_LAST_WRITE &&
+              FILE_ACTION_RENAMED_NEW_NAME_ == FILE_ACTION_RENAMED_NEW_NAME && OPEN_EXISTING_ == OPEN_EXISTING &&
+              FILE_SHARE_DELETE_ == FILE_SHARE_DELETE && FILE_FLAG_BACKUP_SEMANTICS_ == FILE_FLAG_BACKUP_SEMANTICS &&
+              FILE_FLAG_OVERLAPPED_ == FILE_FLAG_OVERLAPPED);
+
+std::pair<Handle, gopp::error> CreateFile(std::string_view name, uint32 access, uint32 mode,
+                                          const SecurityAttributes* sa, uint32 createmode, uint32 attrs,
+                                          Handle templatefile) {
+    auto [w, err] = syscall::UTF16FromString(name);
+    if (err) return {syscall::InvalidHandle, err};
+    HANDLE r = runtime::blocking([&] {
+        return ::CreateFileW(reinterpret_cast<const wchar_t*>(w.data()), access, mode,
+                             reinterpret_cast<LPSECURITY_ATTRIBUTES>(const_cast<SecurityAttributes*>(sa)), createmode,
+                             attrs, h(templatefile));
+    });
+    if (r == INVALID_HANDLE_VALUE) return {syscall::InvalidHandle, lastErr()};
+    return {reinterpret_cast<Handle>(r), nullptr};
+}
+
+std::pair<uint32, gopp::error> GetFileAttributes(std::string_view name) {
+    auto [w, err] = syscall::UTF16FromString(name);
+    if (err) return {INVALID_FILE_ATTRIBUTES, err};
+    DWORD a = runtime::blocking([&] { return ::GetFileAttributesW(reinterpret_cast<const wchar_t*>(w.data())); });
+    if (a == INVALID_FILE_ATTRIBUTES) return {a, lastErr()};
+    return {a, nullptr};
+}
+
+std::pair<Handle, gopp::error> CreateIoCompletionPort(Handle filehandle, Handle cphandle, uintptr key,
+                                                      uint32 threadcnt) {
+    HANDLE r = ::CreateIoCompletionPort(h(filehandle), h(cphandle), key, threadcnt);
+    if (!r) return {0, lastErr()};
+    return {reinterpret_cast<Handle>(r), nullptr};
+}
+
+gopp::error GetQueuedCompletionStatus(Handle cphandle, uint32* qty, uintptr* key, Overlapped** overlapped,
+                                      uint32 timeout) {
+    DWORD n = 0;
+    ULONG_PTR k = 0;
+    OVERLAPPED* o = nullptr;
+    BOOL ok;
+    DWORD e = 0;
+    {
+        runtime::blockingCall b;
+        ok = ::GetQueuedCompletionStatus(h(cphandle), &n, &k, &o, timeout);
+        if (!ok) e = ::GetLastError();
+    }
+    if (qty) *qty = n;
+    if (key) *key = k;
+    // Overlapped has OVERLAPPED's layout (the static_assert above): the
+    // pointer is the one the I/O was started with.
+    if (overlapped) *overlapped = reinterpret_cast<Overlapped*>(o);
+    if (!ok) return syscall::errnoError(static_cast<int>(e ? e : ERROR_INVALID_FUNCTION));
+    return nullptr;
+}
+
+gopp::error PostQueuedCompletionStatus(Handle cphandle, uint32 qty, uintptr key, Overlapped* overlapped) {
+    return ::PostQueuedCompletionStatus(h(cphandle), qty, key, reinterpret_cast<OVERLAPPED*>(overlapped))
+               ? nullptr
+               : lastErr();
+}
+
+gopp::error ReadDirectoryChanges(Handle handle, byte* buf, uint32 buflen, bool watchSubTree, uint32 mask,
+                                 uint32* retlen, Overlapped* overlapped, uintptr completionRoutine) {
+    DWORD n = 0;
+    BOOL ok = ::ReadDirectoryChangesW(h(handle), buf, buflen, watchSubTree ? TRUE : FALSE, mask, retlen ? &n : nullptr,
+                                      reinterpret_cast<OVERLAPPED*>(overlapped),
+                                      reinterpret_cast<LPOVERLAPPED_COMPLETION_ROUTINE>(completionRoutine));
+    if (retlen) *retlen = n;
+    return ok ? nullptr : lastErr();
+}
+
+gopp::error CancelIo(Handle s) { return ::CancelIo(h(s)) ? nullptr : lastErr(); }
 
 }  // namespace gopp::windows
 
