@@ -28,6 +28,25 @@ const error ErrFileClosing = errors::detail::forever(errors::New("use of closed 
 namespace {
 
 constexpr uint64_t closedBit = uint64_t(1) << 63;
+
+// close(2), not retried after EINTR (on Linux the descriptor is closed
+// anyway); 0 or -errno. A descriptor that isn't on the poller (a regular
+// file, a device) is closed as a blocking call, as Go's Close is a
+// Syscall: closing a file that was truncated and rewritten makes ext4
+// (auto_da_alloc) start its writeback, which under write pressure waits for
+// the disk for a second or more, and the fibers queued on the P, network
+// ones included, would wait as long. Sockets and pipes close without
+// waiting for the disk and stay direct calls.
+int closeFd(int fd, bool polled) noexcept {
+    if (polled) return ::close(fd) < 0 ? -errno : 0;
+    int r;
+    {
+        runtime::blockingCall b;
+        r = ::close(fd) < 0 ? -errno : 0;  // errno before exitsyscall, which may move the fiber
+    }
+    return r;
+}
+
 // Reads and writes of streams are capped like Go's maxRW.
 constexpr std::size_t maxRw = std::size_t(1) << 30;
 
@@ -70,7 +89,7 @@ FD::~FD() {
             runtime::pollUnblock(pd_);
             runtime::pollClose(pd_);
         }
-        ::close(sysfd_);
+        closeFd(sysfd_, pd_ != nullptr);
     }
 }
 
@@ -98,15 +117,13 @@ error FD::decref() noexcept {
 }
 
 error FD::destroy() noexcept {
+    bool polled = pd_ != nullptr;
     if (pd_) runtime::pollClose(pd_);
     pd_ = nullptr;
-    // close(2) isn't retried after EINTR: on Linux the descriptor is closed
-    // anyway.
-    int r = ::close(sysfd_);
-    int e = errno;
+    int r = closeFd(sysfd_, polled);
     sysfd_ = -1;
     runtime::semrelease(&csema_);
-    return r < 0 ? errnoError(e) : nullptr;
+    return r < 0 ? errnoError(-r) : nullptr;
 }
 
 error FD::Close() {

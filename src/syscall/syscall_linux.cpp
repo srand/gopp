@@ -289,8 +289,15 @@ std::pair<int, gopp::error> Openat(int dirfd, std::string_view path, int flags, 
 }
 
 gopp::error Close(int fd) {
-    // close(2) mustn't be retried after EINTR: the descriptor is gone.
-    if (::close(fd) < 0 && errno != EINTR) return errnoError(errno);
+    // A blocking call, as Go's is a Syscall: closing a file may wait for
+    // the disk (see poll::FD's close). close(2) mustn't be retried after
+    // EINTR: the descriptor is gone.
+    int e;
+    {
+        runtime::blockingCall b;
+        e = ::close(fd) < 0 ? errno : 0;
+    }
+    if (e != 0 && e != EINTR) return errnoError(e);
     return nullptr;
 }
 

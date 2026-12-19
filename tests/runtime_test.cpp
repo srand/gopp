@@ -4,14 +4,18 @@
 #include <gopp/os.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
+#include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
 
 #include <gtest/gtest.h>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -421,6 +425,94 @@ TEST(Runtime, PreemptOffSwitch) {
                            {"GOPP_TEST_PREEMPT_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
     ASSERT_TRUE(WIFEXITED(status)) << status;
     EXPECT_EQ(WEXITSTATUS(status), 0) << "the fiber was preempted with asyncpreemptoff=1";
+}
+
+namespace {
+
+// A blocking TCP socket whose close(2) waits about a second: SO_LINGER of
+// 1 s, and data in its send queue that its peer, which never reads, has no
+// room for. -1 if it can't be made. *peer is the other end, to close
+// after.
+int lingeringSocket(int* peer) {
+    int ln = ::socket(AF_INET, SOCK_STREAM, 0);
+    int small = 4096;
+    ::setsockopt(ln, SOL_SOCKET, SO_RCVBUF, &small, sizeof small);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof addr;
+    if (::bind(ln, reinterpret_cast<sockaddr*>(&addr), len) < 0 || ::listen(ln, 1) < 0 ||
+        ::getsockname(ln, reinterpret_cast<sockaddr*>(&addr), &len) < 0) {
+        ::close(ln);
+        return -1;
+    }
+    int s = ::socket(AF_INET, SOCK_STREAM, 0);
+    ::setsockopt(s, SOL_SOCKET, SO_SNDBUF, &small, sizeof small);
+    if (::connect(s, reinterpret_cast<sockaddr*>(&addr), len) < 0) {
+        ::close(s);
+        ::close(ln);
+        return -1;
+    }
+    *peer = ::accept(ln, nullptr, nullptr);
+    ::close(ln);
+    char buf[4096] = {};
+    while (::send(s, buf, sizeof buf, MSG_DONTWAIT) > 0) {
+    }
+    linger l{.l_onoff = 1, .l_linger = 1};
+    ::setsockopt(s, SOL_SOCKET, SO_LINGER, &l, sizeof l);
+    return s;
+}
+
+}  // namespace
+
+// Closing a descriptor is a blocking call, as Go's Close is a Syscall: a
+// close that waits, as one of a file whose writeback ext4 starts on close
+// does under write pressure, hands the P off, and the fibers queued on it
+// run meanwhile. Here the close waits for a socket's linger, which, unlike
+// the disk's waits, is interruptible: the child turns preemption off, so
+// that only the hand-off can let the sleeper run, with GOMAXPROCS=1.
+TEST(Runtime, CloseHandsOffP) {
+    if (std::getenv("GOPP_TEST_CLOSE_CHILD")) {
+        // 0: the sleeper woke during each close; 1: it waited for one;
+        // 2: a close didn't wait (no linger here).
+        for (bool viaFile : {false, true}) {
+            int peer = -1;
+            int s = lingeringSocket(&peer);
+            if (s < 0) std::_Exit(2);
+            // A fiber that sleeps, and then one that closes s on the
+            // same P; the test's own thread isn't a fiber.
+            auto started = make_chan<empty>(1);
+            auto slept = make_chan<time::Duration>(1);
+            go([started, slept] {
+                auto start = time::Now();
+                started.send(empty{});
+                time::Sleep(20 * time::Millisecond);
+                slept.send(time::Since(start));
+            });
+            started.recv();
+            auto closed = make_chan<time::Duration>(1);
+            go([s, viaFile, closed] {
+                auto t = time::Now();
+                if (viaFile) {
+                    os::NewFile(static_cast<uintptr>(s), "socket")->Close();  // blocking: not on the poller
+                } else {
+                    syscall::Close(s);
+                }
+                closed.send(time::Since(t));
+            });
+            time::Duration sleeping = slept.recv();
+            time::Duration closing = closed.recv();
+            ::close(peer);
+            if (closing < 500 * time::Millisecond) std::_Exit(2);
+            if (sleeping >= 500 * time::Millisecond) std::_Exit(1);
+        }
+        std::_Exit(0);
+    }
+    int status = runChild("Runtime.CloseHandsOffP",
+                           {"GOPP_TEST_CLOSE_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
+    ASSERT_TRUE(WIFEXITED(status)) << status;
+    if (WEXITSTATUS(status) == 2) GTEST_SKIP() << "close(2) of a lingering socket didn't wait";
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "a fiber in close(2) kept its P";
 }
 
 namespace {
