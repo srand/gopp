@@ -9,6 +9,8 @@
 
 #include <gopp/chan.hpp>
 #include <gopp/compress/gzip.hpp>
+#include <gopp/encoding/base64.hpp>
+#include <gopp/net/http/httpproxy.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/sync.hpp>
 
@@ -37,6 +39,11 @@ public:
     bufio::Writer bw;
     bool hasDeadline = false;
     std::optional<tls::ConnectionState> tls;
+    // Whether the connection goes to an http or https proxy that the
+    // requests of http URLs go through (Go's isProxy), and the
+    // Proxy-Authorization header they carry then.
+    bool isProxy = false;
+    string proxyAuth;
     // The result of writing the last request's body, which a fiber of its
     // own does; nil when there was none.
     chan<gopp::error> wrote;
@@ -329,9 +336,16 @@ gopp::error writeRequest(const ptr<persistConn>& pcp, Request& req, bool close) 
     out.reserve(256);
     out.append(req.Method.empty() ? std::string_view("GET") : req.Method.view());
     out.push_back(' ');
+    std::string_view host = req.Host.empty() ? req.URL.Host.view() : req.Host.view();
+    // A proxy gets the absolute URL (Go's Request.write with usingProxy).
+    if (pc.isProxy && !req.URL.Scheme.empty() && req.URL.Opaque.empty()) {
+        out.append(req.URL.Scheme.view());
+        out.append("://");
+        out.append(host);
+    }
     out.append(req.URL.RequestURI().view());
     out.append(" HTTP/1.1\r\nHost: ");
-    out.append(req.Host.empty() ? req.URL.Host.view() : req.Host.view());
+    out.append(host);
     out.append("\r\n");
     // The caller's User-Agent, or the default; none if the caller's is
     // empty, as in Go.
@@ -373,6 +387,13 @@ gopp::error writeRequest(const ptr<persistConn>& pcp, Request& req, bool close) 
         out.append("\r\n");
     }
     req.Header.WriteTo(out, {"Host", "User-Agent", "Content-Length", "Transfer-Encoding", "Trailer"});
+    // The transport's own headers come after the request's, as Go's
+    // extraHeaders do.
+    if (!pc.proxyAuth.empty()) {
+        out.append("Proxy-Authorization: ");
+        out.append(pc.proxyAuth.view());
+        out.append("\r\n");
+    }
     out.append("\r\n");
     if (auto [n, err] = pc.bw.WriteString(out); err) return err;
     if (!req.Body || req.ContentLength == 0) return pc.bw.Flush();
@@ -398,11 +419,11 @@ struct readResult {
 };
 
 // Reads a response header, skipping 1xx responses other than 101.
-readResult readResponseHeader(persistConn& pc, Request& req) {
+readResult readResponseHeader(const ptr<bufio::Reader>& br) {
     for (;;) {
         auto resp = make_ptr<Response>();
         string line;
-        if (gopp::error err = internal::readHeaderBlock(pc.br, 10 << 20, line, resp->Header)) {
+        if (gopp::error err = internal::readHeaderBlock(br, 10 << 20, line, resp->Header)) {
             return {nullptr, err};
         }
         if (line.empty()) return {nullptr, errMalformedResponse};
@@ -423,6 +444,53 @@ readResult readResponseHeader(persistConn& pc, Request& req) {
         if (resp->StatusCode >= 100 && resp->StatusCode < 200 && resp->StatusCode != 101) continue;
         return {resp, nullptr};
     }
+}
+
+// The CONNECT exchange of Go's dialConn: asks the proxy on c for a tunnel
+// to the https target, with hdr and the Proxy-Authorization of the proxy
+// URL, and waits for its 200 for a minute at most (or the request's
+// deadline).
+gopp::error connectTunnel(const ptr<net::Conn>& c, const internal::connectMethod& cm, Header hdr,
+                          std::optional<time::Time> deadline) {
+    if (string pa = cm.proxyAuth(); !pa.empty()) hdr.Set("Proxy-Authorization", pa);
+    std::string out = "CONNECT ";
+    out.append(cm.targetAddr.view());
+    out.append(" HTTP/1.1\r\nHost: ");
+    out.append(cm.targetAddr.view());
+    out.append("\r\n");
+    if (!hdr.Has("User-Agent")) {
+        out.append("User-Agent: gopp-http-client/1.1\r\n");
+    } else if (string ua = hdr.Get("User-Agent"); !ua.empty()) {
+        out.append("User-Agent: ");
+        out.append(ua.view());
+        out.append("\r\n");
+    }
+    hdr.WriteTo(out, {"Host", "User-Agent"});
+    out.append("\r\n");
+
+    time::Time limit = time::Now().Add(time::Minute);
+    if (deadline && deadline->Before(limit)) limit = *deadline;
+    c->SetDeadline(limit);
+    auto fail = [&](gopp::error err) -> gopp::error {
+        if (err && err->Timeout()) return context::DeadlineExceeded;
+        return err;
+    };
+    if (auto [n, err] = c->Write(std::span<const byte>(reinterpret_cast<const byte*>(out.data()), out.size())); err) {
+        return fail(err);
+    }
+    // A reader of its own, dropped after the response: the TLS server
+    // won't speak until spoken to.
+    auto br = make_ptr<bufio::Reader>(c, 4096);
+    readResult rr = readResponseHeader(br);
+    if (rr.err) return fail(rr.err);
+    c->SetDeadline(time::Time{});
+    if (rr.resp->StatusCode != 200) {
+        std::string_view status = rr.resp->Status.view();
+        auto sp = status.find(' ');
+        if (sp == status.npos) return errors::New("unknown status code");
+        return errors::New(string(status.substr(sp + 1)));
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -507,10 +575,6 @@ std::pair<ptr<Response>, gopp::error> Transport::roundTrip(Request& req) {
     }
     if (req.URL.Host.empty()) return {nullptr, errors::New("http: no Host in request URL")};
 
-    std::string addr(req.URL.Host.view());
-    if (req.URL.Port().empty()) addr += https ? ":443" : ":80";
-    std::string key = std::string(req.URL.Scheme.view()) + "://" + addr;
-
     // A context deadline becomes the connection's deadline.
     std::optional<time::Time> deadline;
     if (req.ctx_) {
@@ -527,6 +591,38 @@ std::pair<ptr<Response>, gopp::error> Transport::roundTrip(Request& req) {
                          ascii::EqualFold(req.Header.Get("Upgrade"), "websocket");
     if (requiresHTTP1 && !protos.HTTP1()) return {nullptr, errors::New("http: WebSocket upgrade needs HTTP/1")};
     if (requiresHTTP1) h2c = false;
+
+    // Go's connectMethodForRequest: directly, or through the proxy.
+    internal::connectMethod cm;
+    cm.targetScheme = req.URL.Scheme;
+    cm.targetAddr = internal::canonicalAddr(req.URL);
+    cm.onlyH1 = requiresHTTP1;
+    if (Proxy) {
+        auto [proxyURL, perr] = Proxy(req);
+        if (perr) {
+            if (req.Body) req.Body->Close();
+            return {nullptr, perr};
+        }
+        cm.proxyURL = std::move(proxyURL);
+    }
+    if (cm.proxyURL) {
+        if (cm.proxyURL->Scheme == "socks5" || cm.proxyURL->Scheme == "socks5h") {
+            if (req.Body) req.Body->Close();
+            return {nullptr, errors::New("net/http: SOCKS5 proxies are not supported")};
+        }
+        // go++ doesn't speak h2c to a proxy.
+        h2c = false;
+    }
+    std::string key(cm.key().view());
+    // Go's wrapErr: an error reaching the proxy, typed (Go's issue 16997).
+    auto proxyConnectError = [&](gopp::error err) -> gopp::error {
+        if (!cm.proxyURL) return err;
+        auto oe = make_ptr<net::OpError>();
+        oe->Op = string::fromStatic("proxyconnect");
+        oe->Net = string::fromStatic("tcp");
+        oe->Err = std::move(err);
+        return oe;
+    };
     bool mayH2 = ((https && protos.HTTP2() && internal::http2ClientEnabled) || h2c) && !requiresHTTP1;
     internal::http2ClientOptions h2opts{.responseHeaderTimeout = ResponseHeaderTimeout};
     // Retries a request the server didn't process (after GOAWAY or on a
@@ -555,11 +651,43 @@ std::pair<ptr<Response>, gopp::error> Transport::roundTrip(Request& req) {
                 if (left.ns <= 0) return {nullptr, context::DeadlineExceeded};
                 if (dt.ns == 0 || left < dt) dt = left;
             }
-            auto [c, err] = net::DialTimeout("tcp", addr, dt);
-            if (err) return {nullptr, err};
-            if (https) {
+            auto [c, err] = net::DialTimeout("tcp", cm.addr(), dt);
+            if (err) return {nullptr, proxyConnectError(err)};
+            std::optional<tls::ConnectionState> proxyTLS;
+            if (cm.proxyURL && cm.proxyURL->Scheme == "https") {
+                // TLS to the proxy, which gets HTTP/1 only: CONNECT, or
+                // the requests of http URLs.
                 tls::Config cfg = impl_->clientTlsConfig(*this);
-                if (cfg.ServerName.empty()) cfg.ServerName = req.URL.Hostname();
+                if (cfg.ServerName.empty()) cfg.ServerName = cm.proxyURL->Hostname();
+                cfg.NextProtos = {string::fromStatic("http/1.1")};
+                cfg.ctx_ = nullptr;
+                auto tc = tls::Client(c, cfg);
+                if (TLSHandshakeTimeout.ns > 0) c->SetDeadline(time::Now().Add(TLSHandshakeTimeout));
+                if (gopp::error herr = tc->Handshake()) {
+                    c->Close();
+                    return {nullptr, proxyConnectError(herr)};
+                }
+                c->SetDeadline(time::Time{});
+                proxyTLS = tc->ConnectionState();
+                c = tc;
+            }
+            if (cm.proxyURL && !https) {
+                // http through the proxy: requests carry absolute URLs.
+                pc = make_ptr<persistConn>(key, c);
+                pc->tls = proxyTLS;
+                pc->isProxy = true;
+                pc->proxyAuth = cm.proxyAuth();
+            } else if (cm.proxyURL) {
+                if (gopp::error cerr = connectTunnel(c, cm, ProxyConnectHeader, deadline)) {
+                    c->Close();
+                    return {nullptr, cerr};
+                }
+            }
+            if (pc) {
+                // set above: http through a proxy
+            } else if (https) {
+                tls::Config cfg = impl_->clientTlsConfig(*this);
+                if (cfg.ServerName.empty()) cfg.ServerName = cm.tlsHost();
                 if (requiresHTTP1) {
                     std::erase_if(cfg.NextProtos, [](const string& p) { return p == "h2"; });
                     cfg.ctx_ = nullptr;  // the compiled context offers h2
@@ -604,7 +732,7 @@ std::pair<ptr<Response>, gopp::error> Transport::roundTrip(Request& req) {
             if (ResponseHeaderTimeout.ns > 0 && !deadline) {
                 pc->conn->SetReadDeadline(time::Now().Add(ResponseHeaderTimeout));
             }
-            rr = readResponseHeader(*pc, req);
+            rr = readResponseHeader(pc->br);
             err = rr.err;
             if (ResponseHeaderTimeout.ns > 0 && !deadline) pc->conn->SetReadDeadline(time::Time{});
         }
@@ -698,9 +826,96 @@ std::pair<ptr<Response>, gopp::error> Transport::roundTrip(Request& req) {
 }
 
 const ptr<Transport>& DefaultTransport() {
-    static ptr<Transport>* t = new ptr<Transport>(make_ptr<Transport>());  // never freed
+    static ptr<Transport>* t = [] {
+        auto* p = new ptr<Transport>(make_ptr<Transport>());  // never freed
+        (*p)->Proxy = ProxyFromEnvironment;
+        return p;
+    }();
     return *t;
 }
+
+// ---------------------------------------------------------------------------
+// Proxies
+
+namespace {
+
+using envProxyFunc = std::function<std::pair<std::optional<url::URL>, gopp::error>(const url::URL&)>;
+
+// Go's envProxyFuncValue, read once. A plain mutex guards only the
+// pointer: the environment is read outside it.
+std::mutex envProxyMu;
+std::shared_ptr<envProxyFunc>* envProxyFuncValue = nullptr;  // never freed
+
+std::shared_ptr<envProxyFunc> envProxy() {
+    {
+        std::lock_guard l(envProxyMu);
+        if (envProxyFuncValue) return *envProxyFuncValue;
+    }
+    auto f = std::make_shared<envProxyFunc>(httpproxy::FromEnvironment().ProxyFunc());
+    std::lock_guard l(envProxyMu);
+    if (!envProxyFuncValue) envProxyFuncValue = new std::shared_ptr<envProxyFunc>(std::move(f));
+    return *envProxyFuncValue;
+}
+
+}  // namespace
+
+std::pair<std::optional<url::URL>, gopp::error> ProxyFromEnvironment(Request& req) { return (*envProxy())(req.URL); }
+
+proxyFunc ProxyURL(url::URL fixedURL) {
+    return [u = std::move(fixedURL)](Request&) { return std::pair<std::optional<url::URL>, gopp::error>{u, nullptr}; };
+}
+
+namespace internal {
+
+void resetProxyConfig() {
+    std::lock_guard l(envProxyMu);
+    if (envProxyFuncValue) *envProxyFuncValue = nullptr;
+    envProxyFuncValue = nullptr;  // the old holder leaks, as the first one does
+}
+
+string canonicalAddr(const url::URL& u) {
+    string port = u.Port();
+    if (port.empty()) {
+        if (u.Scheme == "http") port = string::fromStatic("80");
+        else if (u.Scheme == "https") port = string::fromStatic("443");
+        else if (u.Scheme == "socks5") port = string::fromStatic("1080");
+    }
+    return net::JoinHostPort(u.Hostname(), port);
+}
+
+string connectMethod::key() const {
+    string proxy;
+    string addr = targetAddr;
+    if (proxyURL) {
+        proxy = proxyURL->String();
+        if ((proxyURL->Scheme == "http" || proxyURL->Scheme == "https") && targetScheme == "http") addr = {};
+    }
+    return proxy + "|" + targetScheme + (onlyH1 ? ",h1" : "") + "|" + addr;
+}
+
+string connectMethod::proxyAuth() const {
+    if (!proxyURL || !proxyURL->User) return {};
+    auto [password, _] = proxyURL->User->Password();
+    std::string auth = std::string(proxyURL->User->Username().view()) + ":" + std::string(password.view());
+    return "Basic " + base64::StdEncoding.EncodeToString(std::span<const byte>(reinterpret_cast<const byte*>(auth.data()), auth.size()));
+}
+
+string connectMethod::scheme() const { return proxyURL ? proxyURL->Scheme : targetScheme; }
+
+string connectMethod::addr() const { return proxyURL ? canonicalAddr(*proxyURL) : targetAddr; }
+
+string connectMethod::tlsHost() const {
+    std::string_view h = targetAddr.view();
+    // Go's hasPort: a ':' after any ']'.
+    auto colon = h.rfind(':');
+    auto bracket = h.rfind(']');
+    if (colon != h.npos && (bracket == h.npos || colon > bracket)) h = h.substr(0, colon);
+    // Go keeps an IPv6 literal's brackets here; its tls strips them.
+    if (h.starts_with('[') && h.ends_with(']')) h = h.substr(1, h.size() - 2);
+    return string(h);
+}
+
+}  // namespace internal
 
 // ---------------------------------------------------------------------------
 // Requests and the client

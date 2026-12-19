@@ -200,7 +200,47 @@ ptr<http2ClientConn> newHttp2ClientConn(ptr<net::Conn> c, std::optional<tls::Con
 void serveHttp2(const ptr<net::Conn>& c, const ptr<bufio::Reader>& br, const ptr<Handler>& handler,
                  const serverOptions& opts, std::optional<tls::ConnectionState> tlsState);
 
+// Go's canonicalAddr: the URL's host with its port, or the scheme's
+// (http 80, https 443, socks5 1080).
+string canonicalAddr(const url::URL& u);
+
+// Go's connectMethod (client.cpp): how a Transport reaches a request's
+// target, directly or through a proxy; its key() names the pool of
+// connections that can carry the request.
+struct connectMethod {
+    std::optional<url::URL> proxyURL{};  // none for no proxy
+    string targetScheme{};             // "http" or "https"
+    // host:port of the target; not part of the key for http requests
+    // through an http or https proxy, whose connections carry any host's.
+    string targetAddr{};
+    bool onlyH1 = false;  // HTTP/2 disabled
+
+    // Go's connectMethodKey.String(): "proxy|scheme[,h1]|addr".
+    string key() const;
+    // The Proxy-Authorization header for the proxy URL's user info; "" if
+    // none.
+    string proxyAuth() const;
+    // The scheme and host:port of the first hop: the proxy, or the target.
+    string scheme() const;
+    string addr() const;
+    // The host name the target's certificate must match.
+    string tlsHost() const;
+};
+
+// Go's resetProxyConfig (ResetCachedEnvironment in its tests): makes
+// ProxyFromEnvironment read the environment again.
+void resetProxyConfig();
+
 }  // namespace gopp::http::internal
+
+namespace gopp::httpproxy {
+struct Config;
+namespace internal {
+// Go's export_test.go ExportUseProxy: whether cfg proxies requests to
+// addr (host:port), as its NoProxy has it.
+bool useProxy(const Config& cfg, std::string_view addr);
+}  // namespace internal
+}  // namespace gopp::httpproxy
 
 namespace gopp::http::detail {
 

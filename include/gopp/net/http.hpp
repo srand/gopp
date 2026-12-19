@@ -736,9 +736,33 @@ namespace detail {
 class persistConn;
 }
 
+// The type of Transport::Proxy, Go's func(*Request) (*url.URL, error):
+// std::nullopt for no proxy.
+using proxyFunc = std::function<std::pair<std::optional<url::URL>, gopp::error>(Request&)>;
+
+// http.ProxyFromEnvironment: the proxy for req from HTTP_PROXY, HTTPS_PROXY
+// and NO_PROXY (their lowercase forms first), read once, as
+// httpproxy::FromEnvironment's ProxyFunc gives it: the variable of the
+// request's scheme, unless NO_PROXY excludes the host, and none for
+// "localhost" and loopback addresses. A value may be a URL or
+// "host[:port]" (http). Fails for http requests when REQUEST_METHOD is set
+// (a CGI handler).
+std::pair<std::optional<url::URL>, gopp::error> ProxyFromEnvironment(Request& req);
+// http.ProxyURL: a proxy function that always returns fixedURL.
+proxyFunc ProxyURL(url::URL fixedURL);
+
 // http.Transport: HTTP/1.1 with pooled keep-alive connections.
 class Transport final : public RoundTripper {
 public:
+    // The proxy for a request; none if unset or it returns std::nullopt.
+    // An http or https proxy (Go's schemes; socks5 isn't supported in
+    // go++): https requests go through a CONNECT tunnel, http requests are
+    // sent to the proxy with their absolute URLs. The proxy URL's user info
+    // becomes a Basic Proxy-Authorization header. DefaultTransport() uses
+    // ProxyFromEnvironment, as in Go.
+    proxyFunc Proxy{};
+    // Headers sent to the proxy with CONNECT requests.
+    http::Header ProxyConnectHeader{};
     // Idle connections kept per host (http.DefaultMaxIdleConnsPerHost is 2).
     int MaxIdleConnsPerHost = 2;
     // Total idle connections; 0 means no limit.
@@ -774,7 +798,7 @@ private:
     std::shared_ptr<impl> impl_;
 };
 
-// http.DefaultTransport
+// http.DefaultTransport: its Proxy is ProxyFromEnvironment.
 const ptr<Transport>& DefaultTransport();
 
 // http.Client: follows redirects and applies the timeout around a
