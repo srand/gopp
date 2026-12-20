@@ -18,6 +18,7 @@
 
 #include <cerrno>
 #include <type_traits>
+#include <vector>
 
 struct io_uring_sqe;
 
@@ -47,6 +48,10 @@ int uring(F&& prep) {
     return uringCall([](io_uring_sqe* sqe, void* arg) { (*static_cast<std::remove_reference_t<F>*>(arg))(sqe); },
                       &prep);
 }
+
+// The descriptors of the rings made so far, which stay open for good:
+// for the tests, which check that none of them closes one.
+std::vector<int> uringRingFds();
 
 // Runs a system call through io_uring if it supports opcode, otherwise as
 // a blocking call: call() makes the system call, returning -1 and setting

@@ -796,25 +796,61 @@ TEST(XSysUnix, Inotify) {
     EXPECT_FALSE(unix::Close(plain));
 }
 
-// go++: CloseRange marks descriptors close-on-exec, or closes them.
+// go++: CloseRange marks descriptors close-on-exec, or closes them, from
+// first to last and no others. The range holds only the test's own
+// descriptors: whatever lies between a pipe's two ends is anyone's, such
+// as the runtime's io_uring rings, which a range over it closed under the
+// runtime (io_uring_submit then failed with EBADF or EOPNOTSUPP in a
+// later test).
 TEST(XSysUnix, CloseRange) {
     int p[2];
     ASSERT_FALSE(unix::Pipe(p));
-    int lo = std::min(p[0], p[1]), hi = std::max(p[0], p[1]);
+    // Copies of the pipe's ends at lo and lo + 1, and a third descriptor
+    // just past them, which the range leaves alone; none close-on-exec.
+    // F_DUPFD takes the lowest free descriptor from its argument up and
+    // closes none; if another thread took one of these meanwhile, the
+    // test tries higher up.
+    int lo = -1, d[3] = {-1, -1, -1};
+    for (int base = 256; base < 768; base += 32) {
+        bool adjacent = true;
+        for (int k = 0; k < 3 && adjacent; k++) {
+            auto [fd, err] = unix::FcntlInt(uintptr(p[k % 2]), unix::F_DUPFD_, k == 0 ? base : d[0] + k);
+            ASSERT_FALSE(err) << err;
+            d[k] = fd;
+            adjacent = fd == d[0] + k;
+        }
+        if (adjacent) {
+            lo = d[0];
+            break;
+        }
+        for (int& fd : d) {
+            if (fd >= 0) unix::Close(fd);
+            fd = -1;
+        }
+    }
+    unix::Close(p[0]);
+    unix::Close(p[1]);
+    ASSERT_GE(lo, 0) << "no three adjacent free descriptors";
+    int hi = lo + 1, past = d[2];
+
     if (error err = unix::CloseRange(uintptr(lo), uintptr(hi), unix::CLOSE_RANGE_CLOEXEC_)) {
-        unix::Close(p[0]);
-        unix::Close(p[1]);
+        for (int fd : d) unix::Close(fd);
         if (err == unix::ENOSYS_ || err == unix::EINVAL_) GTEST_SKIP() << "close_range: " << err;
         FAIL() << err;
     }
-    for (int fd : p) {
+    for (int fd : {lo, hi}) {
         auto [fl, err] = unix::FcntlInt(uintptr(fd), unix::F_GETFD_, 0);
         ASSERT_FALSE(err) << err;
         EXPECT_NE(fl & unix::FD_CLOEXEC_, 0);
     }
+    auto [pastfl, perr] = unix::FcntlInt(uintptr(past), unix::F_GETFD_, 0);
+    ASSERT_FALSE(perr) << perr;
+    EXPECT_EQ(pastfl & unix::FD_CLOEXEC_, 0);
     ASSERT_FALSE(unix::CloseRange(uintptr(lo), uintptr(hi), 0));
-    auto [fl, err] = unix::FcntlInt(uintptr(p[0]), unix::F_GETFD_, 0);
-    EXPECT_EQ(err, unix::EBADF_);
+    for (int fd : {lo, hi}) EXPECT_EQ(unix::FcntlInt(uintptr(fd), unix::F_GETFD_, 0).second, unix::EBADF_) << fd;
+    // The descriptor past the range is still open.
+    EXPECT_FALSE(unix::FcntlInt(uintptr(past), unix::F_GETFD_, 0).second);
+    EXPECT_FALSE(unix::Close(past));
 }
 
 // go++: PidfdOpen and PidfdGetfd copy a descriptor of a process.

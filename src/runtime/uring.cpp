@@ -32,6 +32,7 @@ struct ring {
     io_uring r;
     lockT cqLock;
     ring* link = nullptr;
+    ring* next = nullptr;  // in allRings
 };
 
 // 0: not initialized; 1: initializing; 2: in use; 3: unavailable.
@@ -40,6 +41,7 @@ bool supported[IORING_OP_LAST] = {};
 
 lockT poolLock;
 ring* pool = nullptr;
+ring* allRings = nullptr;  // every ring made, under poolLock
 
 constexpr unsigned ringEntries = 64;
 
@@ -75,6 +77,10 @@ ring* newRing() noexcept {
         delete rg;
         return nullptr;
     }
+    poolLock.lock();
+    rg->next = allRings;
+    allRings = rg;
+    poolLock.unlock();
     return rg;
 }
 
@@ -206,5 +212,13 @@ int uringCall(void (*prep)(io_uring_sqe*, void*), void* arg) noexcept {
 }
 
 void uringReap(void* rg, glist& list) noexcept { reap(static_cast<ring*>(rg), &list); }
+
+std::vector<int> uringRingFds() {
+    std::vector<int> fds;
+    poolLock.lock();
+    for (ring* rg = allRings; rg; rg = rg->next) fds.push_back(rg->r.ring_fd);
+    poolLock.unlock();
+    return fds;
+}
 
 }  // namespace gopp::runtime
