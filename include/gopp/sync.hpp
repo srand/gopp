@@ -16,6 +16,10 @@ namespace gopp::sync {
 
 // sync.Mutex, with Go's normal and starvation modes. Satisfies the C++
 // Lockable requirements, so std::lock_guard and std::unique_lock work.
+// The unlock of a starving mutex hands it to the fiber that waited longest
+// and runs that fiber at once, as Go's does: the unlocking fiber goes on
+// after it, perhaps on another thread, with its errno kept. It isn't
+// switched out while it unwinds or handles an exception.
 class Mutex {
 public:
     Mutex() noexcept = default;

@@ -6,6 +6,7 @@
 #include <gopp/base.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -826,6 +827,18 @@ void execute(M* m, G* gp) noexcept {
             globrunqput(gp);
             sched.lock.unlock();
             return;
+        case gaction::yieldLocal:
+            // goyield: behind what its P has queued, whose runnext the
+            // scheduler takes first.
+            gp->status.store(gstatus::runnable, std::memory_order_relaxed);
+            if (m->p) {
+                runqput(m->p, gp, false);
+            } else {
+                sched.lock.lock();
+                globrunqput(gp);
+                sched.lock.unlock();
+            }
+            return;
         case gaction::exit:
             gp->status.store(gstatus::dead, std::memory_order_relaxed);
             sched.nfibers.fetch_sub(1, std::memory_order_relaxed);
@@ -1283,6 +1296,22 @@ void Gosched() {
     nopreemptGuard g{gp};
     if (!gp->m->p) exitsyscall();
     mcall(gp, gaction::yield);
+}
+
+void goyield() noexcept {
+    G* gp = getg();
+    if (!gp || gp->isThread || gp->nopreempt != 0) return;
+    // The C++ runtime keeps the exceptions being thrown and handled for
+    // each thread, not for each fiber: a fiber isn't switched out here
+    // while it unwinds or handles one, as its caller doesn't expect to be.
+    if (std::uncaught_exceptions() != 0 || std::current_exception()) return;
+    nopreemptGuard g{gp};
+    if (!gp->m || !gp->m->p) return;
+    // The caller doesn't expect to park either: errno is the fiber's across
+    // the switch, whichever thread resumes it.
+    const int e = errno;
+    mcall(gp, gaction::yieldLocal);
+    errno = e;
 }
 
 void entersyscall() noexcept {

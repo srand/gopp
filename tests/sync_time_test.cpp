@@ -1,5 +1,9 @@
+#include "go_helper.hpp"
+
+#include <gopp/base.hpp>
 #include <gopp/chan.hpp>
 #include <gopp/context.hpp>
+#include <gopp/fmt.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/time.hpp>
@@ -7,7 +11,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cerrno>
 #include <mutex>
+#include <string>
 
 using namespace gopp;
 using namespace std::chrono_literals;
@@ -44,6 +50,109 @@ TEST(Sync, MutexParksWhileHeld) {
     time::Sleep(5ms);
     mu.unlock();
     EXPECT_EQ(got.recv(), 1);
+}
+
+// Go's TestMutexFairness (sync/mutex_test.go, Go 1.27.3): a fiber that
+// takes the mutex again as soon as it has released it doesn't keep another
+// from it.
+TEST(Sync, MutexFairness) {
+    sync::Mutex mu;
+    auto stop = make_chan<bool>();
+    go([&mu, stop] {
+        for (;;) {
+            mu.lock();
+            time::Sleep(100us);
+            mu.unlock();
+            bool stopped = false;
+            select(recv(stop, [&](bool) { stopped = true; }), defaultCase([] {}));
+            if (stopped) return;
+        }
+    });
+    auto done = make_chan<bool>(1);
+    go([&mu, done] {
+        for (int i = 0; i < 10; i++) {
+            time::Sleep(100us);
+            mu.lock();
+            mu.unlock();
+        }
+        done.send(true);
+    });
+    bool acquired = false;
+    select(recv(done, [&](bool) { acquired = true; }), recv(time::After(10 * time::Second), [](time::Time) {}));
+    EXPECT_TRUE(acquired) << "can't acquire Mutex in 10 seconds";
+    stop.send(true);  // the first fiber has returned before mu goes
+}
+
+namespace {
+
+// The helper of Sync.MutexStarvingHandoff: prints the order in which the
+// fiber that unlocks a starving mutex (A) and the one that waited for it (B)
+// go on, and whether A's errno is still its own. With the argument "catch",
+// A unlocks the mutex while it handles an exception.
+void mutexHandoffChild(const std::vector<std::string>& args) {
+    const bool inCatch = !args.empty() && args[0] == "catch";
+    std::string order;
+    bool errnoKept = false;
+    sync::WaitGroup wg;
+    wg.Go([&] {
+        sync::Mutex mu;
+        auto done = make_chan<int>(1);
+        mu.lock();
+        go([&] {
+            mu.lock();
+            errno = ERANGE;
+            order += 'B';
+            mu.unlock();
+            done.send(1);
+        });
+        time::Sleep(5ms);  // B waits for the mutex, for longer than a mutex lets one wait
+        mu.unlock();       // wakes B,
+        mu.lock();         // which finds the mutex taken again, and makes it starve
+        for (int i = 0; i < 3; i++) runtime::Gosched();
+        errno = EDOM;
+        if (inCatch) {
+            try {
+                throw 1;
+            } catch (int) {
+                mu.unlock();
+                errnoKept = errno == EDOM;
+                order += 'A';
+            }
+        } else {
+            mu.unlock();  // hands the mutex to B
+            errnoKept = errno == EDOM;
+            order += 'A';
+        }
+        done.recv();
+    });
+    wg.Wait();
+    fmt::Println("{} {}", order, errnoKept);
+}
+
+const bool mutexHandoffChildRegistered = go_helper::registerHelper("mutexhandoff", mutexHandoffChild);
+
+std::string mutexHandoff(const std::vector<std::string>& args) {
+    auto cmd = go_helper::helperCommand("mutexhandoff", args);
+    cmd->Env = append(cmd->Environ(), string("GOMAXPROCS=1"));  // one P: the order is the scheduler's alone
+    auto [out, err] = cmd->Output();
+    EXPECT_FALSE(err) << err;
+    return std::string(asStringView(out));
+}
+
+}  // namespace
+
+// The unlock of a starving mutex hands it to the fiber that waited longest
+// and runs that fiber at once, as Go's does (the direct handoff of
+// semrelease), rather than leave the mutex with a fiber that doesn't run
+// until the one that unlocked it parks. errno stays the unlocking fiber's.
+TEST(Sync, MutexStarvingHandoffRunsTheWaiter) {
+    EXPECT_EQ(mutexHandoff({}), "BA true\n");
+}
+
+// Not while the unlocking fiber handles an exception: the C++ runtime keeps
+// that for the thread, so the fiber goes on, and the waiter runs after it.
+TEST(Sync, MutexStarvingHandoffNotWhileHandlingAnException) {
+    EXPECT_EQ(mutexHandoff({"catch"}), "AB true\n");
 }
 
 TEST(Sync, RWMutex) {

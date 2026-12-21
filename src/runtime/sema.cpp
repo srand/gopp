@@ -101,9 +101,18 @@ void semrelease(std::atomic<uint32_t>* addr, bool handoff) noexcept {
     if (s) root.nwait.fetch_sub(1);
     root.lock.unlock();
     if (s) {
-        if (handoff && cansemacquire(addr)) s->ticket = true;
+        const bool direct = handoff && cansemacquire(addr);
+        if (direct) s->ticket = true;
         G* gp = s->g;  // s lives on the waiter's stack: don't touch it after ready
         ready(gp);
+        // Direct handoff, as Go's semrelease does: the waiter has the
+        // semaphore already, and ready put it in this P's runnext, so the
+        // scheduler is called to run it now. It would otherwise hold a
+        // starving mutex without running until this fiber parks, however
+        // long that takes, and every other fiber that needs the mutex
+        // would queue behind it. Only with handoff, the starving regime:
+        // elsewhere another fiber may take the semaphore meanwhile.
+        if (direct) goyield();
     }
 }
 
