@@ -1008,10 +1008,10 @@ gopp::error Unmount(std::string_view target, int flags);
 // File systems, descriptors, processes and resources (Go's syscall_linux.go
 // and syscall_unix.go). The calls that can wait go through io_uring where
 // it has the operation (Stat, Fstat, Read, Write, Pread, Pwrite, Openat,
-// Fsync, Ftruncate), which parks only the calling fiber; the others
-// (Flock, Wait4, Statfs, Mount, ...) are blocking calls, whose thread hands
-// its processor to another meanwhile, as Go's entersyscall does. Calls
-// that never wait (Dup2, Pipe2, Getrusage, ...) are plain system calls.
+// Fsync, Ftruncate), which parks only the calling fiber. Of the others,
+// those that wait (Flock, Wait4, ...) hand their thread's processor to
+// another at once; file system calls (Statfs, Fchmod, ...) keep it unless
+// they last (runtime::inSyscall). Dup2, Pipe2, ... are plain system calls.
 //
 // Unlike Go's, these retry a call that EINTR interrupted: go++'s
 // preemption signal (SIGURG) would otherwise make EINTR common.
@@ -1381,8 +1381,8 @@ gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span
 
 // syscall.Syscall, Syscall6, RawSyscall and RawSyscall6: a system call by
 // number (SYS_ constants of <sys/syscall.h>, or unix::SYS_...). Syscall
-// is a blocking call (its thread hands off its processor); RawSyscall is
-// not, for calls that don't wait. Go returns err as an Errno that is 0 on
+// may wait (its thread loses its processor if the call lasts); RawSyscall
+// is for calls that don't wait. Go returns err as an Errno that is 0 on
 // success; go++ returns a nil error then.
 std::tuple<uintptr, uintptr, gopp::error> Syscall(uintptr trap, uintptr a1, uintptr a2, uintptr a3);
 std::tuple<uintptr, uintptr, gopp::error> Syscall6(uintptr trap, uintptr a1, uintptr a2, uintptr a3, uintptr a4,

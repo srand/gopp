@@ -49,7 +49,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
 
 ### Runtime model to keep in mind
 
-- Anything that waits must **park the fiber**, not block the thread. Channels, `sync`, timers, `context`, network I/O and io_uring file calls already park. A blocking syscall that can't park must go through `runtime::blocking`, which hands the P to another thread, as Go's entersyscall does.
+- Anything that waits must **park the fiber**, not block the thread. Channels, `sync`, timers, `context`, network I/O and io_uring file calls already park. A blocking syscall that can't park must go through `runtime::blocking`, which hands the P to another thread at once (Go's `entersyscallblock`). A system call that usually returns at once, as a file system call does, goes through `runtime::inSyscall` (Go's `entersyscall`): its thread keeps the P, and sysmon hands it off only if the call lasts.
 - **Never park inside a function-local `static` initializer or `std::call_once`.** That includes os file I/O, `sync::Mutex`, channels and `runtime::blocking`. Other fibers block their threads, and keep their Ps, on the C++ guard, which deadlocks. Let the static only allocate, and do the loading under `sync::Once`, as `src/mime/type.cpp` and `src/net/dnsconfig.cpp` do. Plain raw syscalls are fine. The `Net.ConcurrentFirstUse` test covers this case.
 - Preemption moves the P, not the fiber: a fiber is never switched out mid-code, so `thread_local` and `errno` stay valid. Syscalls made outside `runtime::blocking` may get `EINTR` from SIGURG.
 - Sockets and pipes stay on epoll on purpose. io_uring for networking was benchmarked and lost.

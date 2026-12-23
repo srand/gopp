@@ -118,6 +118,28 @@ TEST(Runtime, BlockingCallHandsOffProcessor) {
     wg.Wait();
 }
 
+TEST(Runtime, SyscallThatLastsLosesItsProcessor) {
+    // With GOMAXPROCS fibers in system calls that last (runtime::inSyscall,
+    // Go's entersyscall), others still run: sysmon hands their processors
+    // off.
+    int procs = runtime::GOMAXPROCS();
+    sync::WaitGroup wg;
+    std::atomic<int> entered{0};
+    for (int i = 0; i < procs; i++) {
+        wg.Go([&] {
+            runtime::inSyscall s;
+            entered.fetch_add(1);
+            std::this_thread::sleep_for(400ms);
+        });
+    }
+    while (entered.load() < procs) std::this_thread::sleep_for(1ms);
+    auto start = time::Now();
+    auto ran = make_chan<time::Duration>(1);
+    go([ran, start] { ran.send(time::Since(start)); });
+    EXPECT_LT(ran.recv(), 200 * time::Millisecond);
+    wg.Wait();
+}
+
 TEST(Runtime, PingPong) {
     auto ping = make_chan<int>();
     auto pong = make_chan<int>();
@@ -425,6 +447,106 @@ TEST(Runtime, PreemptOffSwitch) {
                            {"GOPP_TEST_PREEMPT_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
     ASSERT_TRUE(WIFEXITED(status)) << status;
     EXPECT_EQ(WEXITSTATUS(status), 0) << "the fiber was preempted with asyncpreemptoff=1";
+}
+
+// A system call that returns at once keeps its P (runtime::inSyscall, Go's
+// entersyscall): the fiber queued on the P doesn't run meanwhile, as it
+// would at once if each call handed the P to another thread. With
+// GOMAXPROCS=1 and preemption off, so that only a hand-off could run it.
+TEST(Runtime, ShortSyscallKeepsItsProcessor) {
+    if (std::getenv("GOPP_TEST_SYSCALL_CHILD")) {
+        // 0: in some round the queued fiber waited for the calls to end;
+        // 1: it ran during them in every round.
+        int kept = 0;
+        for (int round = 0; round < 5; round++) {
+            auto done = make_chan<bool>(1);
+            go([done] {
+                std::atomic<bool> ran{false};
+                sync::WaitGroup wg;
+                wg.Go([&ran] { ran.store(true); });  // queued on this fiber's P
+                for (int i = 0; i < 200; i++) {
+                    runtime::inSyscall s;
+                    (void)::getppid();
+                }
+                bool during = ran.load();
+                wg.Wait();
+                done.send(!during);
+            });
+            if (done.recv()) kept++;
+        }
+        std::_Exit(kept > 0 ? 0 : 1);
+    }
+    int status = runChild("Runtime.ShortSyscallKeepsItsProcessor",
+                           {"GOPP_TEST_SYSCALL_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
+    ASSERT_TRUE(WIFEXITED(status)) << status;
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "each system call handed its P off";
+}
+
+// Calls that last, whose Ps sysmon hands to other threads, mixed with short
+// ones and with fibers that park: a thread whose call lasted finds a P in a
+// system call when it returns, its own or one another thread has since
+// entered a call on, and takes it. The scheduler's state checks (acquirep,
+// releasep) abort the child if a P then has two threads, or the wrong one.
+TEST(Runtime, SyscallsThatLastAndShortOnesShareProcessors) {
+    if (std::getenv("GOPP_TEST_SYSCALL_CHILD")) {
+        sync::WaitGroup wg;
+        std::atomic<uint64_t> calls{0};
+        for (int f = 0; f < 32; f++) {
+            wg.Go([f, &calls] {
+                auto end = std::chrono::steady_clock::now() + 1500ms;
+                unsigned seed = 12345u + static_cast<unsigned>(f) * 7919u;
+                while (std::chrono::steady_clock::now() < end) {
+                    seed = seed * 1103515245u + 12345u;
+                    unsigned r = (seed >> 16) % 16;
+                    {
+                        runtime::inSyscall s;
+                        if (r < 6) {
+                            ::usleep(20 + (seed >> 20) % 200);  // lasts a sysmon round or more
+                        } else {
+                            (void)::getppid();
+                        }
+                    }
+                    calls.fetch_add(1, std::memory_order_relaxed);
+                    if (r == 7) runtime::Gosched();
+                    if (r == 8) time::Sleep(50 * time::Microsecond);
+                }
+            });
+        }
+        wg.Wait();
+        std::_Exit(calls.load() > 0 ? 0 : 1);
+    }
+    int status = runChild("Runtime.SyscallsThatLastAndShortOnesShareProcessors",
+                           {"GOPP_TEST_SYSCALL_CHILD=1", "GOMAXPROCS=4", "GOTRACEBACK=single"});
+    ASSERT_TRUE(WIFEXITED(status)) << status;
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+// A fiber that makes one short system call after another is preempted as
+// one that computes is: its calls don't end its run for sysmon. With
+// GOMAXPROCS=1 the sleeper waits for the P.
+TEST(Runtime, FiberThatLoopsOnSyscallsIsPreempted) {
+    if (std::getenv("GOPP_TEST_SYSCALL_CHILD")) {
+        sync::WaitGroup wg;
+        wg.Go([] {
+            auto end = std::chrono::steady_clock::now() + 300ms;
+            while (std::chrono::steady_clock::now() < end) {
+                runtime::inSyscall s;
+                (void)::getppid();
+            }
+        });
+        auto start = time::Now();
+        auto took = make_chan<time::Duration>(1);
+        go([took, start] {
+            time::Sleep(10 * time::Millisecond);
+            took.send(time::Since(start));
+        });
+        time::Duration elapsed = took.recv();
+        wg.Wait();
+        std::_Exit(elapsed < 150 * time::Millisecond ? 0 : 1);
+    }
+    int status = runChild("Runtime.FiberThatLoopsOnSyscallsIsPreempted", {"GOPP_TEST_SYSCALL_CHILD=1", "GOMAXPROCS=1"});
+    ASSERT_TRUE(WIFEXITED(status)) << status;
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "the sleeper waited for the fiber that loops on system calls";
 }
 
 namespace {

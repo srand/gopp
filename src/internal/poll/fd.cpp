@@ -31,17 +31,18 @@ constexpr uint64_t closedBit = uint64_t(1) << 63;
 
 // close(2), not retried after EINTR (on Linux the descriptor is closed
 // anyway); 0 or -errno. A descriptor that isn't on the poller (a regular
-// file, a device) is closed as a blocking call, as Go's Close is a
-// Syscall: closing a file that was truncated and rewritten makes ext4
-// (auto_da_alloc) start its writeback, which under write pressure waits for
-// the disk for a second or more, and the fibers queued on the P, network
-// ones included, would wait as long. Sockets and pipes close without
-// waiting for the disk and stay direct calls.
+// file, a device) is closed as a system call the scheduler knows of
+// (runtime::inSyscall), as Go's Close is a Syscall: closing a file that was
+// truncated and rewritten makes ext4 (auto_da_alloc) start its writeback,
+// which under write pressure waits for the disk for a second or more, and
+// the fibers queued on the P, network ones included, would wait as long if
+// sysmon didn't hand the P off. Sockets and pipes close without waiting
+// for the disk and stay direct calls.
 int closeFd(int fd, bool polled) noexcept {
     if (polled) return ::close(fd) < 0 ? -errno : 0;
     int r;
     {
-        runtime::blockingCall b;
+        runtime::inSyscall b;
         r = ::close(fd) < 0 ? -errno : 0;  // errno before exitsyscall, which may move the fiber
     }
     return r;
@@ -52,12 +53,13 @@ constexpr std::size_t maxRw = std::size_t(1) << 30;
 
 error errnoError(int e) { return syscall::errnoError(e); }
 
-// A system call that may block: on a blocking descriptor, its thread hands
-// its processor off meanwhile.
+// A file system call on a blocking descriptor: one that usually returns at
+// once (runtime::inSyscall), whose thread keeps its processor unless the
+// call lasts.
 template <typename F>
 auto sys(bool blocking, F&& f) {
     if (blocking) {
-        runtime::blockingCall b;
+        runtime::inSyscall b;
         return f();
     }
     return f();

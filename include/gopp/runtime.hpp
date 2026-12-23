@@ -43,18 +43,37 @@ uint64 goid() noexcept;
 // Monotonic clock in nanoseconds.
 int64 nanotime() noexcept;
 
-// Marks a call that blocks its thread, such as file I/O or a C library
-// call. The thread's processor is handed to another thread meanwhile, as Go
-// does around blocking system calls.
+// Marks a call that blocks its thread, such as a wait for a child process
+// or a C library call (Go's entersyscallblock). The thread's processor is
+// handed to another thread at once, and exitsyscall gets the thread one
+// again, or queues the fiber until one is free.
+void entersyscallblock() noexcept;
+// Marks a system call that usually returns at once, such as a file system
+// call (Go's entersyscall). The thread keeps its processor, marked as in a
+// system call, and exitsyscall takes it back with one atomic operation.
+// sysmon hands the processor to another thread when the call lasts: after
+// one of its rounds (20 µs and more) while fibers wait for a processor,
+// after 10 ms otherwise. The fibers queued on the processor meanwhile are
+// there for other threads to steal.
 void entersyscall() noexcept;
+// Ends either.
 void exitsyscall() noexcept;
 
 class blockingCall {
 public:
-    blockingCall() noexcept { entersyscall(); }
+    blockingCall() noexcept { entersyscallblock(); }
     ~blockingCall() { exitsyscall(); }
     blockingCall(const blockingCall&) = delete;
     blockingCall& operator=(const blockingCall&) = delete;
+};
+
+// A system call that usually returns at once (entersyscall).
+class inSyscall {
+public:
+    inSyscall() noexcept { entersyscall(); }
+    ~inSyscall() { exitsyscall(); }
+    inSyscall(const inSyscall&) = delete;
+    inSyscall& operator=(const inSyscall&) = delete;
 };
 
 #if defined(_WIN32)

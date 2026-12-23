@@ -112,7 +112,7 @@ int statat(int dirfd, const char* name, Stat_t* st, int flags) noexcept {
             struct stat s;
             int r, e;
             {
-                runtime::blockingCall b;
+                runtime::inSyscall b;
                 r = ::fstatat(dirfd, name, &s, flags);
                 e = errno;
             }
@@ -146,6 +146,24 @@ bool cstr(std::string_view s, std::string& out) {
     if (s.find('\0') != std::string_view::npos) return false;
     out.assign(s);
     return true;
+}
+
+// Runs a file system call that usually returns at once (runtime::inSyscall:
+// its thread keeps its processor unless the call lasts), retrying after
+// EINTR; returns its result, or -errno.
+template <typename F>
+long fileSys(F&& f) {
+    for (;;) {
+        long r;
+        int e;
+        {
+            runtime::inSyscall b;
+            r = static_cast<long>(f());
+            e = errno;
+        }
+        if (r >= 0) return r;
+        if (e != EINTR) return -e;
+    }
 }
 
 // Runs a call that may wait as a blocking call, retrying after EINTR;
@@ -249,14 +267,14 @@ gopp::error Statfs(std::string_view path, Statfs_t* buf) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
     struct statfs s;
-    if (gopp::error err = errOf(blockingSys([&] { return ::statfs(p.c_str(), &s); }))) return err;
+    if (gopp::error err = errOf(fileSys([&] { return ::statfs(p.c_str(), &s); }))) return err;
     fromStatfs(s, buf);
     return nullptr;
 }
 
 gopp::error Fstatfs(int fd, Statfs_t* buf) {
     struct statfs s;
-    if (gopp::error err = errOf(blockingSys([&] { return ::fstatfs(fd, &s); }))) return err;
+    if (gopp::error err = errOf(fileSys([&] { return ::fstatfs(fd, &s); }))) return err;
     fromStatfs(s, buf);
     return nullptr;
 }
@@ -272,7 +290,7 @@ gopp::error Mkfifo(std::string_view path, uint32 mode) { return Mknod(path, mode
 gopp::error Mknod(std::string_view path, uint32 mode, int dev) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
-    return errOf(blockingSys([&] { return ::mknodat(AT_FDCWD, p.c_str(), mode, static_cast<dev_t>(dev)); }));
+    return errOf(fileSys([&] { return ::mknodat(AT_FDCWD, p.c_str(), mode, static_cast<dev_t>(dev)); }));
 }
 
 std::pair<int, gopp::error> Open(std::string_view path, int mode, uint32 perm) {
@@ -289,12 +307,13 @@ std::pair<int, gopp::error> Openat(int dirfd, std::string_view path, int flags, 
 }
 
 gopp::error Close(int fd) {
-    // A blocking call, as Go's is a Syscall: closing a file may wait for
-    // the disk (see poll::FD's close). close(2) mustn't be retried after
+    // A system call the scheduler knows of, as Go's is a Syscall: closing
+    // a file may wait for the disk (see poll::FD's close), and sysmon then
+    // hands the P off. close(2) mustn't be retried after
     // EINTR: the descriptor is gone.
     int e;
     {
-        runtime::blockingCall b;
+        runtime::inSyscall b;
         e = ::close(fd) < 0 ? errno : 0;
     }
     if (e != 0 && e != EINTR) return errnoError(e);
@@ -371,7 +390,7 @@ gopp::error Ftruncate(int fd, int64 length) {
 gopp::error Truncate(std::string_view path, int64 length) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
-    return errOf(blockingSys([&] { return ::truncate(p.c_str(), length); }));
+    return errOf(fileSys([&] { return ::truncate(p.c_str(), length); }));
 }
 
 gopp::error UtimesNano(std::string_view path, std::span<const Timespec> ts) {
@@ -379,19 +398,19 @@ gopp::error UtimesNano(std::string_view path, std::span<const Timespec> ts) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
     struct timespec t[2] = {{ts[0].Sec, ts[0].Nsec}, {ts[1].Sec, ts[1].Nsec}};
-    return errOf(blockingSys([&] { return ::utimensat(AT_FDCWD, p.c_str(), t, 0); }));
+    return errOf(fileSys([&] { return ::utimensat(AT_FDCWD, p.c_str(), t, 0); }));
 }
 
 gopp::error Chmod(std::string_view path, uint32 mode) { return Fchmodat(AT_FDCWD, path, mode, 0); }
 
-gopp::error Fchmod(int fd, uint32 mode) { return errOf(blockingSys([&] { return ::fchmod(fd, mode); })); }
+gopp::error Fchmod(int fd, uint32 mode) { return errOf(fileSys([&] { return ::fchmod(fd, mode); })); }
 
 gopp::error Fchmodat(int dirfd, std::string_view path, uint32 mode, int flags) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
-    if (flags == 0) return errOf(blockingSys([&] { return ::syscall(SYS_fchmodat, dirfd, p.c_str(), mode); }));
+    if (flags == 0) return errOf(fileSys([&] { return ::syscall(SYS_fchmodat, dirfd, p.c_str(), mode); }));
     // Linux's fchmodat doesn't take flags, but fchmodat2 does.
-    long r = blockingSys([&] { return ::syscall(SYS_fchmodat2, dirfd, p.c_str(), mode, flags); });
+    long r = fileSys([&] { return ::syscall(SYS_fchmodat2, dirfd, p.c_str(), mode, flags); });
     if (r == -ENOSYS) {
         // fchmodat2 isn't available. If the flags are known to be valid,
         // return EOPNOTSUPP to indicate that fchmodat doesn't support them.
@@ -402,7 +421,7 @@ gopp::error Fchmodat(int dirfd, std::string_view path, uint32 mode, int flags) {
 }
 
 gopp::error Fchown(int fd, int uid, int gid) {
-    return errOf(blockingSys([&] { return ::fchown(fd, static_cast<uid_t>(uid), static_cast<gid_t>(gid)); }));
+    return errOf(fileSys([&] { return ::fchown(fd, static_cast<uid_t>(uid), static_cast<gid_t>(gid)); }));
 }
 
 gopp::error Access(std::string_view path, uint32 mode) { return Faccessat(AT_FDCWD, path, mode, 0); }
@@ -436,11 +455,11 @@ bool isCapDacOverrideSet() {
 gopp::error Faccessat(int dirfd, std::string_view path, uint32 mode, int flags) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
-    if (flags == 0) return errOf(blockingSys([&] { return ::syscall(SYS_faccessat, dirfd, p.c_str(), mode); }));
+    if (flags == 0) return errOf(fileSys([&] { return ::syscall(SYS_faccessat, dirfd, p.c_str(), mode); }));
 
     // Attempt to use the newer faccessat2, which supports flags directly,
     // falling back if it doesn't exist.
-    long r = blockingSys([&] { return ::syscall(SYS_faccessat2, dirfd, p.c_str(), mode, flags); });
+    long r = fileSys([&] { return ::syscall(SYS_faccessat2, dirfd, p.c_str(), mode, flags); });
     if (r != -ENOSYS && r != -EPERM) return errOf(r);
 
     // The Linux kernel faccessat system call does not take any flags.
@@ -493,10 +512,10 @@ gopp::error Faccessat(int dirfd, std::string_view path, uint32 mode, int flags) 
 gopp::error Chdir(std::string_view path) {
     std::string p;
     if (!cstr(path, p)) return EINVAL_;
-    return errOf(blockingSys([&] { return ::chdir(p.c_str()); }));
+    return errOf(fileSys([&] { return ::chdir(p.c_str()); }));
 }
 
-gopp::error Fchdir(int fd) { return errOf(blockingSys([&] { return ::fchdir(fd); })); }
+gopp::error Fchdir(int fd) { return errOf(fileSys([&] { return ::fchdir(fd); })); }
 
 int Umask(int mask) noexcept { return static_cast<int>(::umask(static_cast<mode_t>(mask))); }
 
@@ -728,7 +747,7 @@ std::tuple<uintptr, uintptr, gopp::error> Syscall6(uintptr trap, uintptr a1, uin
     long r;
     int e;
     {
-        runtime::blockingCall b;
+        runtime::inSyscall b;  // as Go's Syscall: entersyscall
         r = ::syscall(static_cast<long>(trap), a1, a2, a3, a4, a5, a6);
         e = errno;
     }

@@ -914,11 +914,32 @@ bool workWaiting(P* pp) noexcept {
            (sched.runqsize.load(std::memory_order_relaxed) > 0 && sched.npidle.load(std::memory_order_relaxed) == 0);
 }
 
-// sysmon's view of a P: the schedtick it last saw and when.
+// sysmon's view of a P: the schedtick it last saw and when, and the
+// system call it last saw it in and when.
 struct sysmonPdesc {
     uint32_t schedtick = 0;
     int64_t schedwhen = 0;
+    bool syscallseen = false;
+    uint32_t syscalltick = 0;
+    int64_t syscallwhen = 0;
 };
+
+// Takes pp from the M that left it in a system call, if it is still
+// there: for that M, which then goes on with it.
+bool takeSyscallP(P* pp) noexcept {
+    uint32_t one = 1;
+    return pp->insyscall.load(std::memory_order_relaxed) == 1 &&
+           pp->insyscall.compare_exchange_strong(one, 0, std::memory_order_acq_rel);
+}
+
+// The same for anyone else, who hands it off: the P is then no M's. Until
+// here it counted as running on its M (see entersyscall).
+bool retakeSyscallP(P* pp) noexcept {
+    if (!takeSyscallP(pp)) return false;
+    pp->m.store(nullptr, std::memory_order_relaxed);
+    pp->running.store(false, std::memory_order_relaxed);
+    return true;
+}
 
 // Asks the M of each P that has run one fiber for forcePreempt, while
 // work waits, to give the P up. Returns whether it asked any.
@@ -935,8 +956,27 @@ bool retake(std::vector<sysmonPdesc>& pd, int64_t now) noexcept {
         P* pp = &sched.allp[i];
         uint32_t t = pp->schedtick.load(std::memory_order_relaxed);
         M* mp = pp->m.load(std::memory_order_acquire);
-        if (!pp->running.load(std::memory_order_relaxed) || !mp || t != pd[i].schedtick) {
-            pd[i] = {t, now};
+        if (t != pd[i].schedtick) {
+            pd[i].schedtick = t;
+            pd[i].schedwhen = now;
+            continue;
+        }
+        if (pp->insyscall.load(std::memory_order_relaxed) != 0) {
+            // In a system call, which doesn't end the fiber's run (as in
+            // Go, whose syscalls leave schedtick alone): a fiber that makes
+            // one short call after another is preempted as any other, and
+            // without a signal, as its M isn't using the P. The fiber gets
+            // a P, or is queued, when its call returns: no thread is added.
+            if (now - pd[i].schedwhen >= forcePreempt && workWaiting(pp) && retakeSyscallP(pp)) {
+                pd[i].schedwhen = now;
+                sysmonRetakes.fetch_add(1, std::memory_order_relaxed);
+                handoffp(pp);
+                asked = true;
+            }
+            continue;
+        }
+        if (!pp->running.load(std::memory_order_relaxed) || !mp) {
+            pd[i].schedwhen = now;
             continue;
         }
         if (budget <= 0) continue;
@@ -950,6 +990,44 @@ bool retake(std::vector<sysmonPdesc>& pd, int64_t now) noexcept {
         asked = true;
     }
     return asked;
+}
+
+// Hands off the Ps whose Ms are in a system call that lasts (Go's retake
+// of _Psyscall Ps): one that sysmon saw a round ago already. As in Go, a P
+// with nothing queued stays with its M for forcePreempt while other Ps are
+// idle or their Ms look for work: nothing waits for it. Returns how many
+// it handed off; pending is set if it saw a call for the first time that
+// it would take the P from, so that the next round comes soon.
+int retakeSyscalls(std::vector<sysmonPdesc>& pd, int64_t now, bool& pending) noexcept {
+    int n = 0;
+    for (int32_t i = 0; i < sched.gomaxprocs; i++) {
+        P* pp = &sched.allp[i];
+        if (pp->insyscall.load(std::memory_order_acquire) == 0) {
+            pd[i].syscallseen = false;
+            continue;
+        }
+        uint32_t t = pp->syscalltick.load(std::memory_order_relaxed);
+        bool first = !pd[i].syscallseen || t != pd[i].syscalltick;
+        if (first) {
+            pd[i].syscallseen = true;
+            pd[i].syscalltick = t;
+            pd[i].syscallwhen = now;
+        }
+        if (runqempty(pp) && sched.nmspinning.load(std::memory_order_relaxed) + sched.npidle.load(std::memory_order_relaxed) > 0 &&
+            now - pd[i].syscallwhen < forcePreempt) {
+            continue;
+        }
+        if (first) {
+            pending = true;
+            continue;
+        }
+        if (!retakeSyscallP(pp)) continue;
+        pd[i].syscallseen = false;
+        handoffp(pp);
+        n++;
+    }
+    sysmonRetakes.fetch_add(n, std::memory_order_relaxed);
+    return n;
 }
 
 // Hands off the Ps that SIGURG handlers gave up. Returns how many.
@@ -1012,6 +1090,10 @@ void sysmon() {
             if (handoffRetaken(retaken) > 0) polled = true;
             if (retake(pd, now)) polled = true;
         }
+        // The Ps of system calls that last, whether or not fibers are
+        // preempted.
+        bool pending = false;
+        if (retakeSyscalls(pd, now, pending) > 0 || pending) polled = true;
         if (polled) {
             idle = 0;
             delay = 20'000;
@@ -1314,12 +1396,32 @@ void goyield() noexcept {
     errno = e;
 }
 
-void entersyscall() noexcept {
+void entersyscallblock() noexcept {
     M* m = getm();
     nopreemptGuard g{fiberOf(m)};
     if (!m || !m->p || !m->curg) return;
     P* pp = releasep(m);
     handoffp(pp);
+}
+
+// Go's entersyscall: the M leaves its P where it is, marked as in a system
+// call, without the scheduler's lock or a wakeup of another M, which cost
+// more than most file system calls take. Go's reasons apply: most calls
+// return within microseconds, and the P's M is back before another could
+// have started on its work.
+void entersyscall() noexcept {
+    M* m = getm();
+    nopreemptGuard g{fiberOf(m)};
+    if (!m || !m->p || !m->curg) return;
+    // The P stays as it is, running on m, for whoever reads it: sysmon
+    // sees no P between two states, whose run it would start to time
+    // again. Only m->p says that m doesn't use it.
+    P* pp = m->p;
+    m->p = nullptr;
+    m->oldp = pp;
+    pp->syscalltick.store(pp->syscalltick.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    // From here on sysmon, or the preemption handler, may take the P.
+    pp->insyscall.store(1, std::memory_order_release);
 }
 
 // Must not be called with runtime locks held: with no idle P, the fiber is
@@ -1328,7 +1430,32 @@ void entersyscall() noexcept {
 void exitsyscall() noexcept {
     M* m = getm();
     nopreemptGuard g{fiberOf(m)};
-    if (!m || m->p || !m->curg) return;
+    if (!m || !m->curg) return;
+    if (P* pp = m->oldp) {
+        m->oldp = nullptr;
+        // Still where entersyscall left it, unless sysmon took it: the
+        // fiber's run on it goes on, so schedtick stays (see retake).
+        if (!m->p && takeSyscallP(pp)) {
+            m->p = pp;
+            if (pp->m.load(std::memory_order_relaxed) != m) {
+                // Taken from m meanwhile, and now in a system call of the M
+                // that got it: a P in a system call is anyone's, as in Go,
+                // and that M finds it gone when its call returns. A new
+                // run on it, which also voids a preemption sysmon asked
+                // that M for.
+                pp->schedtick.store(pp->schedtick.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+                pp->m.store(m, std::memory_order_release);
+                pp->running.store(true, std::memory_order_relaxed);
+            }
+            if (m->preempted) {
+                // The handler took the P during the call.
+                m->preempted = false;
+                sched.npreempted.fetch_sub(1, std::memory_order_relaxed);
+            }
+            return;
+        }
+    }
+    if (m->p) return;
     if (reacquirep(m, nullptr)) return;
     mcall(m->curg, gaction::exitsyscall);
 }
@@ -1343,7 +1470,11 @@ void preemptSignal() noexcept { preemptHandoff(tlsM); }
 void preemptHandoff(M* m) noexcept {
     if (!m) return;
     P* pp = m->preemptP.exchange(nullptr, std::memory_order_acquire);
-    if (!pp || pp != m->p) return;
+    if (!pp) return;
+    // The P m runs its fiber on, or the one it left in a system call
+    // (entersyscall), which the fiber's run on it goes on after.
+    const bool insyscall = !m->p && pp == m->oldp;
+    if (!insyscall && pp != m->p) return;
     if (pp->schedtick.load(std::memory_order_relaxed) != m->preemptTick.load(std::memory_order_relaxed)) return;
     G* gp = m->curg;
     if (!gp) return;
@@ -1355,7 +1486,11 @@ void preemptHandoff(M* m) noexcept {
     // A P given up earlier that sysmon hasn't collected yet: storing
     // another would lose that one.
     if (m->retaken.load(std::memory_order_relaxed)) return;
-    m->p = nullptr;
+    if (insyscall) {
+        if (!takeSyscallP(pp)) return;  // sysmon took it meanwhile
+    } else {
+        m->p = nullptr;
+    }
     pp->m.store(nullptr, std::memory_order_relaxed);
     pp->running.store(false, std::memory_order_relaxed);
     m->preempted = true;

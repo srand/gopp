@@ -68,7 +68,8 @@ long uringOrBlocking(int opcode, Prep&& prep, Call&& call) {
         long r;
         int e;
         {
-            blockingCall b;
+            // A file system call: it usually returns at once.
+            inSyscall s;
             r = static_cast<long>(call());
             e = errno;
         }

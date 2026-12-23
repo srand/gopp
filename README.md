@@ -157,7 +157,7 @@ all park instead of blocking the thread.
 | `fsnotify` | File system notifications (a library of its own, `gopp/x/fsnotify`; see [x/README.md](x/README.md)): fsnotify/fsnotify (v1.10.1), ported, with inotify on Linux and ReadDirectoryChangesW on Windows. `NewWatcher` and `NewBufferedWatcher` give a `Watcher` that sends `Event`s (`Name`, `Op`: `Create`, `Write`, `Remove`, `Rename`, `Chmod`) on its `Events` channel and errors on `Errors`; `Add`/`AddWith`, `Remove`, `WatchList` and `Close`. Not recursive, as in fsnotify |
 | `io`, `bufio`, `fmt`, `strconv`, `errors`, `path`, `flag` | The everyday packages, with `io`'s `Pipe` (parking fibers), `MultiReader`, `MultiWriter`, `TeeReader`, `SectionReader`, `OffsetWriter` and `RuneReader`/`RuneScanner` (`bufio::Reader` reads runes too), and `fmt` on `std::format` (`fmt::W(err)` is Go's `%w`; `errors::Join` and `errors::Is`/`As` see wrapped lists), and Go's whole `flag` (`flag::String`/`Int`/... and their Var forms, `Func`/`BoolFunc`, `TextVar`, custom `Value`s, `FlagSet` with `ErrorHandling`, `Visit`/`Lookup`/`Set`, and Go's usage output) |
 
-**Tested against Go's own tests.** 3283 unit tests, 2609 of them ported
+**Tested against Go's own tests.** 3305 unit tests, 2609 of them ported
 from Go: `net/http`'s routing and ServeMux tests, its trailer, `ResponseController` and hijacking tests, its HTTP/2 server, priority and server push tests,
 its file server tests (over HTTP/1.1, HTTPS and HTTP/2), its form, multipart request and `MaxBytesReader` tests, its Transport's gzip tests, its proxy tests and `golang.org/x/net/http/httpproxy`'s, `net/http/httputil`'s reverse proxy tests (with WebSocket proxying), `sync/atomic`'s tests, `container/heap`'s and `container/list`'s tests, `regexp`'s and `regexp/syntax`'s tests (with RE2's search tests and the AT&T POSIX tests), `mime`'s,
 `encoding/json`'s scanner, encoding and decoding tests, HPACK's RFC 7541
@@ -375,10 +375,16 @@ the kernel hands most of these calls (`statx`, `unlinkat`, reads on tmpfs,
 ...) to a worker thread, whose wakeup costs more than the call. Calls on
 regular files and paths take this route; pipes and terminals that aren't
 on the poller don't. `GOPP_IOURING=0` turns io_uring off, and without it
-file calls are blocking calls, whose thread hands its processor to
-another. `benchmarks/files-gopp` compares the two: with 64 fibers, stat,
-open and read calls run 2 to 4 times faster through io_uring (writes too,
-unless they wait for the disk), and with one fiber as fast as directly.
+file calls are direct system calls. A direct file call keeps its thread's
+processor, as Go's `entersyscall` does: most return within microseconds,
+and sysmon hands the processor to another thread only when a call lasts
+(after one of its rounds, 20 µs and more, while fibers wait for a
+processor; after 10 ms otherwise). Calls that are known to wait, such as
+`Wait4` and `Flock`, and `runtime::blocking`, hand the processor off at
+once. `benchmarks/files-gopp` compares io_uring with direct calls; its
+figures (with 64 fibers, stat, open and read calls 2 to 4 times faster
+through io_uring) are from when every direct call handed its processor
+off, and haven't been measured again since.
 
 The benchmark's load generator exists in Go (`benchmarks/load-go`, the
 default) and in go++ (`benchmarks/load-gopp`, `benchmark:loader=gopp`).

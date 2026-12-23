@@ -98,14 +98,14 @@ inline bool cpath(std::string_view s, std::string& out) {
     return true;
 }
 
-// Runs a file system call, as a blocking call, retrying it after EINTR;
-// returns 0 or the errno.
+// Runs a file system call, as a system call that usually returns at once
+// (runtime::inSyscall), retrying it after EINTR; returns 0 or the errno.
 template <typename F>
 int sys(F&& f) {
     for (;;) {
         int r, e;
         {
-            runtime::blockingCall b;
+            runtime::inSyscall b;
             r = static_cast<int>(f());
             e = errno;
         }

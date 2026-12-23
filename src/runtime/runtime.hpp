@@ -219,6 +219,13 @@ struct P {
     // Fibers started on this P, and times an M acquired it: sysmon sees a
     // P that changed hands as busy for a new run.
     std::atomic<uint32_t> schedtick{0};
+    // 1 while the M that held the P is in a system call it entered with
+    // entersyscall (Go's _Psyscall): the M doesn't use the P, which is its
+    // M::oldp, and whoever changes insyscall from 1 to 0 has the P: the M
+    // when it returns, or sysmon, which hands it off. syscalltick counts
+    // the calls, so that sysmon sees one that lasts.
+    std::atomic<uint32_t> insyscall{0};
+    std::atomic<uint32_t> syscalltick{0};
 
     // Local run queue, lock-free: the owner puts at the tail, anyone takes
     // from the head.
@@ -257,6 +264,9 @@ struct M {
     M* alllink = nullptr;
     P* p = nullptr;
     P* nextp = nullptr;
+    // The P the M left in a system call (P::insyscall); only the M's
+    // thread touches it.
+    P* oldp = nullptr;
     G* curg = nullptr;
     bool spinning = false;
     note park;
