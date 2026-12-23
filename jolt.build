@@ -8,8 +8,8 @@
 # don't get.
 preset gopp.cxx {
   cxx.std      = "c++26"
-  cxx.optimize = "speed"
-  cxx.warnings = "error"
+  cxx.optimize = speed
+  cxx.warnings = error
   cxx.cxxflags = ["-freflection", "-pedantic", "-Wno-unused-parameter", "-fno-omit-frame-pointer"]
 }
 
