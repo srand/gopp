@@ -154,6 +154,16 @@ G* fiberOf(M* m) noexcept { return m ? m->curg : nullptr; }
     return tlsM;
 }
 
+// errno's place on the calling thread, found at each call. The C library
+// declares the function that finds it as giving the same place every time
+// (const), so the compiler finds it once in a function and reads and
+// writes errno there from then on: after a fiber switch that is the errno
+// of the thread the fiber left.
+[[gnu::noinline]] int* errnoPlace() noexcept {
+    asm volatile("" ::: "memory");
+    return &errno;
+}
+
 [[gnu::noinline]] G* getg() noexcept {
     asm volatile("" ::: "memory");
     if (M* m = tlsM) return m->curg;
@@ -1390,10 +1400,12 @@ void goyield() noexcept {
     nopreemptGuard g{gp};
     if (!gp->m || !gp->m->p) return;
     // The caller doesn't expect to park either: errno is the fiber's across
-    // the switch, whichever thread resumes it.
-    const int e = errno;
+    // the switch, whichever thread resumes it. It is put back on that
+    // thread: the errno of the thread the fiber left is no longer its own,
+    // and writing there would change it under whatever runs there now.
+    const int e = *errnoPlace();
     mcall(gp, gaction::yieldLocal);
-    errno = e;
+    *errnoPlace() = e;
 }
 
 void entersyscallblock() noexcept {

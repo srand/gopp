@@ -346,7 +346,8 @@ void ready(G* gp) noexcept;
 // Go's goyield: like Gosched, but the fiber goes to the end of its P's run
 // queue, not the global one, so that what ready just put in the P's runnext
 // runs now, on this P. Its callers don't park otherwise (a mutex's unlock):
-// errno is kept across the switch, and it does nothing where the fiber
+// errno is kept across the switch, on the thread that resumes the fiber,
+// which may be another, and it does nothing where the fiber
 // can't be switched out: on a thread the runtime didn't start, without a P,
 // inside runtime code that holds off preemption, or while the fiber unwinds
 // or handles an exception.

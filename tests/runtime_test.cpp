@@ -7,6 +7,8 @@
 #include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
 
+#include "runtime/runtime.hpp"
+
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
@@ -480,6 +482,54 @@ TEST(Runtime, ShortSyscallKeepsItsProcessor) {
                            {"GOPP_TEST_SYSCALL_CHILD=1", "GODEBUG=asyncpreemptoff=1", "GOMAXPROCS=1"});
     ASSERT_TRUE(WIFEXITED(status)) << status;
     EXPECT_EQ(WEXITSTATUS(status), 0) << "each system call handed its P off";
+}
+
+namespace {
+
+// errno as the thread that runs the fiber has it now. The C library
+// declares errno's place as the same at every call, which it isn't for a
+// fiber that another thread has resumed: the compiler would read the
+// place it found before the switch.
+[[gnu::noinline]] int errnoNow() {
+    asm volatile("" ::: "memory");
+    return errno;
+}
+
+[[gnu::noinline]] void setErrnoNow(int e) {
+    asm volatile("" ::: "memory");
+    errno = e;
+}
+
+}  // namespace
+
+// A fiber that goes to the end of its P's queue, as the one that unlocks a
+// starving mutex does (goyield), may be resumed by another thread. Its
+// errno goes with it, to that thread; the thread it left, which runs
+// another fiber by then or waits in the scheduler, keeps its own. Putting
+// the fiber's errno back where it was before the switch changed the errno
+// of the thread it left, under a system call that had just failed there.
+TEST(Runtime, GoyieldKeepsErrnoOfTheThreadTheFiberLeaves) {
+    constexpr int fibers = 16, rounds = 20000;
+    std::atomic<int> wrong{0};
+    sync::WaitGroup wg;
+    for (int i = 0; i < fibers; i++) {
+        wg.Go([&wrong, i] {
+            sync::WaitGroup started;
+            for (int r = 0; r < rounds; r++) {
+                // Work for the other threads, which then look for more
+                // and take fibers that wait in this P's queue. Before
+                // errno is set: starting a fiber may change it, as any
+                // call may (waking a thread that is awake gives EAGAIN).
+                if (r % 16 == 0) started.Go([] {});
+                setErrnoNow(1000 + i);
+                runtime::goyield();
+                if (errnoNow() != 1000 + i) wrong.fetch_add(1);
+            }
+            started.Wait();
+        });
+    }
+    wg.Wait();
+    EXPECT_EQ(wrong.load(), 0);
 }
 
 // Calls that last, whose Ps sysmon hands to other threads, mixed with short
