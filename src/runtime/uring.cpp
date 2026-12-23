@@ -118,29 +118,47 @@ G* complete(request* req, int res) noexcept {
 
 // Takes rg's completions. The fibers to wake go to list if there's one;
 // otherwise, and for threads, they're readied here.
+//
+// The completion queue has room for twice ringEntries. The kernel keeps
+// the completions that find it full aside (IORING_FEAT_NODROP), and moves
+// them to the queue only when a thread asks it to, even once there is
+// room: it announces them to nobody, so the poller doesn't hear of them.
+// Their calls would wait until the ring's thread submits its next one,
+// which it never does if what it runs waits for one of them. So after
+// emptying the queue, reap asks for them while the kernel says it has some.
 void reap(ring* rg, glist* list) noexcept {
     rg->cqLock.lock();
-    unsigned head, n = 0;
-    io_uring_cqe* cqe;
     G* wake[64];
     int nwake = 0;
-    io_uring_for_each_cqe(&rg->r, head, cqe) {
-        n++;
-        G* gp = complete(static_cast<request*>(io_uring_cqe_get_data(cqe)), cqe->res);
-        if (!gp) continue;
-        if (list && !gp->isThread) {
-            list->push_back(gp);
-        } else {
-            wake[nwake++] = gp;
-            if (nwake == 64) {
-                io_uring_cq_advance(&rg->r, n);
-                n = 0;
-                for (int i = 0; i < nwake; i++) ready(wake[i]);
-                nwake = 0;
+    for (bool asked = false;; asked = true) {
+        unsigned head, n = 0;
+        bool took = false;
+        io_uring_cqe* cqe;
+        io_uring_for_each_cqe(&rg->r, head, cqe) {
+            n++;
+            took = true;
+            G* gp = complete(static_cast<request*>(io_uring_cqe_get_data(cqe)), cqe->res);
+            if (!gp) continue;
+            if (list && !gp->isThread) {
+                list->push_back(gp);
+            } else {
+                wake[nwake++] = gp;
+                if (nwake == 64) {
+                    io_uring_cq_advance(&rg->r, n);
+                    n = 0;
+                    for (int i = 0; i < nwake; i++) ready(wake[i]);
+                    nwake = 0;
+                }
             }
         }
+        io_uring_cq_advance(&rg->r, n);
+        // Checked after the queue has room again: a completion that
+        // comes in from here on goes to the queue, and is announced.
+        if (!io_uring_cq_has_overflow(&rg->r)) break;
+        // Asking gave none: the next reap asks again.
+        if (asked && !took) break;
+        if (io_uring_get_events(&rg->r) < 0) break;
     }
-    io_uring_cq_advance(&rg->r, n);
     rg->cqLock.unlock();
     for (int i = 0; i < nwake; i++) ready(wake[i]);
 }
