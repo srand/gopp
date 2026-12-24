@@ -1334,7 +1334,9 @@ void parkUnlock(lockT* l, waitreason reason) noexcept {
 
 void ready(G* gp) noexcept {
     if (gp->isThread) {
-        gp->threadSema.store(1, std::memory_order_release);
+        // A locked store (seq_cst), which wakeOne needs: with a plain one
+        // the thread could sleep on with its token there.
+        gp->threadSema.store(1, std::memory_order_seq_cst);
         wakeOne(gp->threadSema);
         return;
     }

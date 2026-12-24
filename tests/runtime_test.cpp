@@ -13,11 +13,13 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -547,6 +549,91 @@ TEST(Runtime, SemaphoreWaitersAreWokenInOrderAmongOthersOfTheirBucket) {
     release(b);
     wg.Wait();
     EXPECT_EQ(order, (std::vector<std::string>{"b0", "a0", "a1", "b1", "a2", "a3", "b2"}));
+}
+
+// A thread that isn't a fiber parks on a word of its own, where what
+// readies it leaves a token and then wakes it. The C++ library's
+// notify_one makes no system call when it counts no waiter; the waiter
+// counts itself in and then sleeps in the kernel while the word holds what
+// it saw. So one of the two has to see the other: the token must be
+// visible to the kernel on the waiter's side before the count is read. A
+// processor may read the count while a store before it is still in its
+// store buffer, unless the store is a locked one (seq_cst): ready stored
+// the token with release order, saw no waiter and made no call, and the
+// waiter, which had counted itself in after that, saw no token and slept
+// with the token there. A build's main thread slept so after its last
+// job's finish, for good.
+//
+// The waiter here goes to sleep 200000 times, and the release comes at a
+// point of its way there that differs each time. Three threads keep taking
+// the word's cache line meanwhile, with a locked addition of zero, which
+// leaves its value: a plain store there waits longer in the store buffer,
+// as it does in a process whose threads all ready the same thread.
+TEST(Runtime, ThreadThatParksIsWokenByAReadyThatComesAsItGoesToSleep) {
+    constexpr uint32_t rounds = 200000;
+    std::atomic<uint32_t> sem{0};
+    std::atomic<uint32_t> turn{0}, done{0};
+    std::atomic<bool> stop{false};
+    std::atomic<runtime::G*> waiter{nullptr};
+    std::thread t([&] {
+        waiter.store(runtime::getg());
+        for (uint32_t i = 1; i <= rounds && !stop.load(); i++) {
+            turn.store(i);
+            runtime::semacquire(&sem);
+            done.store(i);
+        }
+    });
+    auto reaches = [&](uint32_t i) {
+        const int64_t deadline = runtime::nanotime() + 2'000'000'000;
+        while (done.load(std::memory_order_acquire) != i) {
+            if (runtime::nanotime() > deadline) return false;
+        }
+        return true;
+    };
+    while (!waiter.load()) {
+    }
+    std::atomic<bool> quiet{false};
+    std::vector<std::thread> noise;
+    for (int n = 0; n < 3; n++) {
+        noise.emplace_back([&] {
+            std::atomic<uint32_t>& word = waiter.load()->threadSema;
+            while (!quiet.load(std::memory_order_relaxed)) word.fetch_add(0, std::memory_order_relaxed);
+        });
+    }
+    auto hush = [&] {
+        quiet.store(true);
+        for (auto& th : noise) th.join();
+    };
+    uint64_t seed = 88172645463325252ull;
+    for (uint32_t i = 1; i <= rounds; i++) {
+        while (turn.load(std::memory_order_acquire) != i) {
+        }
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        const int64_t at = runtime::nanotime() + static_cast<int64_t>(seed % 8000);
+        while (runtime::nanotime() < at) {
+        }
+        runtime::semrelease(&sem);
+        if (reaches(i)) continue;
+        // It sleeps on. It is made to stop, and woken in the kernel, which
+        // is all it needs if the token is there.
+        stop.store(true);
+        runtime::G* gp = waiter.load();
+        const uint32_t token = gp->threadSema.load();
+        ::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&gp->threadSema), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+        const bool woke = reaches(i);
+        ADD_FAILURE() << "round " << i << ": the thread wasn't woken by the release; its word held " << token
+                      << (woke ? ", and a wake in the kernel woke it" : ", and a wake in the kernel didn't wake it");
+        if (!woke) {
+            hush();
+            t.detach();
+            return;
+        }
+        break;
+    }
+    hush();
+    t.join();
 }
 
 // A fiber that goes to the end of its P's queue, as the one that unlocks a

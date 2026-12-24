@@ -69,6 +69,17 @@ inline void waitWhile(std::atomic<uint32_t>& a, uint32_t old, std::memory_order 
 }
 
 // Wakes one thread blocked in waitWhile on a (std::atomic::notify_one).
+//
+// The value that ends the wait must have been stored with seq_cst order,
+// or by an exchange. The C++ library counts the threads that wait, and
+// notify_one makes no system call when it reads a count of zero; a waiter
+// counts itself in and then sleeps in the kernel if a still holds what it
+// saw. One of the two has to see the other, so the store must be visible
+// before the count is read. A processor may read the count while an earlier
+// plain store (relaxed or release order) is still in its store buffer: the
+// waker then sees no waiter, the waiter no new value, and it sleeps with
+// nobody left to wake it. A seq_cst store and an exchange are locked
+// instructions on x86, which nothing later is read past.
 inline void wakeOne(std::atomic<uint32_t>& a) noexcept {
 #if defined(_WIN32)
     futexwakeup(&a);
@@ -86,7 +97,8 @@ public:
     }
 
     void unlock() noexcept {
-        if (s_.exchange(0, std::memory_order_release) == 2) wakeOne(s_);
+        // seq_cst, for wakeOne.
+        if (s_.exchange(0, std::memory_order_seq_cst) == 2) wakeOne(s_);
     }
 
 private:
