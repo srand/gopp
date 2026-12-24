@@ -502,6 +502,53 @@ namespace {
 
 }  // namespace
 
+// The waiters of a semaphore are woken in the order they came, one that
+// asked to be first (lifo) before the others, whatever else waits in the
+// same bucket of the runtime's table: semaphores whose addresses are
+// 251 * 8 bytes apart share a bucket, whose entries are the addresses that
+// have waiters, each with the waiters of its own.
+TEST(Runtime, SemaphoreWaitersAreWokenInOrderAmongOthersOfTheirBucket) {
+    static std::atomic<uint32_t> sems[503];
+    std::atomic<uint32_t>* a = &sems[0];
+    std::atomic<uint32_t>* b = &sems[502];
+    sync::Mutex mu;
+    std::vector<std::string> order;
+    sync::WaitGroup wg;
+    auto wait = [&](std::atomic<uint32_t>* sem, bool lifo, std::string name) {
+        wg.Go([&mu, &order, sem, lifo, name] {
+            runtime::semacquire(sem, lifo);
+            std::lock_guard lock(mu);
+            order.push_back(name);
+        });
+        time::Sleep(5ms);  // it waits before the next comes
+    };
+    wait(a, false, "a1");
+    wait(b, false, "b1");
+    wait(a, false, "a2");
+    wait(b, false, "b2");
+    wait(a, true, "a0");
+    wait(a, false, "a3");
+    wait(b, true, "b0");
+    auto woken = [&] {
+        std::lock_guard lock(mu);
+        return order.size();
+    };
+    auto release = [&](std::atomic<uint32_t>* sem) {
+        const std::size_t before = woken();
+        runtime::semrelease(sem);
+        for (int i = 0; i < 2000 && woken() == before; i++) time::Sleep(1ms);
+    };
+    release(b);
+    release(a);
+    release(a);
+    release(b);
+    release(a);
+    release(a);
+    release(b);
+    wg.Wait();
+    EXPECT_EQ(order, (std::vector<std::string>{"b0", "a0", "a1", "b1", "a2", "a3", "b2"}));
+}
+
 // A fiber that goes to the end of its P's queue, as the one that unlocks a
 // starving mutex does (goyield), may be resumed by another thread. Its
 // errno goes with it, to that thread; the thread it left, which runs

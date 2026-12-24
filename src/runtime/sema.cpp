@@ -1,8 +1,13 @@
 // Semaphores for sync.Mutex and friends, after Go's runtime/sema.Go.
 //
-// Waiters are kept in a table of buckets hashed by address. Go keeps a
-// treap per bucket; a list is simpler and fine while few addresses share a
-// bucket.
+// Waiters are kept in a table of buckets hashed by address. A bucket has
+// one entry for each address that has waiters, the first of them, which
+// holds the others of its address in a list of their own, as Go's does.
+// Go keeps the entries of a bucket in a treap; a list is simpler and fine
+// while few addresses share a bucket. The waiters of one address may be
+// thousands (the fibers that wait for one mutex), which a release for
+// another address of their bucket must not walk past: a file's close
+// releases a semaphore that nothing waits for, each time.
 #include "runtime.hpp"
 
 namespace gopp::runtime {
@@ -12,8 +17,13 @@ namespace {
 struct semwaiter {
     G* g;
     std::atomic<uint32_t>* addr;
+    // Among the bucket's entries, for the first waiter of its address.
     semwaiter* next;
     semwaiter* prev;
+    // The next waiter of the same address, and for the first of them the
+    // last, if there are others.
+    semwaiter* waitlink;
+    semwaiter* waittail;
     bool ticket;
 };
 
@@ -23,29 +33,57 @@ struct alignas(64) semroot {
     semwaiter* head = nullptr;
     semwaiter* tail = nullptr;
 
-    void queue(semwaiter* s, bool lifo) noexcept {
-        if (lifo) {
-            s->prev = nullptr;
-            s->next = head;
-            if (head) head->prev = s;
-            else tail = s;
-            head = s;
-        } else {
-            s->next = nullptr;
-            s->prev = tail;
-            if (tail) tail->next = s;
-            else head = s;
-            tail = s;
+    // Puts s where t is among the entries, or takes t out if s is null.
+    void replace(semwaiter* t, semwaiter* s) noexcept {
+        if (s) {
+            s->prev = t->prev;
+            s->next = t->next;
         }
+        semwaiter* before = s ? s : t->prev;
+        semwaiter* after = s ? s : t->next;
+        if (t->prev) t->prev->next = after;
+        else head = after;
+        if (t->next) t->next->prev = before;
+        else tail = before;
+        t->prev = t->next = nullptr;
     }
 
+    void queue(semwaiter* s, bool lifo) noexcept {
+        s->waitlink = s->waittail = nullptr;
+        for (semwaiter* t = head; t; t = t->next) {
+            if (t->addr != s->addr) continue;
+            if (lifo) {
+                // s is the address's entry now, and t the first after it.
+                replace(t, s);
+                s->waitlink = t;
+                s->waittail = t->waittail ? t->waittail : t;
+                t->waittail = nullptr;
+            } else {
+                if (t->waittail) t->waittail->waitlink = s;
+                else t->waitlink = s;
+                t->waittail = s;
+            }
+            return;
+        }
+        // The first waiter of its address: an entry of its own.
+        s->next = nullptr;
+        s->prev = tail;
+        if (tail) tail->next = s;
+        else head = s;
+        tail = s;
+    }
+
+    // Takes out the first waiter of addr, if it has one.
     semwaiter* dequeue(std::atomic<uint32_t>* addr) noexcept {
         for (semwaiter* s = head; s; s = s->next) {
             if (s->addr != addr) continue;
-            if (s->prev) s->prev->next = s->next;
-            else head = s->next;
-            if (s->next) s->next->prev = s->prev;
-            else tail = s->prev;
+            semwaiter* t = s->waitlink;
+            if (t) {
+                // The next of its address is the entry now.
+                t->waittail = t->waitlink ? s->waittail : nullptr;
+            }
+            replace(s, t);
+            s->waitlink = s->waittail = nullptr;
             return s;
         }
         return nullptr;
@@ -72,7 +110,7 @@ bool cansemacquire(std::atomic<uint32_t>* addr) noexcept {
 void semacquire(std::atomic<uint32_t>* addr, bool lifo, waitreason reason) noexcept {
     if (cansemacquire(addr)) return;
     semroot& root = rootOf(addr);
-    semwaiter s{getg(), addr, nullptr, nullptr, false};
+    semwaiter s{getg(), addr, nullptr, nullptr, nullptr, nullptr, false};
     for (;;) {
         root.lock.lock();
         root.nwait.fetch_add(1);
