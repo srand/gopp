@@ -24,6 +24,8 @@ Outputs go to `artifacts/<task_name>/bin/` (`/` in a task name becomes `_`). Aft
 
 Other libraries are separate Jolt tasks: `gopp/sqlite3`, `gopp/postgres`, `gopp/x/jose`, `gopp/x/oauth2`, `gopp/x/oidc`, `gopp/x/protobuf`, `gopp/x/grpc`, `gopp/x/pflag`, `gopp/x/cmd`, `gopp/x/vfs`, `gopp/x/yaml`, `gopp/x/zstd`, `gopp/x/lz4`, `gopp/x/xz`, `gopp/compress/bzip2`, `gopp/x/sys`, `gopp/x/term`, `gopp/x/pty`, `gopp/x/fsnotify` (ports of non-standard Go libraries live in `x/`; see `x/README.md`). `gopp/tests` links all of them.
 
+There is also a CMake build (`CMakeLists.txt`, `cmake/`; README.md, "With CMake"), for those without Jolt: it finds its dependencies on the machine and finds sources by the same patterns as `jolt.build`. The Jolt builds are the reference; keep the CMake build in step when you add a library, a dependency or a platform condition.
+
 After you add a public header or change a header's `#include`s, regenerate the module interfaces with `python3 modules/generate.py` from the repo root.
 
 ## Layout and architecture
@@ -41,6 +43,7 @@ After you add a public header or change a header's `#include`s, regenerate the m
 - `drivers/` (`sqlite3`, `postgres`), `x/` (`jose`, `oauth2`, `oidc`, ...) and `compress/bzip2/` (Go's compress/bzip2 over libbz2, kept out of `gopp` so that only its users link libbz2) are separate libraries, each with its own `include/` and `src/`. A new one needs:
   - its own task in `build.jolt`, with a `publish` that collects its headers
   - an entry in the `Tests` task's `requires`, `incpaths` and `sources`
+  - a `gopp_package` line in `CMakeLists.txt`, and its `src` among `gopp_tests`' include directories
   - for `x/`, a row in `x/README.md`
 - `modules/` holds the generated C++ module interfaces (`gopp.net.http`, …), one per header. Each public header must keep its `#include`s in one block wrapped in `#ifndef GOPP_MODULE` … `#endif`. The generator enforces this.
 - `tests/` holds the googletest tests. The test binary has `src` and the drivers' and `x/`'s `src` on its include path, so tests can use internal headers.

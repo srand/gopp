@@ -239,6 +239,54 @@ they control; see
 which GCC 16 implements (`-freflection`); Clang doesn't yet. Programs link
 libstdc++ statically.
 
+### With CMake
+
+go++ also builds with CMake (3.25 or later), for those who don't have
+Jolt. This build builds no dependency: it needs GCC 16 as the compiler,
+and liburing, OpenSSL and zlib installed, which it finds on the
+compiler's own search paths (`-luring`), or else as CMake packages or with
+pkg-config (name a prefix of their own in `CMAKE_PREFIX_PATH`). A library
+whose dependency isn't installed is left out: `gopp::zstd`, `gopp::lz4`,
+`gopp::xz` and `gopp::bzip2` need libzstd, liblz4, liblzma and libbz2, the
+drivers SQLite and libpq, and the tests googletest.
+
+```sh
+cmake -S . -B build/cmake -G Ninja
+cmake --build build/cmake                           # the libraries, protoc-gen-gopp and gopp_tests
+ctest --test-dir build/cmake --output-on-failure    # runs gopp_tests
+build/cmake/gopp_tests --gtest_filter='Json*'       # a subset
+cmake --install build/cmake --prefix /opt/gopp      # lib/libgopp*.a, include/gopp/ and bin/protoc-gen-gopp
+```
+
+| Option | Meaning |
+|---|---|
+| `GOPP_STATIC` | link programs fully statically (`-static`); on by default when the compiler targets musl or is MinGW's, otherwise they link libstdc++ and libgcc statically |
+| `GOPP_BUILD_TESTS` | build `gopp_tests` and register it with CTest; on by default, off when go++ is a subdirectory of another project |
+| `GOPP_INSTALL` | install rules for the libraries, the headers and `protoc-gen-gopp`; same default |
+| `GOPP_TEST_FILTER` | the googletest filter of the test CTest runs (`*`) |
+
+Without a `CMAKE_BUILD_TYPE` the sources are compiled as `build.jolt`
+compiles them (`-O2 -g`, warnings as errors); with one, with CMake's flags
+for it, and the tests of tracebacks then need one with debug information.
+`--compile-no-warning-as-error` turns the errors back into warnings.
+
+A CMake project uses go++ as a subdirectory, and links `gopp::gopp` and
+the libraries it needs, each `gopp::<name>`: `protobuf`, `grpc`, `pflag`,
+`cmd`, `jose`, `oauth2`, `oidc`, `vfs`, `yaml`, `zstd`, `lz4`, `xz`,
+`bzip2`, `sys`, `term`, `pty`, `fsnotify`, `sqlite3` and `postgres`. They
+carry their include directories, C++26 and `-freflection` with them. The
+protoc plugin is the target `gopp::protoc-gen-gopp`.
+
+```cmake
+add_subdirectory(third_party/go++ EXCLUDE_FROM_ALL)
+add_executable(hello main.cpp)
+target_link_libraries(hello PRIVATE gopp::gopp gopp::cmd)
+```
+
+The Jolt builds stay the reference: the CMake build has no examples,
+benchmarks, coverage or leak checking (`test:leaks=true`), and has only
+been tested on Linux.
+
 ### As C++ modules
 
 Each header is also a named module: `<gopp/net/http.hpp>` is
