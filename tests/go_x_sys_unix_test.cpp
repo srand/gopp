@@ -534,6 +534,16 @@ const bool helpersRegistered = [] {
             auto [r1, r2, serr] = unix::Syscall(SYS_getppid, 0, 0, 0);
             result.send({tid, serr ? uintptr(0) : r1});
         });
+        // The listener's flags: set where the kernel has them (Linux 6.6),
+        // and a flag that no kernel has is refused.
+        if (error ferr = unix::IoctlSeccompNotifSetFlags(listener, unix::SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP_); ferr && ferr != unix::EINVAL_) {
+            fmt::Print("set flags: {}", ferr);
+            os::Exit(1);
+        }
+        if (error ferr = unix::IoctlSeccompNotifSetFlags(listener, uintptr(1) << 40); ferr != unix::EINVAL_) {
+            fmt::Print("set an unknown flag: {}", ferr);
+            os::Exit(1);
+        }
         unix::SeccompNotif req;
         if (error rerr = unix::IoctlSeccompNotifRecv(listener, &req)) {
             fmt::Print("recv: {}", rerr);

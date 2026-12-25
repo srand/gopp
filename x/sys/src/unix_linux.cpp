@@ -495,6 +495,11 @@ error IoctlSeccompNotifIDValid(int fd, uint64 id) {
     return errOf(ioctlPtr(fd, SECCOMP_IOCTL_NOTIF_ID_VALID_, &v));
 }
 
+error IoctlSeccompNotifSetFlags(int fd, uintptr flags) {
+    // The flags are the argument itself, not what it points to.
+    return errOf(ioctlVal(fd, SECCOMP_IOCTL_NOTIF_SET_FLAGS_, flags));
+}
+
 std::pair<int, error> IoctlSeccompNotifAddfd(int fd, const SeccompNotifAddfd* addfd) {
     return intOf(ioctlPtr(fd, SECCOMP_IOCTL_NOTIF_ADDFD_, const_cast<SeccompNotifAddfd*>(addfd)));
 }

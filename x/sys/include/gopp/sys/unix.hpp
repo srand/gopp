@@ -933,6 +933,10 @@ inline constexpr uint32 SECCOMP_RET_ACTION_FULL_ = 0xffff0000;
 inline constexpr uint32 SECCOMP_RET_ACTION_ = 0x7fff0000;
 inline constexpr uint32 SECCOMP_RET_DATA_ = 0xffff;
 inline constexpr uint32 SECCOMP_USER_NOTIF_FLAG_CONTINUE_ = 0x1;
+// For IoctlSeccompNotifSetFlags (Linux 6.6): the supervisor is woken on the
+// notifying thread's CPU, and that thread on the supervisor's when it
+// answers, as for a synchronous call between the two.
+inline constexpr uintptr SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP_ = 0x1;
 inline constexpr uint32 SECCOMP_ADDFD_FLAG_SETFD_ = 0x1;
 inline constexpr uint32 SECCOMP_ADDFD_FLAG_SEND_ = 0x2;
 inline constexpr uintptr SECCOMP_IOCTL_NOTIF_RECV_ = 0xc0502100;
@@ -1003,9 +1007,13 @@ gopp::error SeccompGetNotifSizes(SeccompNotifSizes* sizes);
 // with os::NewFile(fd) after SetNonblock, and receive from its
 // SyscallConn's Read once Poll says it's readable. IoctlSeccompNotifIDValid
 // tells whether the notifying call is still waiting (ENOENT if not).
+// IoctlSeccompNotifSetFlags sets the listener's flags
+// (SECCOMP_USER_NOTIF_FD_...); EINVAL from a kernel that has none (before
+// Linux 6.6) or doesn't know one of them.
 gopp::error IoctlSeccompNotifRecv(int fd, SeccompNotif* req);
 gopp::error IoctlSeccompNotifSend(int fd, const SeccompNotifResp* resp);
 gopp::error IoctlSeccompNotifIDValid(int fd, uint64 id);
+gopp::error IoctlSeccompNotifSetFlags(int fd, uintptr flags);
 std::pair<int, gopp::error> IoctlSeccompNotifAddfd(int fd, const SeccompNotifAddfd* addfd);
 
 }  // namespace gopp::unix
