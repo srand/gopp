@@ -8,6 +8,7 @@
 #include <gopp/time.hpp>
 
 #include "runtime/runtime.hpp"
+#include "runtime/stack.hpp"
 
 #include <gtest/gtest.h>
 
@@ -18,6 +19,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -59,6 +61,83 @@ TEST(Runtime, ManyFibers) {
     }
     wg.Wait();
     EXPECT_EQ(count.load(), n);
+}
+
+// The stacks of fibers that have ended are kept for the next fibers, but
+// not all of them after thousands ran at once: the others go back to the
+// operating system, with the memory their fibers touched.
+TEST(Runtime, StacksOfManyFibersThatEndedGoBackToTheSystem) {
+    constexpr int n = 5000;
+    const int64 before = runtime::NumGoroutine();
+    auto hold = make_chan<int>();
+    sync::WaitGroup started, wg;
+    started.Add(n);
+    for (int i = 0; i < n; i++) {
+        wg.Go([&] {
+            started.Done();
+            hold.recv();
+        });
+    }
+    started.Wait();  // all of them have a stack now
+    hold.close();
+    wg.Wait();
+    for (int k = 0; k < 500 && runtime::NumGoroutine() > before; k++) time::Sleep(time::Millisecond * 10);
+    EXPECT_LE(runtime::stacksKept(), 1024u);
+    // And fibers still get stacks, those kept and new ones.
+    std::atomic<int> count{0};
+    sync::WaitGroup again;
+    for (int i = 0; i < n; i++) {
+        again.Go([&] { count.fetch_add(1); });
+    }
+    again.Wait();
+    EXPECT_EQ(count.load(), n);
+}
+
+namespace {
+
+// Touches bytes of stack below its caller, and says what it read back.
+[[gnu::noinline]] int touchStack(std::size_t bytes) {
+    volatile char* p = static_cast<volatile char*>(__builtin_alloca(bytes));
+    int sum = 0;
+    for (std::size_t k = 0; k < bytes; k += 512) p[k] = static_cast<char>(k / 512 % 100 + 1);
+    for (std::size_t k = 0; k < bytes; k += 512) sum += p[k];
+    return sum;
+}
+
+// The pages in memory of the bytes below at.
+[[gnu::noinline]] int residentBelow(void* at, std::size_t bytes) {
+    const std::size_t ps = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+    const uintptr_t hi = reinterpret_cast<uintptr_t>(at) & ~(ps - 1);
+    std::vector<unsigned char> vec(bytes / ps);
+    if (::mincore(reinterpret_cast<void*>(hi - bytes), bytes, vec.data()) != 0) return -1;
+    int n = 0;
+    for (unsigned char v : vec) n += v & 1;
+    return n;
+}
+
+}  // namespace
+
+// A fiber that went deep and came back gives the memory below it back,
+// and goes deep again afterwards.
+TEST(Runtime, ShrinkStackGivesBackTheMemoryBelowTheFiber) {
+    constexpr std::size_t deep = 128 * 1024;
+    int before = 0, after = 0, first = 0, second = 0;
+    sync::WaitGroup wg;
+    wg.Go([&] {
+        char here = 0;
+        first = touchStack(deep);
+        before = residentBelow(&here, deep);
+        runtime::ShrinkStack();
+        after = residentBelow(&here, deep);
+        second = touchStack(deep);
+    });
+    wg.Wait();
+    EXPECT_GE(before, 28) << "of 32 pages";
+    EXPECT_GE(after, 0);
+    EXPECT_LE(after, 3);
+    EXPECT_EQ(second, first);
+    // Outside a fiber it does nothing.
+    runtime::ShrinkStack();
 }
 
 TEST(Runtime, FibersRunOnSeveralThreads) {

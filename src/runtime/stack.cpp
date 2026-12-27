@@ -8,12 +8,23 @@ namespace gopp::runtime {
 
 namespace {
 
+// A stack that no fiber has, in the list of them: at its highest address,
+// in the page that every fiber touches first, so that listing a stack
+// touches no page of it that its fibers didn't.
 struct freeStack {
     freeStack* next;
 };
 
-// A small per-thread cache in front of a global list.
+freeStack* linkOf(void* base) noexcept {
+    return reinterpret_cast<freeStack*>(static_cast<char*>(base) + stackSize() - sizeof(freeStack));
+}
+void* baseOf(freeStack* fs) noexcept { return reinterpret_cast<char*>(fs) + sizeof(freeStack) - stackSize(); }
+
+// A small per-thread cache in front of a global list, which holds
+// globalMax stacks at most: the ones beyond go back to the operating
+// system, with the memory their fibers touched.
 constexpr int cacheMax = 16;
+[[maybe_unused]] constexpr std::size_t globalMax = 1024;
 
 struct stackCache {
     void* stacks[cacheMax];
@@ -24,6 +35,7 @@ thread_local stackCache tlsCache;
 
 lockT globalLock;
 freeStack* globalFree = nullptr;
+std::size_t globalCount = 0;
 
 }  // namespace
 
@@ -50,8 +62,10 @@ void stackalloc(G* gp) {
     } else {
         globalLock.lock();
         if (globalFree) {
-            base = globalFree;
-            globalFree = globalFree->next;
+            freeStack* fs = globalFree;
+            globalFree = fs->next;
+            --globalCount;
+            base = baseOf(fs);
         }
         globalLock.unlock();
     }
@@ -70,11 +84,26 @@ void stackfree(G* gp) noexcept {
         c.stacks[c.n++] = base;
         return;
     }
-    auto* fs = static_cast<freeStack*>(base);
     globalLock.lock();
+#if !defined(_WIN32)
+    if (globalCount >= globalMax) {
+        globalLock.unlock();
+        sysStackFree(base, stackSize());
+        return;
+    }
+#endif
+    freeStack* fs = linkOf(base);
     fs->next = globalFree;
     globalFree = fs;
+    ++globalCount;
     globalLock.unlock();
+}
+
+std::size_t stacksKept() noexcept {
+    globalLock.lock();
+    std::size_t n = globalCount;
+    globalLock.unlock();
+    return n;
 }
 
 }  // namespace gopp::runtime

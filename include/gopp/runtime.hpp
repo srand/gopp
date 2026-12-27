@@ -37,6 +37,16 @@ int NumCPU() noexcept;
 // runtime.NumGoroutine
 int64 NumGoroutine() noexcept;
 
+// Gives the memory of the calling fiber's stack below its current frame
+// back to the operating system: what calls that went deeper than the
+// fiber is now touched, its own or those of a fiber that had the stack
+// before it. The fiber takes the memory again as its calls reach it. Go
+// shrinks the stacks of its goroutines by itself; a fiber's stack has a
+// fixed size and keeps the pages that were touched, so a fiber that is
+// about to wait long, with thousands like it, says so itself. Nothing on
+// a thread that runs no fiber, and nothing on Windows.
+void ShrinkStack() noexcept;
+
 // The id of the calling fiber, or 0 outside fibers.
 uint64 goid() noexcept;
 

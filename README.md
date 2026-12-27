@@ -458,7 +458,13 @@ what it doesn't do yet:
   with `EINTR` from SIGURG. `GODEBUG=asyncpreemptoff=1` turns preemption
   off.
 - **Fixed-size fiber stacks**, set by `GOPP_STACK_SIZE` (256 KiB of
-  virtual memory by default).
+  virtual memory by default). A stack uses the memory its fibers have
+  touched, and keeps it while it waits for the next fiber: up to 1024
+  stacks wait, beside a few per thread, and the others go back to the
+  operating system (on Windows all of them wait). Go shrinks a
+  goroutine's stack by itself; a fiber that is about to wait long, among
+  thousands, calls `runtime::ShrinkStack()` to give back the memory below
+  its current frame.
 - **Sockets and pipes use epoll**; io_uring carries only file system calls so
   far.
 - **Name resolution is Go's own resolver only**, as `GODEBUG=netdns=go`

@@ -1529,4 +1529,20 @@ uint64 goid() noexcept {
     return m && m->curg ? m->curg->goid : 0;
 }
 
+[[gnu::noinline]] void ShrinkStack() noexcept {
+#if !defined(_WIN32)
+    M* m = getm();
+    G* gp = m ? m->curg : nullptr;
+    if (!gp || gp->isThread || !gp->stackLo) return;
+    const uintptr_t sp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    if (sp <= gp->stackLo || sp > gp->stackHi) return;
+    // Up to a page below this frame: the frame of the call that gives the
+    // memory back, the red zone and a signal's frame are above that.
+    const uintptr_t ps = physPageSize();
+    if (sp - gp->stackLo < 2 * ps) return;
+    const uintptr_t end = (sp - ps) & ~(ps - 1);
+    if (end > gp->stackLo) sysStackRelease(reinterpret_cast<void*>(gp->stackLo), end - gp->stackLo);
+#endif
+}
+
 }  // namespace gopp::runtime

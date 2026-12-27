@@ -90,6 +90,13 @@ void* sysStackAlloc(std::size_t size) noexcept {
     return static_cast<char*>(mem) + guard;
 }
 
+void sysStackFree(void* lo, std::size_t size) noexcept {
+    std::size_t guard = physPageSize();
+    munmap(static_cast<char*>(lo) - guard, size + guard);
+}
+
+void sysStackRelease(void* lo, std::size_t size) noexcept { madvise(lo, size, MADV_DONTNEED); }
+
 void osyield() noexcept { sched_yield(); }
 
 void usleep(int64_t ns) noexcept { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); }
