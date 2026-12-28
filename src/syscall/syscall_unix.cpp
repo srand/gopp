@@ -449,19 +449,9 @@ std::pair<std::array<int, 2>, gopp::error> Socketpair(int domain, int typ, int p
 gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span<const string> envv) {
     std::string a0;
     if (!cstr(argv0, a0)) return EINVAL_;
-    std::vector<std::string> args, env;
-    for (const auto& a : argv) {
-        if (!cstr(a.view(), args.emplace_back())) return EINVAL_;
-    }
-    for (const auto& e : envv) {
-        if (!cstr(e.view(), env.emplace_back())) return EINVAL_;
-    }
-    std::vector<char*> argp, envp;
-    for (auto& a : args) argp.push_back(a.data());
-    argp.push_back(nullptr);
-    for (auto& e : env) envp.push_back(e.data());
-    envp.push_back(nullptr);
-    ::execve(a0.c_str(), argp.data(), envp.data());
+    detail::cstrings args, env;
+    if (!args.assign(argv) || !env.assign(envv)) return EINVAL_;
+    ::execve(a0.c_str(), args.p.data(), env.p.data());
     return errnoError(errno);
 }
 

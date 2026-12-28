@@ -13,7 +13,9 @@
 #include <gopp/os/exec.hpp>
 
 #include <signal.h>
+#if defined(__linux__)
 #include <sys/syscall.h>
+#endif
 
 #include <climits>
 
@@ -21,6 +23,12 @@ using namespace os_test;
 using go_helper::helperCommand;
 
 namespace {
+
+#if defined(__APPLE__)
+const std::string binTrue = "/usr/bin/true";
+#else
+const std::string binTrue = "/bin/true";
+#endif
 
 const bool helpersRegistered = [] {
     // Go's TestMain with GO_OS_TEST_DRAIN_STDIN.
@@ -106,6 +114,7 @@ std::string runBinHostname() {
     return host;
 }
 
+#if defined(__linux__)
 // pidfdSendSignal(2), for the pidfd tests.
 error pidfdSendSignal(uintptr pidfd, syscall::Signal sig) {
     if (::syscall(SYS_pidfd_send_signal, static_cast<int>(pidfd), sig.value, nullptr, 0) < 0) {
@@ -113,6 +122,7 @@ error pidfdSendSignal(uintptr pidfd, syscall::Signal sig) {
     }
     return nullptr;
 }
+#endif
 
 }  // namespace
 
@@ -184,6 +194,7 @@ TEST(GoOs, UserCacheDir) {
     EXPECT_TRUE(fi->IsDir()) << "dir " << dir << " is not directory";
 }
 
+#if defined(__linux__)  // $XDG_CACHE_HOME means nothing on macOS
 TEST(GoOs, UserCacheDirXDGConfigDirEnvVar) {
     auto [wd, err] = os::Getwd();
     ASSERT_FALSE(err) << err;
@@ -196,6 +207,7 @@ TEST(GoOs, UserCacheDirXDGConfigDirEnvVar) {
     Setenv e("XDG_CACHE_HOME", "some-dir");
     EXPECT_TRUE(os::UserCacheDir().second) << "UserCacheDir succeeded though $XDG_CACHE_HOME contains a relative path";
 }
+#endif
 
 TEST(GoOs, UserConfigDir) {
     auto [dir, err] = os::UserConfigDir();
@@ -209,6 +221,7 @@ TEST(GoOs, UserConfigDir) {
     EXPECT_TRUE(fi->IsDir()) << "dir " << dir << " is not directory";
 }
 
+#if defined(__linux__)
 TEST(GoOs, UserConfigDirXDGConfigDirEnvVar) {
     auto [wd, err] = os::Getwd();
     ASSERT_FALSE(err) << err;
@@ -221,6 +234,7 @@ TEST(GoOs, UserConfigDirXDGConfigDirEnvVar) {
     Setenv e("XDG_CONFIG_HOME", "some-dir");
     EXPECT_TRUE(os::UserConfigDir().second) << "UserConfigDir succeeded though $XDG_CONFIG_HOME contains a relative path";
 }
+#endif
 
 TEST(GoOs, UserHomeDir) {
     auto [dir, err] = os::UserHomeDir();
@@ -237,7 +251,7 @@ TEST(GoOs, UserHomeDir) {
 // exec_unix_test.go
 
 TEST(GoOs, ErrProcessDone) {
-    auto [p, err] = os::StartProcess("/bin/true", std::vector<string>{"true"}, os::ProcAttr{});
+    auto [p, err] = os::StartProcess(binTrue, std::vector<string>{"true"}, os::ProcAttr{});
     ASSERT_FALSE(err) << "starting test process: " << err;
     p->Wait();
     EXPECT_EQ(p->Signal(os::Kill), os::ErrProcessDone);
@@ -274,7 +288,7 @@ TEST(GoOs, ProcessBadPID) {
 
 TEST(GoOs, FindProcessViaPidfd) {
     if (!os::detail::pidfdWorks()) GTEST_SKIP() << "pidfd not available";
-    auto [p, err] = os::StartProcess("/bin/true", std::vector<string>{"true"}, os::ProcAttr{});
+    auto [p, err] = os::StartProcess(binTrue, std::vector<string>{"true"}, os::ProcAttr{});
     ASSERT_FALSE(err) << "starting test process: " << err;
     p->Wait();
 
@@ -295,12 +309,13 @@ TEST(GoOs, FindProcessViaPidfd) {
     EXPECT_FALSE(proc->Release());
 }
 
+#if defined(__linux__)
 TEST(GoOs, StartProcessWithPidfd) {
     if (!os::detail::pidfdWorks()) GTEST_SKIP() << "pidfd not available";
     int pidfd = -1;
     syscall::SysProcAttr sys;
     sys.PidFD = &pidfd;
-    auto [p, err] = os::StartProcess("/bin/true", std::vector<string>{"true"}, os::ProcAttr{.Sys = sys});
+    auto [p, err] = os::StartProcess(binTrue, std::vector<string>{"true"}, os::ProcAttr{.Sys = sys});
     ASSERT_FALSE(err) << "starting test process: " << err;
     auto [_, werr] = p->Wait();
     EXPECT_FALSE(werr) << "Wait: got " << werr << ", want <nil>";
@@ -309,6 +324,7 @@ TEST(GoOs, StartProcessWithPidfd) {
     EXPECT_TRUE(errors::Is(serr, syscall::ESRCH_)) << "SendSignal: got " << serr << ", want ESRCH";
     ::close(pidfd);
 }
+#endif
 
 TEST(GoOs, PidfdLeak) {
     std::string exe = str(go_helper::executable());
@@ -336,6 +352,7 @@ TEST(GoOs, PidfdLeak) {
                                                    << want[count - 1];
 }
 
+#if defined(__linux__)
 TEST(GoOs, ProcessWithHandleLinux) {
     bool havePidfd = os::detail::pidfdWorks();
     auto [ctx, cancel] = context::WithCancel(context::Background());
@@ -373,6 +390,7 @@ TEST(GoOs, ProcessWithHandleLinux) {
     }
     cancel();
 }
+#endif
 
 // executable_test.go
 
@@ -403,7 +421,8 @@ TEST(GoOs, ExecutableDeleted) {
     GTEST_SKIP() << "needs to build a Go program";
 }
 
-// go++'s own: the paths taken without pidfds, as on kernels before 5.4.
+// go++'s own: the paths taken without pidfds, as on kernels before 5.4 and
+// on macOS.
 
 namespace {
 

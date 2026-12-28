@@ -92,6 +92,8 @@ void startBlockedFibers() {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 }
 
+#if !defined(__APPLE__)  // whose strip has other flags, and leaves other names
+
 // Panics in a fiber, for the stripped copies of this program. The lambdas
 // aren't inlined into std::function and std::move_only_function, so that
 // they keep symbols of their own for the traceback to name.
@@ -121,6 +123,8 @@ std::string runStripped(const std::vector<string>& flags, std::string& exe) {
     ::unlink(exe.c_str());
     return std::string(asStringView(out));
 }
+
+#endif
 
 }  // namespace
 
@@ -316,6 +320,8 @@ TEST(Traceback, GotracebackCrashDiesOfSigabrt) {
         testing::KilledBySignal(SIGABRT), "panic: boom\n");
 }
 
+#if !defined(__APPLE__)
+
 // Without symbols or debug information, frames print as their addresses:
 // the pc, and the address in the program that addr2line takes.
 TEST(Traceback, StrippedProgramPrintsAddresses) {
@@ -343,3 +349,5 @@ TEST(Traceback, ProgramWithoutDebugInfoPrintsNamesAndAddresses) {
                                                   "created by [^\n]*" + src + "$")))
         << out;
 }
+
+#endif  // !__APPLE__

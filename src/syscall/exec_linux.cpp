@@ -19,6 +19,7 @@
 // of a few instructions that calls child_main on the new stack, as glibc's
 // clone does.
 #include "exec_linux.hpp"
+#include "internal.hpp"
 
 #include <gopp/errors.hpp>
 #include <gopp/runtime.hpp>
@@ -150,6 +151,7 @@ long rawSyscall(long n, long a1, long a2, long a3, long a4, long a5, long a6) no
 
 namespace {
 
+using detail::cstrings;
 using detail::rawSyscall;
 
 // The kernel's struct sigaction (with sa_restorer, on x86-64 and ARM64).
@@ -391,24 +393,6 @@ childerror:
     rawSyscall(SYS_write, pipe, reinterpret_cast<long>(&err1), sizeof(err1), 0, 0, 0);
     for (;;) rawSyscall(SYS_exit, 253, 0, 0, 0, 0, 0);
 }
-
-// NUL-terminated copies of strings, and pointers to them; false if one
-// holds a NUL (Go's SlicePtrFromStrings).
-struct cstrings {
-    std::vector<std::string> s;
-    std::vector<char*> p;
-
-    bool assign(std::span<const string> v) {
-        s.reserve(v.size());
-        for (const string& x : v) {
-            if (x.find('\0') != string::npos) return false;
-            s.emplace_back(x.view());
-        }
-        for (auto& x : s) p.push_back(x.data());
-        p.push_back(nullptr);
-        return true;
-    }
-};
 
 const SysProcAttr zeroSysProcAttr{};
 

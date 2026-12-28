@@ -1,7 +1,7 @@
 # go++ on macOS (arm64 and x86-64)
 
-Status: milestone 2 of 5 (the runtime, the packages that need nothing else
-of the operating system, and files). The port is for Jolt's macOS client and
+Status: milestone 3 of 5 (the runtime, the packages that need nothing else
+of the operating system, files and processes). The port is for Jolt's macOS client and
 workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
 which need all five.
 
@@ -139,6 +139,28 @@ system does in its own way. What differs on macOS, all as in Go:
 - **`WaitStatus`** calls a process that SIGSTOP stopped `Continued`, as
   Go's does.
 
+## Processes (`exec_darwin.cpp`)
+
+- **`ForkExec`** forks, as Go's does. macOS has no `clone(2)`, and
+  deprecates `vfork(2)`: starting a program costs a copy of the parent's
+  page tables, where Linux's child shares its parent's memory. The child
+  makes only async-signal-safe calls of libSystem until it execs.
+- **`SysProcAttr`** has Go's fields for Darwin: `Chroot`, `Credential`,
+  `Ptrace`, `Setsid`, `Setpgid`, `Setctty`, `Noctty`, `Ctty`, `Foreground`
+  and `Pgid`. Namespaces, `Pdeathsig` and `PidFD` are Linux's. Nothing
+  tests `Ptrace`, `Noctty`, and `Credential` with another user (which
+  needs root).
+- **`Process::Wait`** blocks a thread in `wait4`, which hands its processor
+  to another: macOS has no pidfds, and `WithHandle` is `ErrNoHandle`. A
+  `Signal` that comes while `Wait` reaps the process can, very rarely,
+  reach another process that got its pid, as in Go
+  (https://go.dev/issue/13987).
+- **Descriptors** that need two calls to be close-on-exec, those of pipes
+  and sockets, are made with `syscall::ForkLock` held for reading, which
+  `ForkExec` holds for writing. The runtime's own pipe for signals isn't, as
+  in Go: a child that is started in between keeps it open, which nothing
+  waits for.
+
 ## Packages
 
 | Package | State |
@@ -146,10 +168,7 @@ system does in its own way. What differs on macOS, all as in Go:
 | runtime, chan, sync, context, time | done |
 | strings, bytes, bufio, unicode, regexp, sort, slices, maps, cmp, errors, fmt, html, path | done |
 | encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
-| syscall | done but for ForkExec; `SysProcAttr` is still Linux's (milestone 3) |
-| os, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done but for processes: `StartProcess`, `FindProcess` and `Process` (milestone 3) |
-| os/signal | compiled, and used by a test of os; its own tests are milestone 3's |
-| os/exec | milestone 3 |
+| syscall, os, os/exec, os/signal, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done |
 | net, net/http, crypto, compress, math/big, mime | milestone 4 |
 | x/, drivers, archive, protoc-gen-gopp | milestone 5 |
 
@@ -158,10 +177,7 @@ uses it doesn't link.
 
 ## What the next milestones have to deal with
 
-- **3, processes.** `exec_linux.cpp` uses clone's flags and pidfds; Go's
-  Darwin port forks, and waits with `wait4`. The tests' `go_helper.cpp`
-  starts with it, and so do `runtime_test.cpp` and `traceback_test.cpp`,
-  which then replace `runtime_darwin_test.cpp`.
-- **4, networking.** The `net/*_linux.cpp` files (interfaces, socket
+- **4, networking.** `runtime_test.cpp`, which needs net, then replaces
+  most of `runtime_darwin_test.cpp`. The `net/*_linux.cpp` files (interfaces, socket
   options, sendfile), and the system's root certificates.
 - **5, the rest.** kqueue for x/fsnotify, termios for x/term and x/pty.

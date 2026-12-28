@@ -8,6 +8,7 @@
 #include <gopp/os/exec.hpp>
 #include <gopp/syscall.hpp>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -24,8 +25,12 @@ error findExecutable(std::string_view file) {
     FileMode m = d->Mode();
     if (m.IsDir()) return syscall::EISDIR_;
     std::string f(file);
-    // eaccess(2) asks with the effective ids, as the kernel's exec does.
+    // Asks with the effective ids, as the kernel's exec does.
+#if defined(__APPLE__)
+    if (::faccessat(AT_FDCWD, f.c_str(), X_OK, AT_EACCESS) == 0) return nullptr;
+#else
     if (::eaccess(f.c_str(), X_OK) == 0) return nullptr;
+#endif
     int e = errno;
     if (e != ENOSYS && e != EPERM) return syscall::errnoError(e);
     if (uint32(m) & 0111) return nullptr;
