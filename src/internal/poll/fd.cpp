@@ -1,7 +1,7 @@
 #include "fd.hpp"
 
+#include "../../runtime/fileio.hpp"
 #include "../../runtime/runtime.hpp"
-#include "../../runtime/uring.hpp"
 #include "../../syscall/internal.hpp"
 
 #include <gopp/io.hpp>
@@ -10,12 +10,13 @@
 #include <gopp/syscall.hpp>
 
 #include <dirent.h>
-#include "../../runtime/liburing.hpp"
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/sysmacros.h>
 #include <unistd.h>
+
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -63,23 +64,6 @@ auto sys(bool blocking, F&& f) {
         return f();
     }
     return f();
-}
-
-// A read, pread, write or pwrite on a blocking descriptor, through
-// io_uring if it can and useUring is set: off is the offset, or -1 for
-// the file's. Returns the count or -errno.
-long blockingRw(bool useUring, bool write, int fd, void* p, std::size_t n, int64 off) {
-    using runtime::uringOrBlocking;
-    auto u64off = static_cast<__u64>(off);
-    auto len = static_cast<unsigned>(n);
-    if (write) {
-        return uringOrBlocking(
-            useUring ? IORING_OP_WRITE : -1, [&](io_uring_sqe* sqe) { io_uring_prep_write(sqe, fd, p, len, u64off); },
-            [&] { return off < 0 ? ::write(fd, p, n) : ::pwrite(fd, p, n, off); });
-    }
-    return uringOrBlocking(
-        useUring ? IORING_OP_READ : -1, [&](io_uring_sqe* sqe) { io_uring_prep_read(sqe, fd, p, len, u64off); },
-        [&] { return off < 0 ? ::read(fd, p, n) : ::pread(fd, p, n, off); });
 }
 
 }  // namespace
@@ -180,7 +164,7 @@ std::pair<isize, error> FD::Read(std::span<byte> p) {
     }
     if (p.size() > maxRw) p = p.first(maxRw);
     if (blocking) {
-        long n = blockingRw(regular_, false, sysfd_, p.data(), p.size(), -1);
+        long n = runtime::fileRead(sysfd_, p.data(), p.size(), -1, regular_);
         decref();
         if (n < 0) return {0, errnoError(static_cast<int>(-n))};
         if (n == 0) return {0, io::EOF_};
@@ -212,7 +196,7 @@ std::pair<isize, error> FD::Pread(std::span<byte> p, int64 off) {
     if (p.size() > maxRw) p = p.first(maxRw);
     long n;
     if (!pollable()) {
-        n = blockingRw(regular_, false, sysfd_, p.data(), p.size(), off);
+        n = runtime::fileRead(sysfd_, p.data(), p.size(), off, regular_);
     } else {
         do {
             n = ::pread(sysfd_, p.data(), p.size(), off);
@@ -240,7 +224,7 @@ std::pair<isize, error> FD::Write(std::span<const byte> p) {
         std::size_t max = std::min(p.size(), maxRw);
         ssize_t n;
         if (blocking) {
-            long r = blockingRw(regular_, true, sysfd_, const_cast<byte*>(p.data()), max, -1);
+            long r = runtime::fileWrite(sysfd_, p.data(), max, -1, regular_);
             n = r < 0 ? -1 : r;
             if (r < 0) errno = static_cast<int>(-r);
         } else {
@@ -277,7 +261,7 @@ std::pair<isize, error> FD::Pwrite(std::span<const byte> p, int64 off) {
         std::size_t max = std::min(p.size(), maxRw);
         long n;
         if (blocking) {
-            n = blockingRw(regular_, true, sysfd_, const_cast<byte*>(p.data()), max, off + nn);
+            n = runtime::fileWrite(sysfd_, p.data(), max, off + nn, regular_);
         } else {
             n = ::pwrite(sysfd_, p.data(), max, off + nn);
             if (n < 0) {
@@ -305,6 +289,8 @@ std::pair<int64, error> FD::Seek(int64 offset, int whence) {
     return {static_cast<int64>(r), nullptr};
 }
 
+#if defined(__linux__)
+
 std::pair<isize, error> FD::ReadDirent(std::span<byte> buf) {
     if (error err = incref()) return {0, err};
     for (;;) {
@@ -317,6 +303,31 @@ std::pair<isize, error> FD::ReadDirent(std::span<byte> buf) {
         return {static_cast<isize>(n), nullptr};
     }
 }
+
+#else
+
+// Go's OpenDir (fd_opendir_darwin.go). fdopendir(3) takes control of the
+// descriptor, so it gets a duplicate.
+std::tuple<DIR*, const char*, error> FD::OpenDir() {
+    if (error err = incref()) return {nullptr, "dup", err};
+    int fd = ::fcntl(sysfd_, F_DUPFD_CLOEXEC, 0);
+    int e = errno;
+    decref();
+    if (fd < 0) return {nullptr, "dup", errnoError(e)};
+    DIR* dir;
+    {
+        runtime::inSyscall b;
+        do {
+            dir = ::fdopendir(fd);
+            e = errno;
+        } while (!dir && e == EINTR);
+        if (!dir) ::close(fd);
+    }
+    if (!dir) return {nullptr, "fdopendir", errnoError(e)};
+    return {dir, "", nullptr};
+}
+
+#endif
 
 template <typename F>
 error FD::fcall(F&& f) {
@@ -332,7 +343,7 @@ error FD::fcall(F&& f) {
 
 error FD::Fstat(syscall::Stat_t* st) {
     if (error err = incref()) return err;
-    int e = syscall::detail::statat(sysfd_, "", st, AT_EMPTY_PATH);
+    int e = syscall::detail::statfd(sysfd_, st);
     decref();
     return e ? errnoError(e) : nullptr;
 }
@@ -352,25 +363,32 @@ error FD::Fchown(int uid, int gid) {
     return fcall([&] { return ::fchown(sysfd_, static_cast<uid_t>(uid), static_cast<gid_t>(gid)); });
 }
 
-// A call on the descriptor through io_uring if it supports opcode.
-template <typename Prep, typename Call>
-error FD::ucall(int opcode, Prep&& prep, Call&& call) {
+// A call on the descriptor of <runtime/fileio.hpp>.
+template <typename F>
+error FD::ucall(F&& f) {
     if (error err = incref()) return err;
-    long r = runtime::uringOrBlocking(opcode, prep, call);
+    long r = f();
     decref();
     return r < 0 ? errnoError(static_cast<int>(-r)) : nullptr;
 }
 
 error FD::Ftruncate(int64 size) {
-    return ucall(
-        IORING_OP_FTRUNCATE, [&](io_uring_sqe* sqe) { io_uring_prep_ftruncate(sqe, sysfd_, size); },
-        [&] { return ::ftruncate(sysfd_, size); });
+    return ucall([&] { return runtime::fileFtruncate(sysfd_, size); });
 }
 
 error FD::Fsync() {
-    return ucall(
-        IORING_OP_FSYNC, [&](io_uring_sqe* sqe) { io_uring_prep_fsync(sqe, sysfd_, 0); },
-        [&] { return ::fsync(sysfd_); });
+#if defined(__APPLE__)
+    // macOS' fsync(2) doesn't flush the disk's cache; F_FULLFSYNC does. Some
+    // file systems, such as SMB mounts, don't have it (Go's
+    // fd_fsync_darwin.go).
+    return ucall([&] {
+        long r = runtime::fileSys([&] { return ::fcntl(sysfd_, F_FULLFSYNC, 0); });
+        if (r == -ENOTSUP) r = runtime::fileSys([&] { return ::fsync(sysfd_); });
+        return r;
+    });
+#else
+    return ucall([&] { return runtime::fileFsync(sysfd_); });
+#endif
 }
 
 error FD::Fchdir() {
@@ -452,6 +470,8 @@ error FD::RawControl(const std::function<void(int)>& f) {
     return nullptr;
 }
 
+#if defined(__linux__)
+
 std::tuple<int64, bool, error> FD::CopyFileRange(FD& src, int64 remain) {
     // The most copy_file_range copies at once (Go's maxCopyFileRangeRound).
     constexpr int64 maxCopyFileRangeRound = 0x7ffff000;
@@ -504,5 +524,7 @@ std::tuple<int64, bool, error> FD::CopyFileRange(FD& src, int64 remain) {
     }
     return {written, true, nullptr};
 }
+
+#endif
 
 }  // namespace gopp::poll

@@ -1,4 +1,4 @@
-// Reading directories, after Go's os/dir.go and dir_unix.go.
+// Reading directories, after Go's os/dir.go, dir_unix.go and dir_darwin.go.
 #include "internal.hpp"
 
 #include <gopp/io.hpp>
@@ -13,8 +13,6 @@
 namespace gopp::os {
 
 namespace {
-
-constexpr std::size_t blockSize = 8192;
 
 enum class readdirMode { name, dirEntry, fileInfo };
 
@@ -54,6 +52,10 @@ private:
     ptr<FileInfo> info_;
 };
 
+#if defined(__linux__)
+
+constexpr std::size_t blockSize = 8192;
+
 // The getdents64 record header (struct linux_dirent64).
 struct dirent64Header {
     uint64_t dIno;
@@ -62,6 +64,80 @@ struct dirent64Header {
     unsigned char dType;
 };
 constexpr std::size_t nameOffset = offsetof(dirent64Header, dType) + 1;
+
+// The next entry of the directory: false at its end. The name is valid
+// until the next call.
+inline std::pair<bool, error> nextEntry(File& f, detail::fileImpl& fi, detail::dirInfo& d, std::string_view& name,
+                                        unsigned char& type) {
+    if (d.buf.empty()) d.buf.resize(blockSize);
+    // Refill the buffer.
+    if (d.bufp >= d.nbuf) {
+        d.bufp = 0;
+        auto [nb, err] = fi.pfd.ReadDirent(d.buf);
+        if (err) {
+            if (err == poll::ErrFileClosing) err = ErrClosed;
+            return {false, detail::pathError("readdirent", f.Name().view(), err)};
+        }
+        d.nbuf = static_cast<std::size_t>(nb);
+        if (d.nbuf == 0) {
+            d.buf.clear();
+            d.buf.shrink_to_fit();
+            return {false, nullptr};  // EOF
+        }
+    }
+    // Drain the buffer.
+    const byte* rec = d.buf.data() + d.bufp;
+    std::size_t avail = d.nbuf - d.bufp;
+    if (avail < nameOffset) return {false, nullptr};
+    dirent64Header h;
+    std::memcpy(&h, rec, sizeof(h));
+    if (h.dReclen > avail || h.dReclen < nameOffset) return {false, nullptr};
+    d.bufp += h.dReclen;
+    std::size_t namelen = ::strnlen(reinterpret_cast<const char*>(rec) + nameOffset, h.dReclen - nameOffset);
+    name = std::string_view(reinterpret_cast<const char*>(rec) + nameOffset, namelen);
+    type = h.dType;
+    return {true, nullptr};
+}
+
+#else
+
+// Likewise, with readdir(3): macOS has no public system call that reads a
+// directory.
+inline std::pair<bool, error> nextEntry(File& f, detail::fileImpl& fi, detail::dirInfo& d, std::string_view& name,
+                                        unsigned char& type) {
+    if (!d.dir) {
+        auto [dir, call, err] = fi.pfd.OpenDir();
+        if (err) {
+            if (err == poll::ErrFileClosing) err = ErrClosed;
+            return {false, detail::pathError(call, f.Name().view(), err)};
+        }
+        d.dir = dir;
+    }
+    for (;;) {
+        // The entry is in the DIR's buffer, which fi.dirMu guards.
+        const dirent* ent;
+        int e;
+        {
+            runtime::inSyscall b;
+            errno = 0;
+            ent = ::readdir(d.dir);
+            e = errno;
+        }
+        if (!ent) {
+            if (e == EINTR) continue;
+            if (e) return {false, detail::pathError("readdir", f.Name().view(), detail::errnoError(e))};
+            return {false, nullptr};  // EOF
+        }
+        // An entry that has been deleted, but not yet removed from the
+        // directory, may have inode 0 (getdirentries(2)).
+        if (ent->d_ino == 0) continue;
+        name = std::string_view(ent->d_name, ent->d_namlen);
+        type = ent->d_type;
+        return {true, nullptr};
+    }
+}
+
+#endif
 
 }  // namespace
 
@@ -72,38 +148,17 @@ static error readdir(File& f, detail::fileImpl& fi, int n, Out& out, Add&& add) 
     std::lock_guard l(fi.dirMu);
     if (!fi.dir) fi.dir = std::make_unique<detail::dirInfo>();
     detail::dirInfo& d = *fi.dir;
-    if (d.buf.empty()) d.buf.resize(blockSize);
     bool limited = n > 0;
     if (n == 0) n = -1;
     while (n != 0) {
-        // Refill the buffer.
-        if (d.bufp >= d.nbuf) {
-            d.bufp = 0;
-            auto [nb, err] = fi.pfd.ReadDirent(d.buf);
-            if (err) {
-                if (err == poll::ErrFileClosing) err = ErrClosed;
-                return detail::pathError("readdirent", f.Name().view(), err);
-            }
-            d.nbuf = static_cast<std::size_t>(nb);
-            if (d.nbuf == 0) {
-                d.buf.clear();
-                d.buf.shrink_to_fit();
-                break;  // EOF
-            }
-        }
-        // Drain the buffer.
-        const byte* rec = d.buf.data() + d.bufp;
-        std::size_t avail = d.nbuf - d.bufp;
-        if (avail < nameOffset) break;
-        dirent64Header h;
-        std::memcpy(&h, rec, sizeof(h));
-        if (h.dReclen > avail || h.dReclen < nameOffset) break;
-        d.bufp += h.dReclen;
-        std::size_t namelen = ::strnlen(reinterpret_cast<const char*>(rec) + nameOffset, h.dReclen - nameOffset);
-        std::string_view name(reinterpret_cast<const char*>(rec) + nameOffset, namelen);
+        std::string_view name;
+        unsigned char type = 0;
+        auto [more, err] = nextEntry(f, fi, d, name, type);
+        if (err) return err;
+        if (!more) break;
         if (name == "." || name == "..") continue;
         if (n > 0) n--;
-        if (error err = add(name, h.dType)) {
+        if (error err = add(name, type)) {
             if (IsNotExist(err)) continue;  // removed since the directory was read
             return err;
         }

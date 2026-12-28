@@ -23,7 +23,11 @@ void checkSize(File& f, int64 want) {
 // Go's export_test Atime: the access time of a FileInfo from Stat.
 time::Time atime(const ptr<FileInfo>& fi) {
     auto* st = static_cast<const syscall::Stat_t*>(fi->Sys());
+#if defined(__APPLE__)
+    return time::Time::Unix(st->Atimespec.Sec, st->Atimespec.Nsec);
+#else
     return time::Time::Unix(st->Atim.Sec, st->Atim.Nsec);
+#endif
 }
 
 }  // namespace

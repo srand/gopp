@@ -636,7 +636,7 @@ TEST(GoOs, OpenFileKeepsPermissions) {
     }
 }
 
-#if !defined(_WIN32)  // /proc is Linux's
+#if defined(__linux__)  // /proc is Linux's
 TEST(GoOs, ReadFileProc) {
     // Linux files in /proc report 0 size, but then if ReadFile reads just
     // a single byte at offset 0, the read at offset 1 returns EOF instead

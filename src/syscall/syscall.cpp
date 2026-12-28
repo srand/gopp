@@ -1,14 +1,9 @@
+// The errors and signals of Linux (macOS' are in errors_darwin.cpp).
 #include <gopp/io/fs.hpp>
 #include <gopp/syscall.hpp>
 
-#include <gopp/runtime.hpp>
-
 #include <signal.h>
-#include <sys/mount.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
@@ -288,122 +283,6 @@ string Signal::String() const {
         return string::fromStatic(signalNames[value]);
     }
     return string("signal " + std::to_string(value));
-}
-
-sync::RWMutex ForkLock;
-
-int Getpid() noexcept { return static_cast<int>(::getpid()); }
-int Getppid() noexcept { return static_cast<int>(::getppid()); }
-int Getuid() noexcept { return static_cast<int>(::getuid()); }
-int Geteuid() noexcept { return static_cast<int>(::geteuid()); }
-int Getgid() noexcept { return static_cast<int>(::getgid()); }
-int Getegid() noexcept { return static_cast<int>(::getegid()); }
-
-gopp::error Kill(int pid, Signal sig) {
-    if (::kill(static_cast<pid_t>(pid), sig.value) < 0) return errnoError(errno);
-    return nullptr;
-}
-
-static_assert(MS_RDONLY_ == MS_RDONLY && MS_BIND_ == MS_BIND && MS_REC_ == MS_REC && MS_PRIVATE_ == MS_PRIVATE &&
-              MS_SHARED_ == MS_SHARED && MNT_FORCE_ == MNT_FORCE && MNT_DETACH_ == MNT_DETACH);
-
-namespace {
-
-// A C string of s: false if it holds a NUL (Go's BytePtrFromString, which
-// fails with EINVAL).
-bool cstr(std::string_view s, std::string& out) {
-    if (s.find('\0') != std::string_view::npos) return false;
-    out.assign(s);
-    return true;
-}
-
-// Runs a call that may block, retrying after EINTR; nil or its errno.
-template <typename F>
-gopp::error blocking(F&& f) {
-    for (;;) {
-        int r, e;
-        {
-            runtime::blockingCall b;
-            r = f();
-            e = errno;
-        }
-        if (r == 0) return nullptr;
-        if (e != EINTR) return errnoError(e);
-    }
-}
-
-}  // namespace
-
-gopp::error Chroot(std::string_view path) {
-    std::string p;
-    if (!cstr(path, p)) return EINVAL_;
-    return blocking([&] { return ::chroot(p.c_str()); });
-}
-
-gopp::error Mount(std::string_view source, std::string_view target, std::string_view fstype, uintptr flags,
-                  std::string_view data) {
-    std::string src, tgt, fst, dat;
-    if (!cstr(source, src) || !cstr(target, tgt) || !cstr(fstype, fst) || !cstr(data, dat)) return EINVAL_;
-    // Certain file systems get rather angry and EINVAL if you give them an
-    // empty string of data, rather than NULL.
-    const void* datap = data.empty() ? nullptr : dat.c_str();
-    return blocking([&] { return ::mount(src.c_str(), tgt.c_str(), fst.c_str(), flags, datap); });
-}
-
-gopp::error Unmount(std::string_view target, int flags) {
-    std::string tgt;
-    if (!cstr(target, tgt)) return EINVAL_;
-    return blocking([&] { return ::umount2(tgt.c_str(), flags); });
-}
-
-int CmsgLen(int datalen) { return static_cast<int>(CMSG_LEN(static_cast<unsigned>(datalen))); }
-int CmsgSpace(int datalen) { return static_cast<int>(CMSG_SPACE(static_cast<unsigned>(datalen))); }
-
-namespace {
-
-constexpr std::size_t cmsgAlign(std::size_t n) { return (n + sizeof(std::size_t) - 1) & ~(sizeof(std::size_t) - 1); }
-
-}  // namespace
-
-std::pair<std::vector<SocketControlMessage>, gopp::error> ParseSocketControlMessage(std::span<const byte> b) {
-    std::vector<SocketControlMessage> msgs;
-    std::size_t i = 0;
-    while (i + CMSG_LEN(0) <= b.size()) {
-        cmsghdr h;
-        std::memcpy(&h, b.data() + i, sizeof(h));
-        if (h.cmsg_len < sizeof(cmsghdr) || h.cmsg_len > b.size() - i) return {{}, errnoError(EINVAL)};
-        SocketControlMessage m;
-        m.Header = {static_cast<uint64_t>(h.cmsg_len), h.cmsg_level, h.cmsg_type};
-        m.Data = slice<byte>::of(b.subspan(i + cmsgAlign(sizeof(cmsghdr)), h.cmsg_len - cmsgAlign(sizeof(cmsghdr))));
-        msgs.push_back(std::move(m));
-        i += cmsgAlign(h.cmsg_len);
-    }
-    return {msgs, nullptr};
-}
-
-slice<byte> UnixRights(std::initializer_list<int> fds) {
-    std::size_t datalen = fds.size() * sizeof(int);
-    auto b = slice<byte>::make(CMSG_SPACE(datalen));
-    cmsghdr h{};
-    h.cmsg_level = SOL_SOCKET;
-    h.cmsg_type = SCM_RIGHTS;
-    h.cmsg_len = CMSG_LEN(datalen);
-    std::memcpy(b.data(), &h, sizeof(h));
-    std::memcpy(b.data() + cmsgAlign(sizeof(cmsghdr)), fds.begin(), datalen);
-    return b;
-}
-
-std::pair<std::vector<int>, gopp::error> ParseUnixRights(const SocketControlMessage& m) {
-    if (m.Header.Level != SOL_SOCKET || m.Header.Type != SCM_RIGHTS) return {{}, errnoError(EINVAL)};
-    std::vector<int> fds(m.Data.size() / sizeof(int));
-    std::memcpy(fds.data(), m.Data.data(), fds.size() * sizeof(int));
-    return {fds, nullptr};
-}
-
-std::pair<std::array<int, 2>, gopp::error> Socketpair(int domain, int typ, int proto) {
-    std::array<int, 2> fd{-1, -1};
-    if (::socketpair(domain, typ, proto, fd.data()) < 0) return {{-1, -1}, errnoError(errno)};
-    return {fd, nullptr};
 }
 
 }  // namespace gopp::syscall

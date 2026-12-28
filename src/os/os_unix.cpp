@@ -1,11 +1,19 @@
 // Arguments, exit and the process's ids, after Go's os/proc.go,
-// sys_linux.go and executable_procfs.go.
+// sys_linux.go, sys_bsd.go, executable_procfs.go and executable_darwin.go.
+#include <gopp/errors.hpp>
 #include <gopp/os.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/syscall.hpp>
 
-#include <sys/utsname.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#include <sys/sysctl.h>
+#else
+#include <sys/utsname.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -17,10 +25,20 @@ namespace gopp::os {
 namespace {
 
 std::vector<string>& argvStorage() {
+#if defined(__APPLE__)
+    // libSystem keeps the arguments, so os.Args is set before main, as in Go.
+    static std::vector<string>* v = [] {
+        auto* args = new std::vector<string>();
+        for (int i = 0; i < *_NSGetArgc(); i++) args->emplace_back((*_NSGetArgv())[i]);
+        return args;
+    }();
+#else
     static std::vector<string>* v = new std::vector<string>();
+#endif
     return *v;
 }
 
+#if !defined(__APPLE__)
 // glibc passes the program's arguments to the functions in .init_array,
 // so os.Args is set before main, as in Go.
 void initArgs(int argc, char** argv, char**) {
@@ -30,6 +48,7 @@ void initArgs(int argc, char** argv, char**) {
     }
 }
 [[gnu::section(".init_array"), gnu::used]] void (*initArgsEntry)(int, char**, char**) = &initArgs;
+#endif
 
 }  // namespace
 
@@ -67,6 +86,56 @@ std::pair<std::vector<int>, error> Getgroups() {
     }
 }
 
+#if defined(__APPLE__)
+
+std::pair<string, error> Hostname() {
+    std::string name(256, '\0');
+    std::size_t n = name.size();
+    if (::sysctlbyname("kern.hostname", name.data(), &n, nullptr, 0) < 0) {
+        return {string(), NewSyscallError("sysctl kern.hostname", syscall::errnoError(errno))};
+    }
+    name.resize(name.find('\0') == std::string::npos ? n : name.find('\0'));
+    return {string(name), nullptr};
+}
+
+namespace {
+
+// Go's initCwd: the working directory when the program started, which a
+// relative path of the program is relative to.
+const std::string& initCwd() {
+    static const std::string* dir = [] {
+        char* d = ::getcwd(nullptr, 0);
+        auto* s = new std::string(d ? d : "");
+        std::free(d);
+        return s;
+    }();
+    return *dir;
+}
+[[maybe_unused]] const bool cwdInit = (initCwd(), true);
+
+}  // namespace
+
+std::pair<string, error> Executable() {
+    // The path the program was started with, as Go's: a symbolic link to it
+    // stays one.
+    uint32_t n = 0;
+    ::_NSGetExecutablePath(nullptr, &n);  // the size it needs
+    std::string ep(n, '\0');
+    if (n == 0 || ::_NSGetExecutablePath(ep.data(), &n) != 0) {
+        return {string(), errors::New("cannot find executable path")};
+    }
+    ep.resize(ep.find('\0') == std::string::npos ? ep.size() : ep.find('\0'));
+    if (ep.empty()) return {string(), errors::New("cannot find executable path")};
+    if (ep[0] != '/') {
+        if (initCwd().empty()) return {string(ep), errors::New("cannot find the working directory the program started in")};
+        if (ep.size() > 2 && ep.starts_with("./")) ep.erase(0, 2);
+        ep = initCwd() + "/" + ep;
+    }
+    return {string(ep), nullptr};
+}
+
+#else
+
 std::pair<string, error> Hostname() {
     // uname first: one system call. A name of 64 bytes may be cut short.
     struct utsname un;
@@ -86,5 +155,7 @@ std::pair<string, error> Executable() {
     // The path of an executable that has been deleted ends in " (deleted)".
     return {strings::TrimSuffix(p, " (deleted)"), err};
 }
+
+#endif
 
 }  // namespace gopp::os
