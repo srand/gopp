@@ -171,7 +171,7 @@ TEST(Traceback, ExceptionInFiberBeforeUnwinding) {
         "fiber [0-9]+ \\[running\\]:\n"
         "\\(anonymous namespace\\)::throwError\\(\\)" HERE
         "\\(anonymous namespace\\)::throwUnderDestructor\\(\\)" HERE
-        LAMBDA
+        "(" LAMBDA ")?"  // gone if throwUnderDestructor was a tail call
         "created by Traceback_ExceptionInFiberBeforeUnwinding_Test::TestBody" HERE);
 }
 
@@ -194,7 +194,8 @@ TEST(Traceback, NilDereference) {
         },
         ExitedWithCode(2),
         "panic: runtime error: invalid memory address or nil pointer dereference\n"
-        "\\[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x[0-9a-f]+\\]\n"
+        // SEGV_MAPERR, or on macOS SEGV_ACCERR.
+        "\\[signal SIGSEGV: segmentation violation code=0x[12] addr=0x0 pc=0x[0-9a-f]+\\]\n"
         "\n"
         "fiber [0-9]+ \\[running\\]:\n"
         "\\(anonymous namespace\\)::nilDeref\\(\\)" HERE
