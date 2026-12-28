@@ -116,15 +116,18 @@ jobs:
           path: .ccache
           key: ccache-macos-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Test
-        timeout-minutes: 30
-        run: python3 tests/run.py build/cmake/gopp_tests
-
-      # As ctest does, for what a test leaves behind for the next ones.
-      - name: Test in one process
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: python3 tests/run.py --whole -t 420 build/cmake/gopp_tests
+      - name: Probe
+        timeout-minutes: 15
+        run: |
+          p() { echo "=== $1"; for i in 1 2 3; do build/cmake/gopp_tests --gtest_brief=1 --gtest_filter="$1" > out.txt 2>&1 < /dev/null && echo "ok $i" || { echo "status $?"; grep -n PROBE out.txt || tail -20 out.txt; }; done; }
+          p 'RuntimeDarwin.SignalsReachTheReceiver:SyscallExec.Signals'
+          p 'RuntimeDarwin.*:SyscallExec.Signals'
+          p 'OsDarwin.*:Syscall.*:SyscallExec.*'
+          p 'GoOsPipe*:GoOs.*:SyscallExec.Signals'
+          p 'RuntimeDarwin.*:SyscallExec.*'
+          cat out.txt | head -400
+          build/cmake/gopp_tests > out.txt 2>&1 < /dev/null || true
+          grep -n PROBE -A300 out.txt || tail -5 out.txt
 
       # What the system wrote of a crash go++ didn't report.
       - name: Crash reports

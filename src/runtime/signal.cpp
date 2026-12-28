@@ -29,6 +29,9 @@
 #include <sys/eventfd.h>
 #endif
 #include <unistd.h>
+#include <fcntl.h>
+#include <cstdio>
+#include <cstdlib>
 
 #include <atomic>
 #include <cerrno>
@@ -112,6 +115,8 @@ void set(std::atomic<uint32_t>* words, uint32_t s, bool on) noexcept {
     else words[s / 32].fetch_and(~(uint32_t(1) << (s % 32)), std::memory_order_acq_rel);
 }
 
+std::atomic<int> probeSent[nsig];
+std::atomic<int> probeRecv[nsig];
 // Go's sigsend: queues s for signal_recv if Notify wants it. Async-signal-
 // safe.
 bool sigsend(uint32_t s) noexcept {
@@ -122,6 +127,7 @@ bool sigsend(uint32_t s) noexcept {
         return false;
     }
     set(sig.mask, s, true);
+    probeSent[s].fetch_add(1);
     int fd = sig.wakefd.load(std::memory_order_acquire);
     if (fd >= 0) {
         uint64_t one = 1;
@@ -336,6 +342,7 @@ uint32_t signalRecv() noexcept {
         for (uint32_t i = 0; i < nsig; i++) {
             if (sig.recv[i / 32] & (uint32_t(1) << (i % 32))) {
                 sig.recv[i / 32] &= ~(uint32_t(1) << (i % 32));
+                probeRecv[i].fetch_add(1);
                 return i;
             }
         }
@@ -364,12 +371,24 @@ uint32_t signalRecv() noexcept {
 }
 
 void signalWaitUntilIdle() noexcept {
+    long probeSpins = 0;
     // A handler may be queuing a signal; then signal_recv may hold some it
     // hasn't delivered. Wait until it waits with nothing queued.
     for (;;) {
         bool idle = sig.delivering.load(std::memory_order_seq_cst) == 0;
         for (int i = 0; idle && i < nwords; i++) idle = sig.mask[i].load(std::memory_order_seq_cst) == 0;
         if (idle && sig.receiving.load(std::memory_order_seq_cst)) return;
+        if (++probeSpins == 3000000) {
+            ::fprintf(stderr, "PROBE delivering %d mask %x receiving %d wanted %x handling %x recv %x fds %d %d nonblock %x avail %d rg %lx\n",
+                      sig.delivering.load(), sig.mask[0].load(), int(sig.receiving.load()), sig.wanted[0].load(),
+                      sig.handling[0].load(), sig.recv[0], sig.recvfd, sig.wakefd.load(), ::fcntl(sig.recvfd, F_GETFL), 0, 0ul);
+            for (uint32_t i = 0; i < nsig; i++)
+                if (probeSent[i] || probeRecv[i]) ::fprintf(stderr, "PROBE signal %u sent %d received %d\n", i, probeSent[i].load(), probeRecv[i].load());
+            char cmd[100];
+            ::snprintf(cmd, sizeof cmd, "sample %d 1 1>&2; lsof -p %d 1>&2", ::getpid(), ::getpid());
+            if (::system(cmd)) {}
+            ::_exit(77);
+        }
         Gosched();
     }
 }
