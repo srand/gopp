@@ -8,6 +8,8 @@
 // Windows versions.
 #include "go_os_test_util.hpp"
 
+#include <gopp/path/filepath.hpp>
+
 #include <cstdlib>
 
 using namespace os_test;
@@ -122,7 +124,18 @@ TEST(GoOs, ReadDir) {
 #if !defined(_WIN32)  // /dev/fd is Unix's
 TEST(GoOs, ReadDirFD) {
     if (auto [_, err] = os::Stat("/dev/fd"); err) GTEST_SKIP() << err;
+#if defined(__APPLE__)
+    // macOS' /dev/fd gives no types, so that ReadDir stats each entry, and
+    // stat fails with EBADF for a kqueue, such as the runtime's. (Go's
+    // ReadDir fails there too.) The names can be read.
+    auto [dir, oerr] = os::Open("/dev/fd");
+    ASSERT_FALSE(oerr) << oerr;
+    auto [names, err] = dir->Readdirnames(-1);
+    dir->Close();
+    EXPECT_FALSE(names.empty());
+#else
     auto [_, err] = os::ReadDir("/dev/fd");
+#endif
     ASSERT_FALSE(err) << err;
 }
 #endif
@@ -539,7 +552,16 @@ void testGetwdDeep(bool setPwd) {
             if (errors::Is(err, os::ErrPermission)) break;  // EACCES or EPERM
             FAIL() << err;
         }
-        if (setPwd) {
+        if (setPwd && wd != dir) {
+            // It's possible for the stat of PWD to fail with ENAMETOOLONG,
+            // and for getwd to fail for the same reason, and it's possible
+            // for $TMPDIR to contain a symlink. In that case the fallback
+            // code will not return the same directory.
+            if (dir.size() > 1000) {
+                auto [symDir, serr] = filepath::EvalSymlinks(tmp.path());
+                // Symlink confusion is OK.
+                if (!serr && wd == std::string(symDir.view()) + dir.substr(tmp.path().size())) break;
+            }
             ASSERT_EQ(wd, dir) << "Getwd: want same value as $PWD";
         }
         // Ideally the success criterion would be to find the absolute
