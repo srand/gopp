@@ -578,10 +578,10 @@ public:
     // Registers h for pattern. Panics if the pattern is invalid, h is nil,
     // or the pattern conflicts with a registered one; the message names
     // where both were registered.
-    void Handle(std::string_view pattern, ptr<http::Handler> h, std::source_location loc = std::source_location::current());
+    void Handle(std::string_view pattern, ptr<http::Handler> h, std::source_location loc = gopp::detail::here());
 
     template <typename F>
-    void HandleFunc(std::string_view pattern, F&& f, std::source_location loc = std::source_location::current()) {
+    void HandleFunc(std::string_view pattern, F&& f, std::source_location loc = gopp::detail::here()) {
         handlerFn fn(std::forward<F>(f));
         Handle(pattern, fn ? make_ptr<HandlerFunc>(std::move(fn)) : nullptr, loc);
     }
@@ -602,9 +602,9 @@ ptr<ServeMux> NewServeMux();
 
 // http.DefaultServeMux and the package-level functions that use it.
 ServeMux& DefaultServeMux();
-void Handle(std::string_view pattern, ptr<Handler> h, std::source_location loc = std::source_location::current());
+void Handle(std::string_view pattern, ptr<Handler> h, std::source_location loc = gopp::detail::here());
 template <typename F>
-void HandleFunc(std::string_view pattern, F&& f, std::source_location loc = std::source_location::current()) {
+void HandleFunc(std::string_view pattern, F&& f, std::source_location loc = gopp::detail::here()) {
     DefaultServeMux().HandleFunc(pattern, std::forward<F>(f), loc);
 }
 

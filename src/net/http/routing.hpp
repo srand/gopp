@@ -92,7 +92,7 @@ public:
 // ServeMux.registerErr and findHandler, for tests.
 struct muxAccess {
     static gopp::error registerErr(ServeMux& mux, std::string_view pattern, ptr<Handler> h,
-                                    std::source_location loc = std::source_location::current());
+                                    std::source_location loc = gopp::detail::here());
     static const routingNode* tree(const ServeMux& mux);
 };
 
