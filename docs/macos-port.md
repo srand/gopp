@@ -1,7 +1,7 @@
 # go++ on macOS (arm64 and x86-64)
 
-Status: milestone 1 of 5 (the runtime and the packages that need nothing
-else of the operating system). The port is for Jolt's macOS client and
+Status: milestone 2 of 5 (the runtime, the packages that need nothing else
+of the operating system, and files). The port is for Jolt's macOS client and
 workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
 which need all five.
 
@@ -89,8 +89,9 @@ an `EVFILT_USER` event wakes the poller. Unlike Go's, `pollClose` removes
 the descriptor's events rather than leave it to `close(2)`, as go++'s
 pollDescs have no sequence tag in the event.
 
-There is no io_uring on macOS: file system calls will run as blocking calls
-that hand off their processor, as in Go.
+There is no io_uring on macOS: file system calls run as blocking calls that
+hand off their processor when they last, as in Go. `runtime/fileio.hpp` has
+the calls that differ: through io_uring on Linux, blocking elsewhere.
 
 ### Signals
 
@@ -111,6 +112,33 @@ linking, and keep the `.dSYM` bundle beside the program, for source lines
 in tracebacks. Without it a frame has its function and an address for
 `atos -o <program>`.
 
+## Files
+
+`poll/fd.cpp`, `os/*_unix.cpp` and `syscall/syscall_unix.cpp` are shared
+with Linux; `syscall_linux.cpp` and `syscall_darwin.cpp` have what each
+system does in its own way. What differs on macOS, all as in Go:
+
+- **`syscall`** has macOS' constants and structures: `Stat_t` has
+  `Mtimespec`, `Birthtimespec` and so on, not `Mtim`, and `Timeval`'s
+  `Usec` is an `int32`. What only Linux has isn't declared: `Openat`,
+  `Pipe2`, `Dup3`, `Fdatasync`, `Faccessat`, `Fchmodat`, `Mount`,
+  `Unshare`, `PivotRoot`. Nor are `Syscall` and its kin, as go++ makes no
+  system calls by number there (Go still declares them).
+- **Directories** are read with `readdir(3)`, on a duplicate of the
+  descriptor.
+- **The poller** isn't given regular files, directories or FIFOs that
+  `OpenFile` opened: kqueue takes them, but misses the close of a FIFO's
+  last writer. Such a FIFO has no deadlines, and `Close` doesn't end a
+  `Read` of it.
+- **`File::Sync`** is `F_FULLFSYNC`, which flushes the disk's cache too;
+  `syscall::Fsync` is `fsync(2)`, which doesn't.
+- **The sticky bit** of `OpenFile` and `Mkdir` is set with a `Chmod`.
+- **`Executable`** is the path the program was started with, with its
+  symbolic links; `UserCacheDir` and `UserConfigDir` are in
+  `~/Library`.
+- **`WaitStatus`** calls a process that SIGSTOP stopped `Continued`, as
+  Go's does.
+
 ## Packages
 
 | Package | State |
@@ -118,9 +146,10 @@ in tracebacks. Without it a frame has its function and an address for
 | runtime, chan, sync, context, time | done |
 | strings, bytes, bufio, unicode, regexp, sort, slices, maps, cmp, errors, fmt, html, path | done |
 | encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
-| syscall | errors and signals only; the constants of `syscall.hpp` other than those are still Linux's |
-| os, io/fs on it, path/filepath, flag, log | milestone 2 |
-| os/exec, os/signal | milestone 3 |
+| syscall | done but for ForkExec; `SysProcAttr` is still Linux's (milestone 3) |
+| os, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done but for processes: `StartProcess`, `FindProcess` and `Process` (milestone 3) |
+| os/signal | compiled, and used by a test of os; its own tests are milestone 3's |
+| os/exec | milestone 3 |
 | net, net/http, crypto, compress, math/big, mime | milestone 4 |
 | x/, drivers, archive, protoc-gen-gopp | milestone 5 |
 
@@ -129,10 +158,6 @@ uses it doesn't link.
 
 ## What the next milestones have to deal with
 
-- **2, files.** `os_unix.cpp` uses ELF's `.init_array` and `/proc`,
-  `dir_unix.cpp` getdents64, `poll/fd.cpp` io_uring. `syscall.hpp` needs
-  Darwin's constants and structures (`Stat_t` among them). kqueue accepts
-  regular files and mishandles FIFOs, which Go's `newFile` treats apart.
 - **3, processes.** `exec_linux.cpp` uses clone's flags and pidfds; Go's
   Darwin port forks, and waits with `wait4`. The tests' `go_helper.cpp`
   starts with it, and so do `runtime_test.cpp` and `traceback_test.cpp`,
