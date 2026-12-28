@@ -45,7 +45,8 @@ isn't there isn't built.
 
 The workflow runs the tests with `tests/run.py build/cmake/gopp_tests`: each
 suite in a process of its own with a time limit. A test that hangs is named,
-with the stacks of its fibers, and the others still run.
+with the stacks of its fibers, and the others still run. It then runs them
+all in one process (`--whole`), as `ctest` does.
 
 The tests need googletest compiled with GCC: Homebrew's is compiled for
 Apple's libc++, whose `std::string` isn't libstdc++'s. Name its prefix in

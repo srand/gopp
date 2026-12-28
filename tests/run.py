@@ -7,6 +7,7 @@ its suite then runs without it. The macOS workflow uses it: one run there
 tells of every failure.
 
     tests/run.py [-j <processes>] [-t <seconds per suite>] <test program> [<gtest filter>]
+    tests/run.py --whole [-t <seconds>] <test program>    # every suite, in one process
 """
 
 import argparse
@@ -61,12 +62,12 @@ def run_suite(program, suite, timeout):
         ended = re.findall(r"^\[ *(?:OK|FAILED|SKIPPED) *\] (\S+?),? .*\(\d+ ms\)$", out, re.M)
         last = started[-1] if started and started[-1] not in ended else None
         if status is None or (status not in (0, 1) and last):
-            problems.append(f"{'HUNG' if status is None else f'DIED (status {status})'} {last or suite}")
+            problems.append(f"{'HUNG' if status is None else f'DIED (status {status})'} {last or suite or 'the test program'}")
             if last and len(skip) < MAX_HANGS:
                 skip += started  # go on after it
                 continue
         elif status != 0 and not failed:
-            problems.append(f"FAILED {suite} (status {status})")
+            problems.append(f"FAILED {suite or 'the test program'} (status {status})")
         return problems, "\n".join(output), time.monotonic() - start
 
 
@@ -77,6 +78,7 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("-j", type=int, default=2)
     a.add_argument("-t", type=float, default=180)
+    a.add_argument("--whole", action="store_true")
     a.add_argument("program")
     a.add_argument("filter", nargs="?", default="*")
     a = a.parse_args()
@@ -84,6 +86,8 @@ def main():
     listed = subprocess.run([program, "--gtest_list_tests", "--gtest_filter=" + a.filter], check=True,
                             stdout=subprocess.PIPE, text=True).stdout
     suites = re.findall(r"^(\S+\.)(?:\s|$)", listed, re.M)
+    if a.whole:
+        suites = [""]
     if not suites:
         sys.exit("no tests")
     problems = []
@@ -91,7 +95,7 @@ def main():
         runs = {pool.submit(run_suite, program, s, a.t): s for s in suites}
         for f in concurrent.futures.as_completed(runs):
             found, output, seconds = f.result()
-            print(f"{'FAIL' if found else 'ok'}  {runs[f][:-1]}  {seconds:.1f} s", flush=True)
+            print(f"{'FAIL' if found else 'ok'}  {runs[f][:-1] or 'the test program'}  {seconds:.1f} s", flush=True)
             if found:
                 print(output, flush=True)
                 problems += found

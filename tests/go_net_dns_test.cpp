@@ -1856,6 +1856,11 @@ TEST(GoNetDNS, LookupNoSuchHost) {
         ASSERT_TRUE(err) << v.name << ": unexpected success";
         auto* de = errors::As<DNSError>(err);
         ASSERT_TRUE(de) << v.name << ": " << err;
+#if defined(__APPLE__)
+        // The name server of GitHub's macOS virtual machines doesn't answer
+        // these queries for a name that doesn't exist.
+        if (de->IsTimeout) continue;
+#endif
         EXPECT_TRUE(de->IsNotFound) << v.name;
         EXPECT_EQ(str(de->Err), "no such host") << v.name;
     }
