@@ -26,8 +26,8 @@
 // lengths, extended key usages nested down the chain and host names, and
 // Go's error types. Name constraints are checked by OpenSSL's
 // NAME_CONSTRAINTS_check on each chain; go++ doesn't parse them into
-// fields. With nil Roots, Verify uses SystemCertPool, on Windows too (Go
-// uses the platform verifier there).
+// fields. With nil Roots, Verify uses SystemCertPool, on Windows and
+// macOS too (Go uses the platform verifier there).
 //
 // Left out of Go's: CRLs (RevocationList, CreateRevocationList, ParseCRL,
 // ...), certificate requests (CertificateRequest, CreateCertificateRequest,
@@ -301,7 +301,8 @@ private:
 ptr<CertPool> NewCertPool();
 // x509.SystemCertPool: a copy of the system's roots, loaded once: on Linux
 // from the files and directories Go reads (SSL_CERT_FILE and SSL_CERT_DIR
-// override them), on Windows from the ROOT system store.
+// override them), on Windows from the ROOT system store, on macOS
+// from /etc/ssl/cert.pem (and not the keychain), or those variables'.
 std::pair<ptr<CertPool>, error> SystemCertPool();
 
 // x509.ParseCertificate: a certificate from DER.

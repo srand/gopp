@@ -237,9 +237,8 @@ AppContainers and the registry, though wine can't check the access
 they control; see
 [docs/windows-port.md](docs/windows-port.md). A macOS port, for Apple
 silicon (Intel is on hold), has begun (CMake and GCC 16, tested on GitHub
-Actions): the runtime, files and processes (`syscall`, `os`, `os/exec`,
-`os/signal`) and the
-packages that need no operating system; see
+Actions): the standard library but `archive`, `database/sql` and
+`compress/bzip2`, and not yet `x/` and the drivers; see
 [docs/macos-port.md](docs/macos-port.md). go++ is C++26 with static reflection (P2996),
 which GCC 16 implements (`-freflection`); Clang doesn't yet. Programs link
 libstdc++ statically.

@@ -26,7 +26,7 @@ using namespace gopp;
 using namespace gopp::net;
 using namespace std::chrono_literals;
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 namespace gopp::net {
 std::vector<ptr<Addr>> parseProcNetIGMPForTest(const std::string& path, const Interface* ifi);
 std::vector<ptr<Addr>> parseProcNetIGMP6ForTest(const std::string& path, const Interface* ifi);
@@ -203,7 +203,7 @@ TEST(GoNetInterface, ParseMAC) {
 // ---------------------------------------------------------------------------
 // interface_linux_test.go
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 TEST(GoNetInterface, ParseProcNet) {
     auto [dir, err] = os::MkdirTemp("", "gopp-procnet");
     ASSERT_FALSE(err);

@@ -1,7 +1,7 @@
 # go++ on macOS (arm64 and x86-64)
 
-Status: milestone 3 of 5 (the runtime, the packages that need nothing else
-of the operating system, files and processes). The port is for Jolt's macOS client and
+Status: milestone 4 of 5 (the standard library but archive/* and
+database/sql). The port is for Jolt's macOS client and
 workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
 which need all five.
 
@@ -32,8 +32,8 @@ source with the Darwin patch that Homebrew applies. Unpack it in `/opt` and
 put `/opt/gcc-16.2.0/bin` on `PATH`. It needs the Command Line Tools.
 
 ```sh
-brew install gcc ninja    # on an Intel Mac: ninja alone
-CC=gcc-16 CXX=g++-16 cmake -S . -B build/cmake -G Ninja
+brew install gcc ninja openssl@3    # on an Intel Mac: without gcc
+CC=gcc-16 CXX=g++-16 OPENSSL_ROOT_DIR=$(brew --prefix openssl@3) cmake -S . -B build/cmake -G Ninja
 cmake --build build/cmake
 ctest --test-dir build/cmake --output-on-failure
 ```
@@ -178,6 +178,43 @@ system does in its own way. What differs on macOS, all as in Go:
   in Go: a child that is started in between keeps it open, which nothing
   waits for.
 
+## Networking
+
+`net/fd_unix.cpp`, `file_unix.cpp` and `sock_unix.cpp` are shared with
+Linux; `sock_darwin.cpp`, `tcpsock_darwin.cpp`, `interface_darwin.cpp` and
+`lookup_darwin.cpp` have the rest.
+
+- **Sockets** are made non-blocking and close-on-exec in calls of their own:
+  macOS has no `SOCK_CLOEXEC`, `accept4` or `MSG_CMSG_CLOEXEC`. `ForkLock`
+  keeps a child from inheriting one in between.
+- **Names are looked up by the system** (`getaddrinfo`), as in Go and as on
+  Windows: `/etc/resolv.conf` doesn't have the servers that a VPN adds for
+  its domains. `Resolver::PreferGo` and `GODEBUG=netdns=go` ask for go++'s
+  own resolver, which `LookupCNAME`, `LookupAddr`, `LookupMX` and the like
+  always use, where Go asks the system for these too.
+- **Interfaces** and their addresses are read from the routing table's
+  sysctls.
+- **`sendfile`** sends a file to a TCP connection. There is no `splice`:
+  from one connection to another, and from a connection to a file, the data
+  goes through a buffer.
+- **Unix sockets** have no abstract names (`@name` is a file of that name),
+  no `unixpacket`, and an unbound socket's name is empty.
+- **MPTCP** isn't used: `SetMultipathTCP` is accepted, and TCP it is, as in
+  Go.
+
+## Cryptography
+
+Randomness is `arc4random_buf`. OpenSSL and zlib are the machine's, as on
+Linux.
+
+**The root certificates are those of `/etc/ssl/cert.pem`**, the bundle macOS
+ships, for `crypto/tls` and `x509::SystemCertPool` alike; `SSL_CERT_FILE` and
+`SSL_CERT_DIR` replace it. Go asks macOS' own verifier
+(Security.framework), which also knows the certificates that the user or an
+organization added to the keychain, and those that were distrusted there.
+go++ doesn't see these: a program behind a proxy with its own authority needs
+`SSL_CERT_FILE`.
+
 ## Packages
 
 | Package | State |
@@ -186,15 +223,15 @@ system does in its own way. What differs on macOS, all as in Go:
 | strings, bytes, bufio, unicode, regexp, sort, slices, maps, cmp, errors, fmt, html, path | done |
 | encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
 | syscall, os, os/exec, os/signal, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done |
-| net, net/http, crypto, compress, math/big, mime | milestone 4 |
-| x/, drivers, archive, protoc-gen-gopp | milestone 5 |
+| net, net/http, crypto, compress, math/big, mime, text/template, html/template | done |
+| x/, drivers, archive, database/sql, compress/bzip2, protoc-gen-gopp | milestone 5 |
 
 A package that isn't ported has its headers but no code: a program that
 uses it doesn't link.
 
 ## What the next milestones have to deal with
 
-- **4, networking.** `runtime_test.cpp`, which needs net, then replaces
-  most of `runtime_darwin_test.cpp`. The `net/*_linux.cpp` files (interfaces, socket
-  options, sendfile), and the system's root certificates.
+- `runtime_test.cpp` has parts for Linux alone (futexes, epoll); once those
+  are apart it can replace most of `runtime_darwin_test.cpp`.
+- **The keychain's certificates**, see [Cryptography](#cryptography).
 - **5, the rest.** kqueue for x/fsnotify, termios for x/term and x/pty.

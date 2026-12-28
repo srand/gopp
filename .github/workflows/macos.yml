@@ -51,6 +51,12 @@ jobs:
         if: matrix.arch == 'arm64'
         run: brew install gcc
 
+      # The image has openssl@3; zlib is the SDK's.
+      - name: Install Homebrew's OpenSSL
+        run: |
+          brew list --versions openssl@3 || brew install openssl@3
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
       - name: Install GCC for Intel
         if: matrix.arch == 'x86_64'
         env:

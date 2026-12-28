@@ -29,9 +29,7 @@
 #endif
 #endif
 
-#if !defined(__APPLE__)
 #include <gopp/net.hpp>
-#endif
 
 #include <algorithm>
 #include <memory>
@@ -868,17 +866,6 @@ struct rootConsistencyTest {
 
 std::string tempDirWithUnixSocket(caseState& st, const std::string& name) {
     const TempDir& dir = st.tempDir();
-#if defined(__APPLE__)
-    // net isn't ported yet (docs/macos-port.md).
-    syscall::SockaddrUnix sa;
-    sa.Name = string(join(dir, name));
-    auto [fd, err] = syscall::Socket(syscall::AF_UNIX_, syscall::SOCK_STREAM_, 0);
-    if (!err) {
-        err = syscall::Bind(fd, sa);
-        st.cleanups.push_back([fd] { syscall::Close(fd); });
-    }
-    if (err) st.skip = std::format("bind: {}", err);
-#else
     auto [addr, err] = net::ResolveUnixAddr("unix", join(dir, name));
     if (err) {
         st.skip = std::format("net.ResolveUnixAddr: {}", err);
@@ -890,7 +877,6 @@ std::string tempDirWithUnixSocket(caseState& st, const std::string& name) {
         return dir.path();
     }
     st.cleanups.push_back([conn] { conn->Close(); });
-#endif
     return dir.path();
 }
 

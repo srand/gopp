@@ -22,9 +22,7 @@
 #include <gopp/bufio.hpp>
 #include <gopp/context.hpp>
 #include <gopp/fmt.hpp>
-#if defined(__linux__)
 #include <gopp/net.hpp>
-#endif
 #include <gopp/os/exec.hpp>
 #include <gopp/os/signal.hpp>
 
@@ -449,7 +447,6 @@ TEST(GoOsExec, PipeLookPathLeak) {
 TEST(GoOsExec, ExtraFiles) {
     // Make sure that the epoll descriptor, sockets and pipes don't leak to
     // the child: use the network.
-#if defined(__linux__)  // net isn't ported to macOS yet
     auto [ln, lerr] = net::Listen("tcp", "127.0.0.1:0");
     ASSERT_FALSE(lerr) << lerr;
     // Addr is a string here, a net::Addr on newer go++.
@@ -459,7 +456,6 @@ TEST(GoOsExec, ExtraFiles) {
     }(ln->Addr());
     auto [conn, derr] = net::Dial("tcp", addr);
     ASSERT_FALSE(derr) << derr;
-#endif
     auto [pr, pw, perr] = os::Pipe();
     ASSERT_FALSE(perr) << perr;
 
@@ -480,10 +476,8 @@ TEST(GoOsExec, ExtraFiles) {
 
     tf->Close();
     os::Remove(tf->Name());
-#if defined(__linux__)
     conn->Close();
     ln->Close();
-#endif
     pr->Close();
     pw->Close();
 }

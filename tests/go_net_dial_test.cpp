@@ -72,7 +72,12 @@ int sockErrno() { return errno; }
 isize sockRecv(rawsock s, void* b, std::size_t n) { return ::read(s, b, n); }
 isize sockSend(rawsock s, const void* b, std::size_t n) { return ::write(s, b, n); }
 constexpr int sockWouldBlock = EAGAIN;
-constexpr int TCP_KEEPIDLE_ = TCP_KEEPIDLE, TCP_KEEPCNT_ = TCP_KEEPCNT, TCP_KEEPINTVL_ = TCP_KEEPINTVL;
+#if defined(__APPLE__)
+constexpr int TCP_KEEPIDLE_ = TCP_KEEPALIVE;
+#else
+constexpr int TCP_KEEPIDLE_ = TCP_KEEPIDLE;
+#endif
+constexpr int TCP_KEEPCNT_ = TCP_KEEPCNT, TCP_KEEPINTVL_ = TCP_KEEPINTVL;
 #endif
 
 int getsockoptInt(uintptr s, int level, int opt, int* v) {
@@ -117,11 +122,14 @@ bool supportsIPv6() {
 }
 
 // Go's testableNetwork: on Windows no "unixpacket" or "unixgram", and
-// "unix" only where the system has AF_UNIX sockets.
+// "unix" only where the system has AF_UNIX sockets; no "unixpacket" on
+// macOS.
 bool testableNetwork(std::string_view network) {
 #if defined(_WIN32)
     if (network == "unixpacket" || network == "unixgram") return false;
     if (network == "unix") return go_helper::whyNoUnixSockets().empty();
+#elif defined(__APPLE__)
+    if (network == "unixpacket") return false;
 #endif
     if (network.back() == '6') return supportsIPv6();
     return true;
