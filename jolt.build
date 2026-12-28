@@ -90,7 +90,7 @@ task gopp.cmd {
 }
 
 # The system calls that Go's syscall package lacks (x/sys), after
-# golang.org/x/sys/unix for Linux and golang.org/x/sys/windows for Windows.
+# golang.org/x/sys/unix for Linux and macOS and golang.org/x/sys/windows for Windows.
 task gopp.sys {
   use rule.cxx.library
   use preset.gopp.cxx
@@ -99,7 +99,7 @@ task gopp.sys {
     case "windows" { cxx.sources = glob("x/sys/src/*_windows.cpp") }
     default { cxx.sources = glob("x/sys/src/*.cpp") }
   }
-  cxx.headers = glob("x/sys/include/gopp/sys/*.hpp", "x/sys/include/gopp/sys/windows/*.hpp")
+  cxx.headers = glob("x/sys/include/gopp/sys/*.hpp", "x/sys/include/gopp/sys/windows/*.hpp", "x/sys/src/*.hpp")
   export headers { incpaths = ["x/sys/include"] }
 }
 
@@ -128,12 +128,12 @@ task gopp.pty {
   use preset.gopp.cxx
   requires    = [gopp]
   cxx.sources = glob("x/pty/src/*.cpp")
-  cxx.headers = glob("x/pty/include/gopp/*.hpp")
+  cxx.headers = glob("x/pty/include/gopp/*.hpp", "x/pty/src/*.hpp")
   export headers { incpaths = ["x/pty/include"] }
 }
 
 # File system notifications (x/fsnotify), after github.com/fsnotify/fsnotify:
-# inotify on Linux, ReadDirectoryChangesW on Windows.
+# inotify on Linux, kqueue on macOS, ReadDirectoryChangesW on Windows.
 task gopp.fsnotify {
   use rule.cxx.library
   use preset.gopp.cxx

@@ -1,5 +1,6 @@
 // Ported from github.com/fsnotify/fsnotify v1.10.1's fsnotify_test.go,
-// helpers_test.go, backend_inotify_test.go and backend_windows_test.go,
+// helpers_test.go, backend_inotify_test.go, backend_kqueue_test.go and
+// backend_windows_test.go,
 // with their test names, and the scripts of testdata/watch-dir,
 // watch-file and watch-symlink (tests/testdata/fsnotify), which
 // GoFsnotify.Script runs, eight at a time, as fsnotify runs them in
@@ -57,6 +58,8 @@ namespace {
 
 #if defined(_WIN32)
 constexpr std::string_view GOOS = "windows";
+#elif defined(__APPLE__)
+constexpr std::string_view GOOS = "darwin";
 #else
 constexpr std::string_view GOOS = "linux";
 #endif
@@ -455,6 +458,9 @@ Events newEvents(T& t, std::string_view s) {
     }
 
     if (auto it = events.find(std::string(GOOS)); it != events.end()) return it->second;
+    if (GOOS == "darwin") {  // the shortcut for all kqueue systems
+        if (auto it = events.find("kqueue"); it != events.end()) return it->second;
+    }
     return events[""];
 }
 
@@ -613,6 +619,7 @@ void parseScript(T& t, std::string_view in) {
                 if (GOOS == "windows") t.Skip("No named pipes on Windows");
             } else if (a == "mknod") {
                 if (GOOS == "windows") t.Skip("No device nodes on Windows");
+                if (GOOS == "darwin") t.Skip("needs root on macOS");
             } else if (a == "recurse") {
                 t.Skip("go++ doesn't port the recursive watches");
             } else if (a == "filter") {
@@ -1150,6 +1157,9 @@ struct box : object {
 };
 
 void chanClosed(T& t, const ptr<Watcher>& w) {
+    // Need a small sleep as Close() on kqueue does all sorts of things,
+    // which may take a little bit.
+    if (GOOS == "darwin") time::Sleep(50 * time::Millisecond);
     auto tim = time::NewTimer(50 * time::Millisecond);
     for (;;) {
         int what = 0;  // 1 blocking, 2 timer, 3 closed
@@ -1700,6 +1710,8 @@ TEST(GoFsnotify, Race) {
         // TODO: seems to hang forever on Windows; possibly related to:
         // https://github.com/fsnotify/fsnotify/issues/656
         if (GOOS == "windows") t.Skip("hangs on windows");
+        // As fsnotify: close(2) of a watched descriptor sometimes hangs.
+        if (GOOS == "darwin") t.Skip("hangs on macOS");
 
         tempDir tmp(t);
         auto w = newCollector(t, {tmp});
@@ -1743,7 +1755,67 @@ TEST(GoFsnotify, NewWatcher) {
     w->Close();
 }
 
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+
+// backend_kqueue_test.go
+
+TEST(GoFsnotify, RemoveState) {
+    run("RemoveState", [](T& t) {
+        tempDir tmp(t);
+        std::string dir = join({tmp, "dir"});
+        std::string file = join({dir, "file"});
+        mkdir(t, {dir});
+        touch(t, {file});
+
+        auto w = newWatcher(t, {tmp});
+        addWatch(t, w, {tmp});
+        addWatch(t, w, {file});
+
+        auto counts = [&] { return fsnotify::kqueueWatchCounts(fsnotify::backendOf(*w)); };
+        auto check = [&](std::size_t wantUser, std::size_t wantTotal) {
+            auto c = counts();
+            if (c.path != wantTotal) t.Errorf(fmt::Sprint("{} entries in path, want {}", c.path, wantTotal));
+            if (c.wd != wantTotal) t.Errorf(fmt::Sprint("{} entries in wd, want {}", c.wd, wantTotal));
+            if (c.byUser != wantUser) t.Errorf(fmt::Sprint("{} entries in byUser, want {}", c.byUser, wantUser));
+        };
+
+        check(2, 3);
+
+        // Shouldn't change internal state.
+        if (!w->Add("/path-doesnt-exist")) t.Fatalf("no error");
+        check(2, 3);
+
+        if (error err = w->Remove(file)) t.Fatalf(str(err));
+        check(1, 2);
+
+        if (error err = w->Remove(tmp)) t.Fatalf(str(err));
+        check(0, 0);
+        if (auto c = counts(); c.byDir != 0 || c.seen != 0) {
+            t.Errorf(fmt::Sprint("{} entries in byDir and {} in seen, want none", c.byDir, c.seen));
+        }
+        w->Close();
+    });
+}
+
+TEST(GoFsnotify, CloseClearsWatchState) {
+    run("CloseClearsWatchState", [](T& t) {
+        tempDir tmp(t);
+        std::string dir = join({tmp, "dir"});
+        std::string file = join({dir, "file"});
+        mkdir(t, {dir});
+        touch(t, {file});
+
+        auto w = newWatcher(t, {tmp});
+        addWatch(t, w, {tmp});
+        addWatch(t, w, {file});
+        if (error err = w->Close()) t.Fatalf(str(err));
+
+        auto c = fsnotify::kqueueWatchCounts(fsnotify::backendOf(*w));
+        if (c.wd != 0 || c.path != 0 || c.byUser != 0 || c.byDir != 0) t.Errorf("watches not drained after Close()");
+    });
+}
+
+#elif defined(__linux__)
 
 // backend_inotify_test.go
 

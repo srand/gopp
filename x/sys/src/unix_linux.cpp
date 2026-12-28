@@ -1,8 +1,9 @@
 // x/sys/unix for Linux, after golang.org/x/sys v0.49.0's unix package
 // (syscall_linux.go, affinity_linux.go, ifreq_linux.go, ioctl_linux.go).
-#include <gopp/sys/unix.hpp>
+// What it shares with macOS is in unix.cpp.
+#if defined(__linux__)
 
-#include <gopp/runtime.hpp>
+#include "unix_internal.hpp"
 
 #include <fcntl.h>
 #include <linux/filter.h>
@@ -24,19 +25,19 @@
 #include <termios.h>
 #include <unistd.h>
 
-#include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <string>
 
 namespace gopp::unix {
 
+using namespace detail;
+
 // The constants are Linux's.
 static_assert(AT_FDCWD_ == AT_FDCWD && AT_SYMLINK_NOFOLLOW_ == AT_SYMLINK_NOFOLLOW && AT_EMPTY_PATH_ == AT_EMPTY_PATH &&
               AT_REMOVEDIR_ == AT_REMOVEDIR && AT_EACCESS_ == AT_EACCESS && AT_SYMLINK_FOLLOW_ == AT_SYMLINK_FOLLOW);
 static_assert(O_PATH_ == O_PATH && O_TMPFILE_ == O_TMPFILE);
-static_assert(POLLIN_ == POLLIN && POLLOUT_ == POLLOUT && POLLHUP_ == POLLHUP && POLLERR_ == POLLERR &&
-              POLLNVAL_ == POLLNVAL && POLLPRI_ == POLLPRI && POLLRDHUP_ == POLLRDHUP);
+static_assert(POLLRDHUP_ == POLLRDHUP);
 static_assert(FADV_DONTNEED_ == POSIX_FADV_DONTNEED && FADV_NOREUSE_ == POSIX_FADV_NOREUSE &&
               FADV_WILLNEED_ == POSIX_FADV_WILLNEED && FADV_SEQUENTIAL_ == POSIX_FADV_SEQUENTIAL);
 static_assert(PR_SET_NO_NEW_PRIVS_ == PR_SET_NO_NEW_PRIVS && PR_SET_PDEATHSIG_ == PR_SET_PDEATHSIG &&
@@ -44,12 +45,7 @@ static_assert(PR_SET_NO_NEW_PRIVS_ == PR_SET_NO_NEW_PRIVS && PR_SET_PDEATHSIG_ =
               PR_SET_SECCOMP_ == PR_SET_SECCOMP && PR_CAP_AMBIENT_ == PR_CAP_AMBIENT);
 static_assert(SIOCGIFADDR_ == SIOCGIFADDR && SIOCGIFINDEX_ == SIOCGIFINDEX);
 static_assert(TCSETSW_ == TCSETSW && TCSETSF_ == TCSETSF && TIOCGPTPEER_ == TIOCGPTPEER);
-static_assert(IGNBRK_ == IGNBRK && BRKINT_ == BRKINT && PARMRK_ == PARMRK && ISTRIP_ == ISTRIP && INLCR_ == INLCR &&
-              IGNCR_ == IGNCR && ICRNL_ == ICRNL && IXON_ == IXON && OPOST_ == OPOST && ECHO_ == ECHO &&
-              ECHONL_ == ECHONL && ICANON_ == ICANON && ISIG_ == ISIG && IEXTEN_ == IEXTEN && CSIZE_ == CSIZE &&
-              PARENB_ == PARENB && CS8_ == CS8 && VMIN_ == VMIN && VTIME_ == VTIME);
 static_assert(STATX_BASIC_STATS_ == STATX_BASIC_STATS && STATX_BTIME_ == STATX_BTIME && STATX_MNT_ID_ == 0x1000);
-static_assert(UTIME_NOW_ == UTIME_NOW && UTIME_OMIT_ == UTIME_OMIT);
 static_assert(IN_ACCESS_ == IN_ACCESS && IN_MODIFY_ == IN_MODIFY && IN_ATTRIB_ == IN_ATTRIB && IN_CLOSE_ == IN_CLOSE &&
               IN_OPEN_ == IN_OPEN && IN_MOVE_ == IN_MOVE && IN_CREATE_ == IN_CREATE && IN_DELETE_ == IN_DELETE &&
               IN_DELETE_SELF_ == IN_DELETE_SELF && IN_MOVE_SELF_ == IN_MOVE_SELF && IN_ALL_EVENTS_ == IN_ALL_EVENTS &&
@@ -79,8 +75,6 @@ static_assert(sizeof(OpenHow) == sizeof(struct open_how) && RESOLVE_IN_ROOT_ == 
 static_assert(sizeof(Iovec) == sizeof(struct iovec) && sizeof(RemoteIovec) == sizeof(struct iovec));
 static_assert(sizeof(Statx_t) == sizeof(struct statx) && offsetof(Statx_t, Mtime) == offsetof(struct statx, stx_mtime) &&
               offsetof(Statx_t, Dev_minor) == offsetof(struct statx, stx_dev_minor));
-static_assert(sizeof(PollFd) == sizeof(struct pollfd));
-static_assert(sizeof(Winsize) == sizeof(struct winsize));
 static_assert(sizeof(Ifreq) == sizeof(struct ifreq) && offsetof(Ifreq, Ifru) == offsetof(struct ifreq, ifr_ifru));
 static_assert(sizeof(SockFilter) == sizeof(struct sock_filter) && sizeof(SockFprog) == sizeof(struct sock_fprog) &&
               offsetof(SockFprog, Filter) == offsetof(struct sock_fprog, filter));
@@ -91,54 +85,6 @@ static_assert(sizeof(SeccompNotifAddfd) == 24);
 static_assert(sizeof(CPUSet) == 128);
 // The kernel's struct termios (asm/termbits.h): 19 control characters.
 static_assert(sizeof(Termios) == 44 && offsetof(Termios, Ispeed) == 36);
-
-namespace {
-
-error errnoErr(int e) { return syscall::errnoError(e); }
-
-// A C string of s: false if it holds a NUL (Go's BytePtrFromString, which
-// fails with EINVAL).
-bool cstr(std::string_view s, std::string& out) {
-    if (s.find('\0') != std::string_view::npos) return false;
-    out.assign(s);
-    return true;
-}
-
-// Runs a call that may wait as a blocking call, retrying after EINTR;
-// returns its result, or -errno.
-template <typename F>
-long blocking(F&& f) {
-    for (;;) {
-        long r;
-        int e;
-        {
-            runtime::blockingCall b;
-            r = static_cast<long>(f());
-            e = errno;
-        }
-        if (r >= 0) return r;
-        if (e != EINTR) return -e;
-    }
-}
-
-// A call that doesn't wait, retrying after EINTR; its result, or -errno.
-template <typename F>
-long raw(F&& f) {
-    for (;;) {
-        long r = static_cast<long>(f());
-        if (r >= 0) return r;
-        if (errno != EINTR) return -errno;
-    }
-}
-
-error errOf(long r) { return r < 0 ? errnoErr(static_cast<int>(-r)) : nullptr; }
-
-std::pair<int, error> intOf(long r) {
-    if (r < 0) return {-1, errnoErr(static_cast<int>(-r))};
-    return {static_cast<int>(r), nullptr};
-}
-
-}  // namespace
 
 // ---------------------------------------------------------------------------
 // Files
@@ -176,20 +122,6 @@ error Statx(int dirfd, std::string_view path, int flags, int mask, Statx_t* stat
     }));
 }
 
-error UtimesNanoAt(int dirfd, std::string_view path, std::span<const Timespec> ts, int flags) {
-    if (ts.size() != 2) return EINVAL_;
-    std::string p;
-    if (!cstr(path, p)) return EINVAL_;
-    struct timespec t[2] = {{ts[0].Sec, ts[0].Nsec}, {ts[1].Sec, ts[1].Nsec}};
-    return errOf(blocking([&] { return ::utimensat(dirfd, p.c_str(), t, flags); }));
-}
-
-error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string_view newpath) {
-    std::string o, n;
-    if (!cstr(oldpath, o) || !cstr(newpath, n)) return EINVAL_;
-    return errOf(blocking([&] { return ::renameat(olddirfd, o.c_str(), newdirfd, n.c_str()); }));
-}
-
 std::pair<int, error> Lgetxattr(std::string_view path, std::string_view attr, std::span<byte> dest) {
     std::string p, a;
     if (!cstr(path, p) || !cstr(attr, a)) return {-1, EINVAL_};
@@ -225,10 +157,6 @@ error CloseRange(uintptr first, uintptr last, uintptr flags) {
     }));
 }
 
-std::pair<int, error> FcntlInt(uintptr fd, int cmd, int arg) {
-    return intOf(raw([&] { return ::fcntl(static_cast<int>(fd), cmd, arg); }));
-}
-
 // ---------------------------------------------------------------------------
 // inotify
 
@@ -245,41 +173,6 @@ std::pair<int, error> InotifyAddWatch(int fd, std::string_view pathname, uint32 
 
 std::pair<int, error> InotifyRmWatch(int fd, uint32 watchdesc) {
     return intOf(raw([&] { return ::inotify_rm_watch(fd, static_cast<int>(watchdesc)); }));
-}
-
-// ---------------------------------------------------------------------------
-// Polling
-
-std::pair<int, error> Poll(std::span<PollFd> fds, int timeout) {
-    auto* p = reinterpret_cast<struct pollfd*>(fds.data());
-    auto n = static_cast<nfds_t>(fds.size());
-    long r;
-    if (timeout == 0) {
-        r = raw([&] { return ::poll(p, n, 0); });
-    } else {
-        // Unlike Go's, a call that EINTR interrupted isn't returned: it's
-        // made again, for what's left of the timeout.
-        int64 deadline = timeout > 0 ? runtime::nanotime() + int64(timeout) * 1000000 : 0;
-        for (;;) {
-            int t = timeout;
-            if (timeout > 0) {
-                int64 left = deadline - runtime::nanotime();
-                t = left <= 0 ? 0 : static_cast<int>((left + 999999) / 1000000);
-            }
-            int e;
-            {
-                runtime::blockingCall b;
-                r = ::poll(p, n, t);
-                e = errno;
-            }
-            if (r >= 0) break;
-            if (e != EINTR) {
-                r = -e;
-                break;
-            }
-        }
-    }
-    return intOf(r);
 }
 
 // ---------------------------------------------------------------------------
@@ -340,34 +233,6 @@ error SchedSetaffinity(int pid, const CPUSet* set) {
 // ---------------------------------------------------------------------------
 // ioctls
 
-namespace {
-
-// An ioctl, as a blocking call: some wait (TCSETSW_ drains the output, a
-// seccomp listener's NOTIF_RECV waits for a notification).
-long ioctlPtr(int fd, uintptr req, void* arg) {
-    return blocking([&] { return ::ioctl(fd, static_cast<unsigned long>(req), arg); });
-}
-
-long ioctlVal(int fd, uintptr req, uintptr arg) {
-    return blocking([&] { return ::ioctl(fd, static_cast<unsigned long>(req), arg); });
-}
-
-}  // namespace
-
-std::pair<int, error> IoctlGetInt(int fd, uintptr req) {
-    int v = 0;
-    long r = ioctlPtr(fd, req, &v);
-    if (r < 0) return {0, errnoErr(static_cast<int>(-r))};
-    return {v, nullptr};
-}
-
-error IoctlSetInt(int fd, uintptr req, int value) { return errOf(ioctlVal(fd, req, static_cast<uintptr>(value))); }
-
-error IoctlSetPointerInt(int fd, uintptr req, int value) {
-    int v = value;
-    return errOf(ioctlPtr(fd, req, &v));
-}
-
 std::pair<int, error> IoctlRetInt(int fd, uintptr req) { return intOf(ioctlVal(fd, req, 0)); }
 
 std::pair<uint32, error> IoctlGetUint32(int fd, uintptr req) {
@@ -375,28 +240,6 @@ std::pair<uint32, error> IoctlGetUint32(int fd, uintptr req) {
     long r = ioctlPtr(fd, req, &v);
     if (r < 0) return {0, errnoErr(static_cast<int>(-r))};
     return {v, nullptr};
-}
-
-std::pair<Termios, error> IoctlGetTermios(int fd, uintptr req) {
-    Termios t;
-    long r = ioctlPtr(fd, req, &t);
-    if (r < 0) return {Termios{}, errnoErr(static_cast<int>(-r))};
-    return {t, nullptr};
-}
-
-error IoctlSetTermios(int fd, uintptr req, const Termios* value) {
-    return errOf(ioctlPtr(fd, req, const_cast<Termios*>(value)));
-}
-
-std::pair<Winsize, error> IoctlGetWinsize(int fd, uintptr req) {
-    Winsize w;
-    long r = ioctlPtr(fd, req, &w);
-    if (r < 0) return {Winsize{}, errnoErr(static_cast<int>(-r))};
-    return {w, nullptr};
-}
-
-error IoctlSetWinsize(int fd, uintptr req, const Winsize* value) {
-    return errOf(ioctlPtr(fd, req, const_cast<Winsize*>(value)));
 }
 
 string Ifreq::Name() const {
@@ -505,3 +348,5 @@ std::pair<int, error> IoctlSeccompNotifAddfd(int fd, const SeccompNotifAddfd* ad
 }
 
 }  // namespace gopp::unix
+
+#endif  // __linux__

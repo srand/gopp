@@ -1,4 +1,4 @@
-// The unix package of golang.org/x/sys (x/sys/unix), for Linux: the
+// The unix package of golang.org/x/sys (x/sys/unix), for Linux and macOS: the
 // system calls and types that Go's syscall package doesn't have (Statx,
 // Fstatat, Prctl, Setns, Poll, the ioctls of terminals and interfaces,
 // CPU affinity, seccomp, ...), and, as in Go, the ones it does: those are
@@ -6,6 +6,10 @@
 //
 //     unix::Statx_t stx;
 //     err = unix::Statx(unix::AT_FDCWD_, path, 0, unix::STATX_MNT_ID_, &stx);
+//
+// On macOS it has the calls that x/sys has there: Fstatat, Openat, Poll, the
+// ioctls of terminals, extended attributes, kqueue (Kqueue, Kevent) and
+// Clonefile; what only Linux has isn't declared.
 //
 // Go's constants are C macros, so they carry a trailing _ here, as
 // syscall's do: unix::POLLIN_, unix::TCGETS_, unix::SECCOMP_RET_ALLOW_.
@@ -61,14 +65,10 @@ using syscall::Chmod;
 using syscall::Close;
 using syscall::Dup;
 using syscall::Dup2;
-using syscall::Dup3;
 using syscall::Exec;
-using syscall::Faccessat;
 using syscall::Fchdir;
 using syscall::Fchmod;
-using syscall::Fchmodat;
 using syscall::Fchown;
-using syscall::Fdatasync;
 using syscall::Flock;
 using syscall::Fstat;
 using syscall::Fstatfs;
@@ -89,18 +89,12 @@ using syscall::Kill;
 using syscall::Lstat;
 using syscall::Mkfifo;
 using syscall::Mknod;
-using syscall::Mount;
 using syscall::NsecToTimespec;
 using syscall::NsecToTimeval;
 using syscall::Open;
-using syscall::Openat;
 using syscall::Pipe;
-using syscall::Pipe2;
-using syscall::PivotRoot;
 using syscall::Pread;
 using syscall::Pwrite;
-using syscall::RawSyscall;
-using syscall::RawSyscall6;
 using syscall::Read;
 using syscall::Seek;
 using syscall::SetNonblock;
@@ -118,19 +112,31 @@ using syscall::Socket;
 using syscall::Socketpair;
 using syscall::Stat;
 using syscall::Statfs;
-using syscall::Syscall;
-using syscall::Syscall6;
 using syscall::TimespecToNsec;
 using syscall::Truncate;
 using syscall::Umask;
 using syscall::Unmount;
-using syscall::Unshare;
 using syscall::UtimesNano;
 using syscall::Wait4;
 using syscall::Write;
+#if defined(__linux__)
+using syscall::Dup3;
+using syscall::Faccessat;
+using syscall::Fchmodat;
+using syscall::Fdatasync;
+using syscall::Mount;
+using syscall::Openat;
+using syscall::Pipe2;
+using syscall::PivotRoot;
+using syscall::RawSyscall;
+using syscall::RawSyscall6;
+using syscall::Syscall;
+using syscall::Syscall6;
+using syscall::Unshare;
+#endif
 
 // ---------------------------------------------------------------------------
-// Constants (Linux's; the C library defines them as macros).
+// Constants (the system's own; the C library defines them as macros).
 
 using syscall::E2BIG_;
 using syscall::EACCES_;
@@ -168,12 +174,9 @@ using syscall::O_APPEND_;
 using syscall::O_ASYNC_;
 using syscall::O_CLOEXEC_;
 using syscall::O_CREAT_;
-using syscall::O_DIRECT_;
 using syscall::O_DIRECTORY_;
 using syscall::O_DSYNC_;
 using syscall::O_EXCL_;
-using syscall::O_LARGEFILE_;
-using syscall::O_NOATIME_;
 using syscall::O_NOCTTY_;
 using syscall::O_NOFOLLOW_;
 using syscall::O_NONBLOCK_;
@@ -182,8 +185,18 @@ using syscall::O_RDWR_;
 using syscall::O_SYNC_;
 using syscall::O_TRUNC_;
 using syscall::O_WRONLY_;
+#if defined(__linux__)
+using syscall::O_DIRECT_;
+using syscall::O_LARGEFILE_;
+using syscall::O_NOATIME_;
 inline constexpr int O_PATH_ = 0x200000;
 inline constexpr int O_TMPFILE_ = 0x410000;
+#else
+using syscall::O_EVTONLY_;
+using syscall::O_EXLOCK_;
+using syscall::O_SHLOCK_;
+using syscall::O_SYMLINK_;
+#endif
 
 using syscall::S_IFBLK_;
 using syscall::S_IFCHR_;
@@ -227,19 +240,23 @@ using syscall::F_SETFD_;
 using syscall::F_SETFL_;
 using syscall::FD_CLOEXEC_;
 
-using syscall::WALL_;
-using syscall::WCLONE_;
 using syscall::WCONTINUED_;
 using syscall::WEXITED_;
 using syscall::WNOHANG_;
-using syscall::WNOTHREAD_;
 using syscall::WNOWAIT_;
 using syscall::WSTOPPED_;
 using syscall::WUNTRACED_;
+#if defined(__linux__)
+using syscall::WALL_;
+using syscall::WCLONE_;
+using syscall::WNOTHREAD_;
+#endif
 
 using syscall::RUSAGE_CHILDREN_;
 using syscall::RUSAGE_SELF_;
+#if defined(__linux__)
 using syscall::RUSAGE_THREAD_;
+#endif
 
 using syscall::RLIM_INFINITY_;
 using syscall::RLIMIT_AS_;
@@ -252,17 +269,22 @@ using syscall::RLIMIT_STACK_;
 
 using syscall::AF_INET6_;
 using syscall::AF_INET_;
-using syscall::AF_NETLINK_;
-using syscall::AF_PACKET_;
 using syscall::AF_UNIX_;
 using syscall::AF_UNSPEC_;
-using syscall::SOCK_CLOEXEC_;
 using syscall::SOCK_DGRAM_;
-using syscall::SOCK_NONBLOCK_;
 using syscall::SOCK_RAW_;
 using syscall::SOCK_SEQPACKET_;
 using syscall::SOCK_STREAM_;
+#if defined(__linux__)
+using syscall::AF_NETLINK_;
+using syscall::AF_PACKET_;
+using syscall::SOCK_CLOEXEC_;
+using syscall::SOCK_NONBLOCK_;
+#endif
 
+using syscall::MNT_FORCE_;
+
+#if defined(__linux__)
 using syscall::CLONE_FILES_;
 using syscall::CLONE_FS_;
 using syscall::CLONE_NEWCGROUP_;
@@ -277,7 +299,6 @@ using syscall::CLONE_SYSVSEM_;
 
 using syscall::MNT_DETACH_;
 using syscall::MNT_EXPIRE_;
-using syscall::MNT_FORCE_;
 using syscall::MS_BIND_;
 using syscall::MS_DIRSYNC_;
 using syscall::MS_MANDLOCK_;
@@ -300,6 +321,7 @@ using syscall::MS_SYNCHRONOUS_;
 using syscall::MS_UNBINDABLE_;
 inline constexpr uintptr MS_NOSYMFOLLOW_ = 0x100;
 inline constexpr uintptr MS_LAZYTIME_ = 0x2000000;
+#endif
 
 using syscall::IFF_ALLMULTI_;
 using syscall::IFF_BROADCAST_;
@@ -315,18 +337,20 @@ using syscall::IFF_UP_;
 using syscall::IFNAMSIZ_;
 using syscall::SIOCGIFFLAGS_;
 using syscall::SIOCSIFFLAGS_;
-using syscall::TCGETS_;
-using syscall::TCSETS_;
 using syscall::TIOCGPGRP_;
-using syscall::TIOCGPTN_;
 using syscall::TIOCGWINSZ_;
-using syscall::TIOCINQ_;
 using syscall::TIOCNOTTY_;
 using syscall::TIOCOUTQ_;
 using syscall::TIOCSCTTY_;
 using syscall::TIOCSPGRP_;
-using syscall::TIOCSPTLCK_;
 using syscall::TIOCSWINSZ_;
+
+#if defined(__linux__)
+using syscall::TCGETS_;
+using syscall::TCSETS_;
+using syscall::TIOCGPTN_;
+using syscall::TIOCINQ_;
+using syscall::TIOCSPTLCK_;
 inline constexpr uintptr SIOCGIFADDR_ = 0x8915;
 inline constexpr uintptr SIOCGIFINDEX_ = 0x8933;
 inline constexpr uintptr TCSETSW_ = 0x5403;
@@ -442,6 +466,65 @@ inline constexpr int FADV_WILLNEED_ = 0x3;
 inline constexpr int FADV_DONTNEED_ = 0x4;
 inline constexpr int FADV_NOREUSE_ = 0x5;
 
+#else  // macOS
+
+using syscall::TIOCGETA_;
+using syscall::TIOCSETA_;
+inline constexpr uintptr TIOCSETAW_ = 0x80487415;
+inline constexpr uintptr TIOCSETAF_ = 0x80487416;
+
+// The dirfd and flags of the *at calls.
+inline constexpr int AT_FDCWD_ = -0x2;
+inline constexpr int AT_EACCESS_ = 0x10;
+inline constexpr int AT_SYMLINK_NOFOLLOW_ = 0x20;
+inline constexpr int AT_SYMLINK_FOLLOW_ = 0x40;
+inline constexpr int AT_REMOVEDIR_ = 0x80;
+
+// UtimesNanoAt's special Nsecs.
+inline constexpr int64 UTIME_NOW_ = -0x1;
+inline constexpr int64 UTIME_OMIT_ = -0x2;
+
+// Lsetxattr's flags.
+inline constexpr int XATTR_NOFOLLOW_ = 0x1;
+inline constexpr int XATTR_CREATE_ = 0x2;
+inline constexpr int XATTR_REPLACE_ = 0x4;
+
+// Clonefile's and Fclonefileat's flags.
+inline constexpr int CLONE_NOFOLLOW_ = 0x1;
+inline constexpr int CLONE_NOOWNERCOPY_ = 0x2;
+
+// Kevent_t's Filter, Flags and Fflags.
+inline constexpr int EVFILT_READ_ = -0x1;
+inline constexpr int EVFILT_WRITE_ = -0x2;
+inline constexpr int EVFILT_VNODE_ = -0x4;
+inline constexpr int EVFILT_PROC_ = -0x5;
+inline constexpr int EVFILT_SIGNAL_ = -0x6;
+inline constexpr int EVFILT_TIMER_ = -0x7;
+inline constexpr int EVFILT_USER_ = -0xa;
+inline constexpr int EV_ADD_ = 0x1;
+inline constexpr int EV_DELETE_ = 0x2;
+inline constexpr int EV_ENABLE_ = 0x4;
+inline constexpr int EV_DISABLE_ = 0x8;
+inline constexpr int EV_ONESHOT_ = 0x10;
+inline constexpr int EV_CLEAR_ = 0x20;
+inline constexpr int EV_RECEIPT_ = 0x40;
+inline constexpr int EV_DISPATCH_ = 0x80;
+inline constexpr int EV_ERROR_ = 0x4000;
+inline constexpr int EV_EOF_ = 0x8000;
+inline constexpr uint32 NOTE_DELETE_ = 0x1;
+inline constexpr uint32 NOTE_WRITE_ = 0x2;
+inline constexpr uint32 NOTE_EXTEND_ = 0x4;
+inline constexpr uint32 NOTE_ATTRIB_ = 0x8;
+inline constexpr uint32 NOTE_LINK_ = 0x10;
+inline constexpr uint32 NOTE_RENAME_ = 0x20;
+inline constexpr uint32 NOTE_REVOKE_ = 0x40;
+inline constexpr uint32 NOTE_TRIGGER_ = 0x1000000;
+inline constexpr uint32 NOTE_FORK_ = 0x40000000;
+inline constexpr uint32 NOTE_EXEC_ = 0x20000000;
+inline constexpr uint32 NOTE_EXIT_ = 0x80000000;
+
+#endif
+
 // PollFd's Events and Revents.
 inline constexpr int16 POLLIN_ = 0x1;
 inline constexpr int16 POLLPRI_ = 0x2;
@@ -449,6 +532,7 @@ inline constexpr int16 POLLOUT_ = 0x4;
 inline constexpr int16 POLLERR_ = 0x8;
 inline constexpr int16 POLLHUP_ = 0x10;
 inline constexpr int16 POLLNVAL_ = 0x20;
+#if defined(__linux__)
 inline constexpr int16 POLLRDHUP_ = 0x2000;
 
 // Prctl's options.
@@ -524,6 +608,60 @@ inline constexpr int VSTART_ = 0x8;
 inline constexpr int VSTOP_ = 0x9;
 inline constexpr int VSUSP_ = 0xa;
 
+#else  // macOS
+
+// Termios's flags and the indexes of its Cc.
+inline constexpr uint64 IGNBRK_ = 0x1;
+inline constexpr uint64 BRKINT_ = 0x2;
+inline constexpr uint64 IGNPAR_ = 0x4;
+inline constexpr uint64 PARMRK_ = 0x8;
+inline constexpr uint64 INPCK_ = 0x10;
+inline constexpr uint64 ISTRIP_ = 0x20;
+inline constexpr uint64 INLCR_ = 0x40;
+inline constexpr uint64 IGNCR_ = 0x80;
+inline constexpr uint64 ICRNL_ = 0x100;
+inline constexpr uint64 IXON_ = 0x200;
+inline constexpr uint64 IXANY_ = 0x800;
+inline constexpr uint64 IXOFF_ = 0x400;
+inline constexpr uint64 IMAXBEL_ = 0x2000;
+inline constexpr uint64 IUTF8_ = 0x4000;
+inline constexpr uint64 OPOST_ = 0x1;
+inline constexpr uint64 ONLCR_ = 0x2;
+inline constexpr uint64 CSIZE_ = 0x300;
+inline constexpr uint64 CS5_ = 0x0;
+inline constexpr uint64 CS6_ = 0x100;
+inline constexpr uint64 CS7_ = 0x200;
+inline constexpr uint64 CS8_ = 0x300;
+inline constexpr uint64 CSTOPB_ = 0x400;
+inline constexpr uint64 CREAD_ = 0x800;
+inline constexpr uint64 PARENB_ = 0x1000;
+inline constexpr uint64 PARODD_ = 0x2000;
+inline constexpr uint64 HUPCL_ = 0x4000;
+inline constexpr uint64 CLOCAL_ = 0x8000;
+inline constexpr uint64 ISIG_ = 0x80;
+inline constexpr uint64 ICANON_ = 0x100;
+inline constexpr uint64 ECHO_ = 0x8;
+inline constexpr uint64 ECHOE_ = 0x2;
+inline constexpr uint64 ECHOK_ = 0x4;
+inline constexpr uint64 ECHONL_ = 0x10;
+inline constexpr uint64 NOFLSH_ = 0x80000000;
+inline constexpr uint64 TOSTOP_ = 0x400000;
+inline constexpr uint64 ECHOCTL_ = 0x40;
+inline constexpr uint64 ECHOKE_ = 0x1;
+inline constexpr uint64 IEXTEN_ = 0x400;
+inline constexpr int VINTR_ = 0x8;
+inline constexpr int VQUIT_ = 0x9;
+inline constexpr int VERASE_ = 0x3;
+inline constexpr int VKILL_ = 0x5;
+inline constexpr int VEOF_ = 0x0;
+inline constexpr int VTIME_ = 0x11;
+inline constexpr int VMIN_ = 0x10;
+inline constexpr int VSTART_ = 0xc;
+inline constexpr int VSTOP_ = 0xd;
+inline constexpr int VSUSP_ = 0xa;
+
+#endif
+
 // ---------------------------------------------------------------------------
 // Files
 
@@ -532,6 +670,7 @@ inline constexpr int VSUSP_ = 0xa;
 // AT_EMPTY_PATH_ in flags.
 gopp::error Fstatat(int dirfd, std::string_view path, Stat_t* stat, int flags);
 
+#if defined(__linux__)
 // unix.StatxTimestamp
 struct StatxTimestamp {
     int64 Sec = 0;
@@ -593,6 +732,51 @@ constexpr uint32 Major(uint64 dev) noexcept {
 constexpr uint32 Minor(uint64 dev) noexcept {
     return static_cast<uint32>(((dev & 0x00000000000000ff) >> 0) | ((dev & 0x00000ffffff00000) >> 12));
 }
+#else
+// unix.Mkdev, Major and Minor: a device number and its parts.
+constexpr uint64 Mkdev(uint32 major, uint32 minor) noexcept { return (uint64(major) << 24) | uint64(minor); }
+constexpr uint32 Major(uint64 dev) noexcept { return static_cast<uint32>((dev >> 24) & 0xff); }
+constexpr uint32 Minor(uint64 dev) noexcept { return static_cast<uint32>(dev & 0xffffff); }
+
+// unix.Openat, Faccessat and Fchmodat: Open, Access and Chmod of path
+// relative to the directory dirfd (AT_FDCWD_ for the working directory),
+// with AT_ flags for the latter two.
+std::pair<int, gopp::error> Openat(int dirfd, std::string_view path, int flags, uint32 mode);
+gopp::error Faccessat(int dirfd, std::string_view path, uint32 mode, int flags);
+gopp::error Fchmodat(int dirfd, std::string_view path, uint32 mode, int flags);
+
+// unix.Clonefile: makes dst a new file that shares the blocks of src, on a
+// file system that can, such as APFS (clonefile(2)); Fclonefileat clones
+// the open file srcDirfd to dst, relative to dstDirfd. ENOTSUP_ where the
+// file system can't, EXDEV_ across file systems, EEXIST_ if dst exists.
+gopp::error Clonefile(std::string_view src, std::string_view dst, int flags);
+gopp::error Fclonefileat(int srcDirfd, int dstDirfd, std::string_view dst, int flags);
+
+// unix.CloseOnExec: marks fd close-on-exec.
+void CloseOnExec(int fd);
+
+// unix.Kevent_t: struct kevent.
+struct Kevent_t {
+    uint64 Ident = 0;
+    int16 Filter = 0;
+    uint16 Flags = 0;
+    uint32 Fflags = 0;
+    int64 Data = 0;
+    byte* Udata = nullptr;
+};
+
+// unix.SetKevent: sets k's Ident, Filter and Flags.
+void SetKevent(Kevent_t* k, int fd, int mode, int flags) noexcept;
+
+// unix.Kqueue: a new kernel event queue's descriptor.
+std::pair<int, gopp::error> Kqueue();
+
+// unix.Kevent: makes changes to the queue kq, and waits for events until
+// timeout (forever if null): how many it got. Without room for events it
+// doesn't wait. A wait is a blocking call, as Poll's is.
+std::pair<int, gopp::error> Kevent(int kq, std::span<const Kevent_t> changes, std::span<Kevent_t> events,
+                                   const Timespec* timeout);
+#endif
 
 // unix.UtimesNanoAt: sets the access and modification times (ts, two of
 // them; UTIME_OMIT_ in Nsec keeps one) of path relative to dirfd; flags
@@ -602,13 +786,14 @@ gopp::error UtimesNanoAt(int dirfd, std::string_view path, std::span<const Times
 // unix.Lgetxattr and Lsetxattr: an extended attribute of path, without
 // following a symbolic link there. Lgetxattr reads the value into dest and
 // returns its size; with an empty dest, the size only. It fails with the
-// errno ENODATA if path has no such attribute.
+// errno ENODATA (macOS: ENOATTR) if path has no such attribute.
 std::pair<int, gopp::error> Lgetxattr(std::string_view path, std::string_view attr, std::span<byte> dest);
 gopp::error Lsetxattr(std::string_view path, std::string_view attr, std::span<const byte> data, int flags);
 
 // unix.Renameat
 gopp::error Renameat(int olddirfd, std::string_view oldpath, int newdirfd, std::string_view newpath);
 
+#if defined(__linux__)
 // unix.OpenHow: how Openat2 opens a file (struct open_how).
 struct OpenHow {
     uint64 Flags = 0;
@@ -637,9 +822,12 @@ gopp::error Fadvise(int fd, int64 offset, int64 length, int advice);
 // close-on-exec, the descriptors first to last.
 gopp::error CloseRange(uintptr first, uintptr last, uintptr flags);
 
+#endif
+
 // unix.FcntlInt: fcntl(2) with an int argument (F_GETFL_, F_SETFD_, ...).
 std::pair<int, gopp::error> FcntlInt(uintptr fd, int cmd, int arg);
 
+#if defined(__linux__)
 // ---------------------------------------------------------------------------
 // inotify
 
@@ -656,6 +844,7 @@ std::pair<int, gopp::error> InotifyAddWatch(int fd, std::string_view pathname, u
 
 // unix.InotifyRmWatch: removes the watch, which reports IN_IGNORED_.
 std::pair<int, gopp::error> InotifyRmWatch(int fd, uint32 watchdesc);
+#endif
 
 // ---------------------------------------------------------------------------
 // Polling
@@ -673,6 +862,7 @@ struct PollFd {
 // can. Returns the number of fds with events.
 std::pair<int, gopp::error> Poll(std::span<PollFd> fds, int timeout);
 
+#if defined(__linux__)
 // ---------------------------------------------------------------------------
 // Processes
 
@@ -751,12 +941,23 @@ struct CPUSet {
 // park) may run on. A new thread gets its creator's set.
 gopp::error SchedGetaffinity(int pid, CPUSet* set);
 gopp::error SchedSetaffinity(int pid, const CPUSet* set);
+#endif
 
 // ---------------------------------------------------------------------------
 // ioctls
 
-// unix.Termios: the kernel's struct termios (TCGETS_ and TCSETS_).
+// unix.Termios: the kernel's struct termios (TCGETS_ and TCSETS_; on macOS
+// TIOCGETA_ and TIOCSETA_).
 struct Termios {
+#if defined(__APPLE__)
+    uint64 Iflag = 0;
+    uint64 Oflag = 0;
+    uint64 Cflag = 0;
+    uint64 Lflag = 0;
+    uint8 Cc[20]{};
+    uint64 Ispeed = 0;
+    uint64 Ospeed = 0;
+#else
     uint32 Iflag = 0;
     uint32 Oflag = 0;
     uint32 Cflag = 0;
@@ -765,6 +966,7 @@ struct Termios {
     uint8 Cc[19]{};
     uint32 Ispeed = 0;
     uint32 Ospeed = 0;
+#endif
     friend bool operator==(const Termios&, const Termios&) = default;
 };
 
@@ -777,14 +979,16 @@ struct Winsize {
     friend constexpr bool operator==(const Winsize&, const Winsize&) = default;
 };
 
-// unix.IoctlGetInt, IoctlSetInt, IoctlSetPointerInt, IoctlRetInt and
-// IoctlGetUint32: ioctls with an int: one the kernel fills in, one passed
-// by value, one passed by pointer, and the call's result.
+// unix.IoctlGetInt, IoctlSetInt, IoctlSetPointerInt and, on Linux,
+// IoctlRetInt and IoctlGetUint32: ioctls with an int: one the kernel fills
+// in, one passed by value, one passed by pointer, and the call's result.
 std::pair<int, gopp::error> IoctlGetInt(int fd, uintptr req);
 gopp::error IoctlSetInt(int fd, uintptr req, int value);
 gopp::error IoctlSetPointerInt(int fd, uintptr req, int value);
+#if defined(__linux__)
 std::pair<int, gopp::error> IoctlRetInt(int fd, uintptr req);
 std::pair<uint32, gopp::error> IoctlGetUint32(int fd, uintptr req);
+#endif
 
 // unix.IoctlGetTermios and IoctlSetTermios (TCGETS_, TCSETS_, ...), and
 // IoctlGetWinsize and IoctlSetWinsize (TIOCGWINSZ_, TIOCSWINSZ_). Go's
@@ -794,6 +998,7 @@ gopp::error IoctlSetTermios(int fd, uintptr req, const Termios* value);
 std::pair<Winsize, gopp::error> IoctlGetWinsize(int fd, uintptr req);
 gopp::error IoctlSetWinsize(int fd, uintptr req, const Winsize* value);
 
+#if defined(__linux__)
 // unix.Ifreq: struct ifreq, a network interface's name and one value, for
 // IoctlIfreq.
 struct alignas(8) Ifreq {
@@ -1015,5 +1220,7 @@ gopp::error IoctlSeccompNotifSend(int fd, const SeccompNotifResp* resp);
 gopp::error IoctlSeccompNotifIDValid(int fd, uint64 id);
 gopp::error IoctlSeccompNotifSetFlags(int fd, uintptr flags);
 std::pair<int, gopp::error> IoctlSeccompNotifAddfd(int fd, const SeccompNotifAddfd* addfd);
+
+#endif  // __linux__
 
 }  // namespace gopp::unix
