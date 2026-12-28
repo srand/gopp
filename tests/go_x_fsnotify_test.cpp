@@ -452,6 +452,7 @@ Events newEvents(T& t, std::string_view s) {
             from = strings::Trim(fields[3], "\"");
         }
 
+        if (GOOS == "darwin") from = "";  // supportsRename: kqueue doesn't say
         for (const auto& g : groups) {
             events[g].push_back(Event{.Name = strings::Trim(fields[1], "\""), .Op = op, .renamedFrom = from});
         }
@@ -1323,6 +1324,8 @@ TEST(GoFsnotify, Add) {
         // See #144
         if (GOOS == "linux") {
             if (!dynamic_cast<const syscall::Errno*>(err.get())) t.Errorf("wrong error type: " + str(err));
+        } else if (GOOS == "darwin") {
+            if (!dynamic_cast<const os::PathError*>(err.get())) t.Errorf("wrong error type: " + str(err));
         } else {
             if (!dynamic_cast<const os::SyscallError*>(err.get())) t.Errorf("wrong error type: " + str(err));
         }

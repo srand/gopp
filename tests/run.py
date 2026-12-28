@@ -47,6 +47,17 @@ def run(program, tests, timeout):
         return status, out.read().decode(errors="replace")
 
 
+def shorten(out, failed):
+    """ Of a long output, that of the tests that failed, and the end. """
+    if len(out) <= MAX_OUTPUT:
+        return out
+    parts = []
+    for t in failed:
+        m = re.search(r"^\[ RUN      \] " + re.escape(t) + r"$.*?^\[  FAILED  \] [^\n]*", out, re.M | re.S)
+        parts.append(m[0][:MAX_OUTPUT // 4] if m else t)
+    return "\n[...]\n".join(parts + [out[-MAX_OUTPUT // 2:]])
+
+
 def run_suite(program, suite, timeout):
     """ (problems, output to print, seconds) """
     start = time.monotonic()
@@ -56,8 +67,7 @@ def run_suite(program, suite, timeout):
         failed = sorted(set(re.findall(r"^\[  FAILED  \] (\S+\.\S+?),? .*\(\d+ ms\)$", out, re.M)))
         problems += [f"FAILED {t}" for t in failed]
         if status != 0:
-            half = MAX_OUTPUT // 2
-            output.append(out if len(out) <= MAX_OUTPUT else out[:half] + "\n[...]\n" + out[-half:])
+            output.append(shorten(out, failed))
         started = re.findall(r"^\[ RUN      \] (\S+)", out, re.M)
         ended = re.findall(r"^\[ *(?:OK|FAILED|SKIPPED) *\] (\S+?),? .*\(\d+ ms\)$", out, re.M)
         last = started[-1] if started and started[-1] not in ended else None
