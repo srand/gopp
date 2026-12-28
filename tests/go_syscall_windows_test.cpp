@@ -17,6 +17,37 @@
 
 using namespace os_test;
 
+// go++'s own: the error of a call made within a blockingCall or inSyscall is
+// still GetLastError's after it, also when the fiber goes on on another
+// thread, as it does here, where more fibers block than may run.
+TEST(GoSyscallWindows, LastErrorAfterABlockingCall) {
+    constexpr int fibers = 64, rounds = 50;
+    sync::WaitGroup wg;
+    std::atomic<int> lost{0};
+    wg.Add(fibers);
+    for (int k = 1; k <= fibers; k++) {
+        go([&, k] {
+            for (int i = 0; i < rounds; i++) {
+                const DWORD want = static_cast<DWORD>(k * 100 + i);
+                {
+                    runtime::blockingCall b;
+                    ::Sleep(1);
+                    ::SetLastError(want);
+                }
+                if (::GetLastError() != want) lost++;
+                {
+                    runtime::inSyscall b;
+                    ::SetLastError(want + 1);
+                }
+                if (::GetLastError() != want + 1) lost++;
+            }
+            wg.Done();
+        });
+    }
+    wg.Wait();
+    EXPECT_EQ(lost.load(), 0);
+}
+
 TEST(GoSyscallWindows, Open) {
     TempDir dir;
     std::string file = str(filepath::Join(dir.path(), "a"));

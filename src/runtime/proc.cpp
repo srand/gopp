@@ -2,6 +2,9 @@
 #include "runtime.hpp"
 #include "context.hpp"
 #include "stack.hpp"
+#if defined(_WIN32)
+#include "windows.hpp"
+#endif
 
 #include <gopp/base.hpp>
 
@@ -1438,10 +1441,31 @@ void entersyscall() noexcept {
     pp->insyscall.store(1, std::memory_order_release);
 }
 
+#if defined(_WIN32)
+namespace {
+
+// The calling thread's last error, kept across the end of a system call:
+// taking a P back calls the OS, and the fiber may go on on another thread,
+// while the call's caller reads its error only now (Go's cgocall keeps it
+// in the M). WSAGetLastError's is the same value.
+struct lastErrorGuard {
+    const DWORD e = ::GetLastError();
+    lastErrorGuard() = default;
+    lastErrorGuard(const lastErrorGuard&) = delete;
+    lastErrorGuard& operator=(const lastErrorGuard&) = delete;
+    ~lastErrorGuard() { ::SetLastError(e); }
+};
+
+}  // namespace
+#endif
+
 // Must not be called with runtime locks held: with no idle P, the fiber is
 // queued and its M stops, and whatever waits on those locks would wait for
 // an M to run it (see park).
 void exitsyscall() noexcept {
+#if defined(_WIN32)
+    const lastErrorGuard last;  // put back last, on the thread the fiber is on then
+#endif
     M* m = getm();
     nopreemptGuard g{fiberOf(m)};
     if (!m || !m->curg) return;
