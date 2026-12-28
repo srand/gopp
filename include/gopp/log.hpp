@@ -53,7 +53,7 @@ template <typename... A>
 struct basicFormatString {
     template <typename S>
         requires std::convertible_to<const S&, std::string_view>
-    consteval basicFormatString(const S& s, std::source_location l = std::source_location::current())
+    consteval basicFormatString(const S& s, std::source_location l = gopp::detail::here())
         : fmt(s), loc(l) {}
 
     std::format_string<A...> fmt;
@@ -85,13 +85,13 @@ public:
         if (discard()) return;
         output(f.loc, std::format(f.fmt, std::forward<A>(a)...));
     }
-    void Print(std::source_location loc = std::source_location::current()) { output(loc, {}); }
+    void Print(std::source_location loc = gopp::detail::here()) { output(loc, {}); }
     template <typename... A>
     void Println(format_string<A...> f, A&&... a) {
         if (discard()) return;
         output(f.loc, std::format(f.fmt, std::forward<A>(a)...));
     }
-    void Println(std::source_location loc = std::source_location::current()) { output(loc, {}); }
+    void Println(std::source_location loc = gopp::detail::here()) { output(loc, {}); }
 
     // Fatal and Fatalln are Print followed by os::Exit(1).
     template <typename... A>
@@ -99,7 +99,7 @@ public:
         output(f.loc, std::format(f.fmt, std::forward<A>(a)...));
         exit();
     }
-    [[noreturn]] void Fatal(std::source_location loc = std::source_location::current()) {
+    [[noreturn]] void Fatal(std::source_location loc = gopp::detail::here()) {
         output(loc, {});
         exit();
     }
@@ -108,7 +108,7 @@ public:
         output(f.loc, std::format(f.fmt, std::forward<A>(a)...));
         exit();
     }
-    [[noreturn]] void Fatalln(std::source_location loc = std::source_location::current()) {
+    [[noreturn]] void Fatalln(std::source_location loc = gopp::detail::here()) {
         output(loc, {});
         exit();
     }
@@ -130,7 +130,7 @@ public:
 
     // Writes s as a line. The file and line are those of the caller;
     // calldepth, which says which caller in Go, is ignored.
-    error Output(int calldepth, std::string_view s, std::source_location loc = std::source_location::current()) {
+    error Output(int calldepth, std::string_view s, std::source_location loc = gopp::detail::here()) {
         return output(loc, s);
     }
 
@@ -176,22 +176,22 @@ template <typename... A>
 void Print(format_string<A...> f, A&&... a) {
     Default()->Print(f, std::forward<A>(a)...);
 }
-inline void Print(std::source_location loc = std::source_location::current()) { Default()->Print(loc); }
+inline void Print(std::source_location loc = gopp::detail::here()) { Default()->Print(loc); }
 template <typename... A>
 void Println(format_string<A...> f, A&&... a) {
     Default()->Println(f, std::forward<A>(a)...);
 }
-inline void Println(std::source_location loc = std::source_location::current()) { Default()->Println(loc); }
+inline void Println(std::source_location loc = gopp::detail::here()) { Default()->Println(loc); }
 template <typename... A>
 [[noreturn]] void Fatal(format_string<A...> f, A&&... a) {
     Default()->Fatal(f, std::forward<A>(a)...);
 }
-[[noreturn]] inline void Fatal(std::source_location loc = std::source_location::current()) { Default()->Fatal(loc); }
+[[noreturn]] inline void Fatal(std::source_location loc = gopp::detail::here()) { Default()->Fatal(loc); }
 template <typename... A>
 [[noreturn]] void Fatalln(format_string<A...> f, A&&... a) {
     Default()->Fatalln(f, std::forward<A>(a)...);
 }
-[[noreturn]] inline void Fatalln(std::source_location loc = std::source_location::current()) {
+[[noreturn]] inline void Fatalln(std::source_location loc = gopp::detail::here()) {
     Default()->Fatalln(loc);
 }
 template <typename... A>
@@ -202,7 +202,7 @@ template <typename... A>
 [[noreturn]] void Panicln(format_string<A...> f, A&&... a) {
     Default()->Panicln(f, std::forward<A>(a)...);
 }
-inline error Output(int calldepth, std::string_view s, std::source_location loc = std::source_location::current()) {
+inline error Output(int calldepth, std::string_view s, std::source_location loc = gopp::detail::here()) {
     return Default()->Output(calldepth, s, loc);
 }
 
