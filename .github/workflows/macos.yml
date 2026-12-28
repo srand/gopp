@@ -1,5 +1,5 @@
 # go++ on macOS (docs/macos-port.md): built with CMake and GCC 16 on Apple
-# silicon and on Intel, and its tests run. Homebrew has GCC 16 for Apple
+# silicon, and its tests run. Homebrew has GCC 16 for Apple
 # silicon only; Intel's is macos-gcc.yml's release. googletest is C++ and Homebrew's is
 # compiled for Apple's libc++, so it is built here with GCC.
 name: macOS
@@ -34,11 +34,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Intel is on hold: nothing has built go++ there yet. To take it up,
+        # publish macos-gcc.yml's release and add
+        #   - arch: x86_64
+        #     runner: macos-15-intel
         include:
           - arch: arm64
             runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
     name: ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
