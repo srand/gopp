@@ -1,0 +1,141 @@
+# go++ on macOS (arm64 and x86-64)
+
+Status: milestone 1 of 5 (the runtime and the packages that need nothing
+else of the operating system). The port is for Jolt's macOS client and
+workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
+which need all five.
+
+## Goals and constraints
+
+- The same API as on Linux, with Go's semantics where Go's Darwin port
+  differs from its Linux one (errors, signals, processes).
+- **libSystem, not system calls.** macOS' system call numbers are private
+  and change; the backends call libSystem, as Go's Darwin port does.
+- **Linux and Windows unchanged.** The platform split adds no call or
+  indirection on their hot paths.
+- **One toolchain: GCC 16.** go++ needs static reflection (`-freflection`,
+  P2996), which Apple's clang doesn't have. GCC uses Apple's assembler,
+  linker and SDK.
+- **Apple silicon and Intel**, as Jolt's requirements have both. macOS 26
+  is the last release for Intel Macs.
+- **macOS 14.4 or later**, for `os_sync_wait_on_address`.
+
+## Building and testing
+
+CMake is the macOS build: Jolt itself runs on macOS only once go++ does.
+
+On Apple silicon GCC 16 is Homebrew's `gcc`. Homebrew has no GCC 16 for
+Intel Macs: go++'s own is the release `macos-gcc-16.2.0` of its GitHub
+repository, which `.github/workflows/macos-gcc.yml` builds once from GNU's
+source with the Darwin patch that Homebrew applies. Unpack it in `/opt` and
+put `/opt/gcc-16.2.0/bin` on `PATH`. It needs the Command Line Tools.
+
+```sh
+brew install gcc ninja    # on an Intel Mac: ninja alone
+CC=gcc-16 CXX=g++-16 cmake -S . -B build/cmake -G Ninja
+cmake --build build/cmake
+ctest --test-dir build/cmake --output-on-failure
+```
+
+The tests need googletest compiled with GCC: Homebrew's is compiled for
+Apple's libc++, whose `std::string` isn't libstdc++'s. Name its prefix in
+`CMAKE_PREFIX_PATH`; `.github/workflows/macos.yml` shows how to build it.
+
+That workflow builds go++ and runs its tests on GitHub's `macos-15` (Apple
+silicon) and `macos-15-intel` runners for every push. It is the port's reference: nobody has run
+the port on another Mac.
+
+## Source layout
+
+As for Windows: `*_darwin.cpp`, or the mechanism's name
+(`netpoll_kqueue.cpp`), with the contents inside `#if defined(__APPLE__)`,
+so that the builds that glob `src/**/*.cpp` compile them to nothing. Small
+differences inside a portable file use `#if defined(__APPLE__)`. The CMake
+build lists the packages that are ported and drops Linux's files.
+
+## Runtime
+
+### Threads and futexes (`os_darwin.cpp`)
+
+Threads are pthreads. Go's Darwin port sleeps on a mutex and condition of
+each M; go++ keeps its futex design, on `os_sync_wait_on_address` and
+`os_sync_wake_by_address_any`, macOS' public futex. The pseudo-Gs of
+foreign threads wait on it too, as on Windows, not on
+`std::atomic::wait`.
+
+`gettid` is the thread's Mach port, and `signalThread` sends a signal to it
+with `__pthread_kill`, the system call under `pthread_kill`: tracebacks
+need to signal threads whose `pthread_t` they don't have. Preemption uses
+SIGURG, as on Linux. `NumCPU` is `hw.ncpu`, as Go's: macOS has no affinity
+masks. `nanotime` is `CLOCK_UPTIME_RAW` (`mach_absolute_time`), as Go's: it
+stands still while the machine sleeps.
+
+### Fibers and stacks
+
+The context switches are Linux's for x86-64 and AArch64, with Mach-O's
+directives. x18 belongs to the system on macOS; the switch leaves it alone.
+
+Pages are 16 KiB on arm64, and so is a stack's guard. `ShrinkStack` and idle stacks
+give their memory back by mapping new pages in place: macOS'
+`MADV_DONTNEED` keeps the contents, and `MADV_FREE` takes the pages only
+when memory runs short.
+
+### Poller (`netpoll_kqueue.cpp`)
+
+After Go's `netpoll_kqueue.go`: a descriptor has `EVFILT_READ` and
+`EVFILT_WRITE`, edge-triggered (`EV_CLEAR`), for as long as it is open, and
+an `EVFILT_USER` event wakes the poller. Unlike Go's, `pollClose` removes
+the descriptor's events rather than leave it to `close(2)`, as go++'s
+pollDescs have no sequence tag in the event.
+
+There is no io_uring on macOS: file system calls will run as blocking calls
+that hand off their processor, as in Go.
+
+### Signals
+
+The signal handler wakes `signalRecv` through a non-blocking pipe, for
+Linux's eventfd. SIGEMT can't be notified; SIGIO and SIGINFO are ignored by
+default.
+
+### Tracebacks and crashes
+
+As on Linux, but GCC has no libbacktrace on macOS (nor `std::stacktrace`,
+which uses it). The CMake build takes
+[libbacktrace](https://github.com/ianlancetaylor/libbacktrace) itself if it
+finds it (Homebrew doesn't have it; see the workflow for how to build it);
+without it tracebacks have functions, from `dladdr`, and no lines.
+
+A Mach-O program's debug information stays in its object files: run `dsymutil <program>` after
+linking, and keep the `.dSYM` bundle beside the program, for source lines
+in tracebacks. Without it a frame has its function and an address for
+`atos -o <program>`.
+
+## Packages
+
+| Package | State |
+| --- | --- |
+| runtime, chan, sync, context, time | done |
+| strings, bytes, bufio, unicode, regexp, sort, slices, maps, cmp, errors, fmt, html, path | done |
+| encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
+| syscall | errors and signals only; the constants of `syscall.hpp` other than those are still Linux's |
+| os, io/fs on it, path/filepath, flag, log | milestone 2 |
+| os/exec, os/signal | milestone 3 |
+| net, net/http, crypto, compress, math/big, mime | milestone 4 |
+| x/, drivers, archive, protoc-gen-gopp | milestone 5 |
+
+A package that isn't ported has its headers but no code: a program that
+uses it doesn't link.
+
+## What the next milestones have to deal with
+
+- **2, files.** `os_unix.cpp` uses ELF's `.init_array` and `/proc`,
+  `dir_unix.cpp` getdents64, `poll/fd.cpp` io_uring. `syscall.hpp` needs
+  Darwin's constants and structures (`Stat_t` among them). kqueue accepts
+  regular files and mishandles FIFOs, which Go's `newFile` treats apart.
+- **3, processes.** `exec_linux.cpp` uses clone's flags and pidfds; Go's
+  Darwin port forks, and waits with `wait4`. The tests' `go_helper.cpp`
+  starts with it, and so do `runtime_test.cpp` and `traceback_test.cpp`,
+  which then replace `runtime_darwin_test.cpp`.
+- **4, networking.** The `net/*_linux.cpp` files (interfaces, socket
+  options, sendfile), and the system's root certificates.
+- **5, the rest.** kqueue for x/fsnotify, termios for x/term and x/pty.

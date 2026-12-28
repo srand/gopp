@@ -46,9 +46,6 @@ endif()
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Darwin)$")
   message(WARNING "go++ has backends for Linux, Windows and macOS only; this is ${CMAKE_SYSTEM_NAME}.")
 endif()
-if(APPLE AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
-  message(FATAL_ERROR "go++ on macOS is for arm64; this is ${CMAKE_SYSTEM_PROCESSOR} (docs/macos-port.md).")
-endif()
 
 # musl supports fully static programs, glibc doesn't (NSS, iconv, dlopen);
 # a static MinGW program needs only Windows' own DLLs.
@@ -126,8 +123,20 @@ if(NOT APPLE)  # crypto and compress aren't ported to macOS yet
     PKG_CONFIG zlib
     LIBS z HEADER zlib.h)
 endif()
-# GCC's libbacktrace, which go++'s tracebacks symbolize with.
-gopp_system_library(gopp_sys_stdcxxexp REQUIRED LIBS stdc++exp)
+# libbacktrace, which go++'s tracebacks symbolize with: GCC's own, but on
+# macOS, where GCC has none, the library itself. Without it tracebacks have
+# no source lines there.
+if(APPLE)
+  find_path(GOPP_BACKTRACE_INCLUDE backtrace.h)
+  find_library(GOPP_BACKTRACE_LIBRARY backtrace)
+  mark_as_advanced(GOPP_BACKTRACE_INCLUDE GOPP_BACKTRACE_LIBRARY)
+  if(GOPP_BACKTRACE_INCLUDE AND GOPP_BACKTRACE_LIBRARY)
+    add_library(gopp_sys_backtrace INTERFACE)
+    target_link_libraries(gopp_sys_backtrace INTERFACE "${GOPP_BACKTRACE_LIBRARY}")
+  endif()
+else()
+  gopp_system_library(gopp_sys_backtrace REQUIRED LIBS stdc++exp)
+endif()
 if(WIN32)
   # The Win32 libraries go++ calls beyond kernel32, and those of a static
   # OpenSSL (rules/windows.rules).
@@ -225,13 +234,21 @@ add_library(gopp::gopp ALIAS gopp)
 gopp_compile_settings(gopp)
 # Whoever includes go++'s headers compiles with reflection.
 target_compile_options(gopp PUBLIC -freflection)
-if(NOT APPLE)  # an option of x86's GCC
+if(NOT (APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))  # an option of x86's GCC
   target_compile_options(gopp PRIVATE -fcf-protection=none)
 endif()
 target_include_directories(gopp
   PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>"
   PRIVATE src)
-target_link_libraries(gopp PUBLIC gopp_sys_stdcxxexp Threads::Threads)
+target_link_libraries(gopp PUBLIC Threads::Threads)
+if(TARGET gopp_sys_backtrace)
+  target_link_libraries(gopp PUBLIC gopp_sys_backtrace)
+  if(APPLE)
+    target_compile_definitions(gopp PRIVATE GOPP_LIBBACKTRACE)
+  endif()
+else()
+  message(STATUS "go++: tracebacks are without source lines: no libbacktrace")
+endif()
 if(NOT APPLE)
   target_link_libraries(gopp PUBLIC gopp_sys_openssl gopp_sys_zlib)
 endif()

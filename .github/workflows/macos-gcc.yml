@@ -1,0 +1,103 @@
+# GCC 16 for Intel Macs, which Homebrew has for Apple silicon only: built
+# once from GNU's release, with the patch of GCC's Darwin maintainer that
+# Homebrew applies, so that both kinds of Mac have one compiler, and kept as an asset of the GitHub
+# release macos-gcc-<version>, which macos.yml's Intel job unpacks into /opt
+# (docs/macos-port.md). To build another version, change GCC_VERSION and its
+# checksum here and the version in macos.yml.
+name: GCC for Intel Macs
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/macos-gcc.yml]
+
+concurrency:
+  group: macos-gcc
+
+permissions:
+  contents: write
+
+env:
+  GCC_VERSION: 16.2.0
+  GCC_SHA256: e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e
+  PATCH_URL: https://raw.githubusercontent.com/Homebrew/homebrew-core/4a334d2f90f786c3fc86cbc9cf72b2f13961b078/Patches/gcc/gcc-16.2.0.diff
+  PATCH_SHA256: 578a78ae0bc62a02f260b6a20c7f23e71deee16ed644e9cb5619247be4df5a71
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  gcc:
+    runs-on: macos-15-intel
+    timeout-minutes: 350
+    steps:
+      - name: Look for the release
+        id: release
+        run: |
+          if gh release view "macos-gcc-$GCC_VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "macos-gcc-$GCC_VERSION is already released"
+          else
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch the source
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 5 -o gcc.tar.xz "https://ftpmirror.gnu.org/gcc/gcc-$GCC_VERSION/gcc-$GCC_VERSION.tar.xz"
+          echo "$GCC_SHA256  gcc.tar.xz" | shasum -a 256 -c -
+          curl -fsSL --retry 5 -o "gcc-$GCC_VERSION-darwin.diff" "$PATCH_URL"
+          echo "$PATCH_SHA256  gcc-$GCC_VERSION-darwin.diff" | shasum -a 256 -c -
+          mkdir src && tar xf gcc.tar.xz -C src --strip-components 1
+          patch -d src -p1 -s < "gcc-$GCC_VERSION-darwin.diff"
+          # GMP, MPFR, MPC and ISL, with GCC's checksums: built in, so that
+          # the compiler needs nothing of Homebrew.
+          (cd src && ./contrib/download_prerequisites)
+
+      - name: Configure
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}
+        run: |
+          sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX15.sdk
+          [ -d "$sdk" ] || sdk=$(xcrun --show-sdk-path)
+          echo "SDK: $sdk"; ld -version_details 2>/dev/null | head -5; clang --version
+          mkdir build && cd build
+          ../src/configure --prefix="/opt/gcc-$GCC_VERSION" --program-suffix=-16 \
+            --build="x86_64-apple-darwin$(uname -r | cut -d. -f1)" --with-sysroot="$sdk" \
+            --enable-languages=c,c++ --enable-checking=release \
+            --disable-bootstrap --disable-multilib --disable-nls --with-gcc-major-version-only \
+            --with-pkgversion="go++ macOS x86_64"
+
+      - name: Build
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}/build
+        # macOS' own make, 3.81, has bugs with parallel builds.
+        run: |
+          brew install make
+          gmake -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 || { grep -n 'error' make.log | head -40; tail -60 make.log; exit 1; }
+
+      - name: Install and try it
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo gmake -C build install > install.log 2>&1 || { tail -40 install.log; exit 1; }
+          cat > try.cpp <<'EOF'
+          #include <iostream>
+          #include <meta>
+          #include <stdexcept>
+          struct point { int x, y; };
+          int main() {
+              constexpr auto n = std::meta::nonstatic_data_members_of(^^point, std::meta::access_context::unchecked()).size();
+              try { throw std::runtime_error("caught"); } catch (const std::exception& e) { std::cout << e.what() << ' ' << n << '\n'; }
+          }
+          EOF
+          "/opt/gcc-$GCC_VERSION/bin/g++-16" -std=c++26 -freflection -g -static-libstdc++ -static-libgcc try.cpp -o try
+          ./try; otool -L try; "/opt/gcc-$GCC_VERSION/bin/g++-16" -v
+
+      - name: Release
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}
+        run: |
+          name="gcc-$GCC_VERSION-macos-x86_64.tar.xz"
+          tar -C /opt -cf - "gcc-$GCC_VERSION" | xz -T0 -6 > "$name"
+          shasum -a 256 "$name" | tee "$name.sha256"; ls -l "$name"
+          gh release create "macos-gcc-$GCC_VERSION" "$name" "$name.sha256" "gcc-$GCC_VERSION-darwin.diff" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest=false --title "GCC $GCC_VERSION for Intel Macs" \
+            --notes "The C and C++ compilers of GCC $GCC_VERSION for macOS on x86_64, which go++'s macOS workflow builds with. Unpack in /opt. Built by .github/workflows/macos-gcc.yml from GNU's source with the attached patch of GCC's Darwin maintainer, https://ftp.gnu.org/gnu/gcc/gcc-$GCC_VERSION/gcc-$GCC_VERSION.tar.xz (GPL-3.0-or-later with the GCC Runtime Library Exception)."
