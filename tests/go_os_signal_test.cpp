@@ -19,6 +19,10 @@
 #include <gopp/os/exec.hpp>
 #include <gopp/os/signal.hpp>
 
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
+
 #include <cstdlib>
 #include <sstream>
 
