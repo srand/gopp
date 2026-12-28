@@ -203,6 +203,27 @@ TEST(XSysUnixDarwin, Kqueue) {
     unix::Close(kq);
 }
 
+// go++: numbers, text and a value of a process.
+TEST(XSysUnixDarwin, Sysctl) {
+    auto [mem, merr] = unix::SysctlUint64("hw.memsize");
+    ASSERT_FALSE(merr) << merr;
+    EXPECT_GE(mem, uint64(1) << 30);
+    auto [ncpu, nerr] = unix::SysctlUint32("hw.ncpu");
+    ASSERT_FALSE(nerr) << nerr;
+    EXPECT_EQ(int(ncpu), runtime::NumCPU());
+    auto [ostype, oerr] = unix::Sysctl("kern.ostype");
+    ASSERT_FALSE(oerr) << oerr;
+    EXPECT_EQ(ostype, "Darwin");
+    auto [args, aerr] = unix::SysctlRaw("kern.procargs2", {os::Getpid()});
+    ASSERT_FALSE(aerr) << aerr;
+    EXPECT_GT(args.size(), sizeof(int));
+    // The free memory's level, a percentage, that Jolt reads.
+    auto [level, lerr] = unix::SysctlUint32("kern.memorystatus_level");
+    ASSERT_FALSE(lerr) << lerr;
+    EXPECT_LE(level, 100u);
+    EXPECT_EQ(unix::Sysctl("no.such.name").second, unix::ENOENT_);
+}
+
 // go++: a terminal's modes and window size.
 TEST(XSysUnixDarwin, IoctlTermiosWinsize) {
     auto [pty, tty, err] = pty::Open();
