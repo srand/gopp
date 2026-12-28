@@ -2348,11 +2348,11 @@ std::string quoteToASCII(const std::vector<rune>& rs) {
         } else if (r == '\v') {
             out += "\\v";
         } else if (r < 0x20 || r == 0x7f) {
-            char buf[8];
+            char buf[12];
             std::snprintf(buf, sizeof buf, "\\x%02x", unsigned(r));
             out += buf;
         } else if (r < 0x10000) {
-            char buf[8];
+            char buf[12];
             std::snprintf(buf, sizeof buf, "\\u%04x", unsigned(r));
             out += buf;
         } else {
