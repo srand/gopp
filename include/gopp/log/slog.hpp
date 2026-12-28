@@ -764,7 +764,7 @@ extern const ptr<Handler> DiscardHandler;
 struct message {
     template <typename S>
         requires std::convertible_to<const S&, std::string_view>
-    message(const S& s, std::source_location l = std::source_location::current()) : text(s), loc(l) {}
+    message(const S& s, std::source_location l = gopp::detail::here()) : text(s), loc(l) {}
 
     std::string_view text;
     std::source_location loc;
