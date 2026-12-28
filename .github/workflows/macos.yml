@@ -126,6 +126,12 @@ jobs:
         timeout-minutes: 30
         run: python3 tests/run.py build/cmake/gopp_tests
 
+      # As ctest does, for what a test leaves behind for the next ones.
+      - name: Test in one process
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: python3 tests/run.py --whole -t 420 build/cmake/gopp_tests
+
       # What the system wrote of a crash go++ didn't report.
       - name: Crash reports
         if: failure()
