@@ -10,9 +10,11 @@
 #include <sys/stat.h>
 
 #include <cerrno>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace gopp::syscall::detail {
 
@@ -36,6 +38,24 @@ inline bool cstr(std::string_view s, std::string& out) {
     out.assign(s);
     return true;
 }
+
+// NUL-terminated copies of strings, and pointers to them; false if one
+// holds a NUL (Go's SlicePtrFromStrings).
+struct cstrings {
+    std::vector<std::string> s;
+    std::vector<char*> p;
+
+    bool assign(std::span<const string> v) {
+        s.reserve(v.size());
+        for (const string& x : v) {
+            if (x.find('\0') != string::npos) return false;
+            s.emplace_back(x.view());
+        }
+        for (auto& x : s) p.push_back(x.data());
+        p.push_back(nullptr);
+        return true;
+    }
+};
 
 // Runs a call that may wait as a blocking call, retrying after EINTR;
 // returns its result, or -errno.

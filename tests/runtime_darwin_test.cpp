@@ -1,7 +1,6 @@
 // The runtime on macOS (docs/macos-port.md): the kqueue poller, stacks,
 // preemption, signals and crash reports, on the runtime's own interfaces.
-// tests/runtime_test.cpp and tests/traceback_test.cpp, which need os,
-// os/exec and net, take over once those are ported.
+// tests/runtime_test.cpp, which needs net, takes over once that is ported.
 #if defined(__APPLE__)
 
 #include <gopp/chan.hpp>

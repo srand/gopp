@@ -934,6 +934,31 @@ struct Credential {
     bool NoSetGroups = false;    // don't set the supplementary groups
 };
 
+#if defined(__APPLE__)
+
+// syscall.SysProcAttr: macOS' attributes of a new process.
+struct SysProcAttr {
+    string Chroot{};
+    std::optional<syscall::Credential> Credential{};
+    // Ptrace makes the child call ptrace(PT_TRACE_ME).
+    bool Ptrace = false;
+    bool Setsid = false;  // create a session
+    // Setpgid sets the process group of the child to Pgid, or, if Pgid
+    // is 0, to the child's pid.
+    bool Setpgid = false;
+    // Setctty makes Ctty, a descriptor of the child (an index into
+    // ProcAttr's Files), its controlling terminal. Only with Setsid.
+    bool Setctty = false;
+    bool Noctty = false;  // detach descriptor 0 from the controlling terminal
+    int Ctty = 0;
+    // Foreground puts the child's process group in the foreground of the
+    // terminal Ctty, a descriptor of the parent. Implies Setpgid.
+    bool Foreground = false;
+    int Pgid = 0;
+};
+
+#else
+
 // syscall.SysProcIDMap: a mapping of IDs in a user namespace to IDs
 // outside it (user_namespaces(7)).
 struct SysProcIDMap {
@@ -942,8 +967,7 @@ struct SysProcIDMap {
     int Size = 0;         // how many
 };
 
-// syscall.SysProcAttr: Linux's attributes of a new process (macOS' come
-// with os/exec: docs/macos-port.md).
+// syscall.SysProcAttr: Linux's attributes of a new process.
 struct SysProcAttr {
     string Chroot{};
     std::optional<syscall::Credential> Credential{};
@@ -988,6 +1012,8 @@ struct SysProcAttr {
     int* PidFD = nullptr;
 };
 
+#endif
+
 // syscall.ProcAttr: the attributes of ForkExec.
 struct ProcAttr {
     string Dir{};                // the working directory, if not empty
@@ -1005,12 +1031,13 @@ struct ProcAttr {
 // the parent to write its ID mappings, isn't a copy of the process either:
 // it is made with CLONE_VM alone, and the parent returns once it has
 // exec'd. Only CLONE_NEWTIME, which can't share memory, makes a copy.
+// On macOS the child is made with fork, as Go's.
 std::pair<int, gopp::error> ForkExec(std::string_view argv0, std::span<const string> argv, const ProcAttr* attr);
 
 // syscall.ForkLock: held for writing while a process is started, so that
 // a descriptor made without close-on-exec can be marked before a child
 // inherits it. go++ makes its descriptors close-on-exec when it makes
-// them; code that can't takes the lock for reading.
+// them; code that can't, as on macOS, takes the lock for reading.
 extern sync::RWMutex ForkLock;
 
 // syscall.Getpid and friends.
