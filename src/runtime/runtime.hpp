@@ -51,16 +51,16 @@ inline void cpuRelax() noexcept {
 
 // ---------------------------------------------------------------------------
 // Waiting on a word (futexes): futex(2) on Linux, WaitOnAddress on Windows
-// (os_windows.cpp).
+// (os_windows.cpp), os_sync_wait_on_address on macOS (os_darwin.cpp).
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 void futexsleep(std::atomic<uint32_t>* addr, uint32_t val) noexcept;
 void futexwakeup(std::atomic<uint32_t>* addr) noexcept;
 #endif
 
 // Blocks while a holds old (std::atomic::wait).
 inline void waitWhile(std::atomic<uint32_t>& a, uint32_t old, std::memory_order mo) noexcept {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     futexsleep(&a, old);
     std::atomic_thread_fence(mo == std::memory_order_relaxed ? std::memory_order_relaxed : std::memory_order_acquire);
 #else
@@ -81,7 +81,7 @@ inline void waitWhile(std::atomic<uint32_t>& a, uint32_t old, std::memory_order 
 // nobody left to wake it. A seq_cst store and an exchange are locked
 // instructions on x86, which nothing later is read past.
 inline void wakeOne(std::atomic<uint32_t>& a) noexcept {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     futexwakeup(&a);
 #else
     a.notify_one();
@@ -373,11 +373,17 @@ uint32_t fastrand() noexcept;
 void ensureInit() noexcept;
 
 // ---------------------------------------------------------------------------
-// The operating system's threads (os_linux.cpp, os_windows.cpp), after
-// Go's os_linux.go and os_windows.go.
+// The operating system's threads (os_linux.cpp, os_windows.cpp,
+// os_darwin.cpp), after Go's os_linux.go, os_windows.go and os_darwin.go.
 
-// The calling thread's id: gettid on Linux, GetCurrentThreadId on Windows.
+// The calling thread's id: gettid on Linux, GetCurrentThreadId on Windows,
+// the thread's Mach port on macOS.
 pid_t gettid() noexcept;
+#if !defined(_WIN32)
+// Sends the thread tid of this process a signal (tgkill); 0, or not if there
+// is no such thread. Async-signal-safe.
+int signalThread(pid_t tid, int sig) noexcept;
+#endif
 // Starts a detached thread that runs fn(arg) on a stack of size bytes;
 // dies with failure if it can't (Go's newosproc).
 void newosproc(void* (*fn)(void*), void* arg, std::size_t size, const char* failure) noexcept;
@@ -436,7 +442,7 @@ void wakeNetpoller(int64_t when) noexcept;
 void ensurePoller() noexcept;
 
 // ---------------------------------------------------------------------------
-// Network poller (netpoll.cpp)
+// Network poller (netpoll.cpp, netpoll_windows.cpp, netpoll_kqueue.cpp)
 
 void netpollInit() noexcept;
 // Waits up to delay ns (-1: forever, 0: don't block) for I/O readiness and

@@ -43,8 +43,11 @@ if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_VERSION VERSIO
     "(-freflection); the compiler is ${CMAKE_CXX_COMPILER_ID} "
     "${CMAKE_CXX_COMPILER_VERSION} (${CMAKE_CXX_COMPILER}).")
 endif()
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
-  message(WARNING "go++ has backends for Linux and Windows only; this is ${CMAKE_SYSTEM_NAME}.")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Darwin)$")
+  message(WARNING "go++ has backends for Linux, Windows and macOS only; this is ${CMAKE_SYSTEM_NAME}.")
+endif()
+if(APPLE AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+  message(FATAL_ERROR "go++ on macOS is for arm64; this is ${CMAKE_SYSTEM_PROCESSOR} (docs/macos-port.md).")
 endif()
 
 # musl supports fully static programs, glibc doesn't (NSS, iconv, dlopen);
@@ -113,14 +116,16 @@ endfunction()
 # The libraries of the machine.
 
 find_package(Threads REQUIRED)
-gopp_system_library(gopp_sys_openssl REQUIRED
-  PACKAGE OpenSSL TARGETS OpenSSL::SSL OpenSSL::Crypto
-  PKG_CONFIG openssl
-  LIBS ssl crypto HEADER openssl/ssl.h)
-gopp_system_library(gopp_sys_zlib REQUIRED
-  PACKAGE ZLIB TARGETS ZLIB::ZLIB
-  PKG_CONFIG zlib
-  LIBS z HEADER zlib.h)
+if(NOT APPLE)  # crypto and compress aren't ported to macOS yet
+  gopp_system_library(gopp_sys_openssl REQUIRED
+    PACKAGE OpenSSL TARGETS OpenSSL::SSL OpenSSL::Crypto
+    PKG_CONFIG openssl
+    LIBS ssl crypto HEADER openssl/ssl.h)
+  gopp_system_library(gopp_sys_zlib REQUIRED
+    PACKAGE ZLIB TARGETS ZLIB::ZLIB
+    PKG_CONFIG zlib
+    LIBS z HEADER zlib.h)
+endif()
 # GCC's libbacktrace, which go++'s tracebacks symbolize with.
 gopp_system_library(gopp_sys_stdcxxexp REQUIRED LIBS stdc++exp)
 if(WIN32)
@@ -129,7 +134,7 @@ if(WIN32)
   add_library(gopp_sys_win32 INTERFACE)
   target_link_libraries(gopp_sys_win32 INTERFACE
     synchronization ntdll winmm ws2_32 iphlpapi crypt32 gdi32)
-else()
+elseif(NOT APPLE)
   gopp_system_library(gopp_sys_liburing REQUIRED
     PKG_CONFIG liburing
     LIBS uring HEADER liburing.h)
@@ -195,6 +200,22 @@ if(WIN32)
     src/testing/fstest.cpp src/testing/iotest.cpp src/text/template/*.cpp
     src/text/template/parse/*.cpp src/time/*.cpp src/unicode/*.cpp)
   list(APPEND gopp_sources ${gopp_ported} ${gopp_portable})
+elseif(APPLE)
+  # macOS (docs/macos-port.md), milestone 1: the runtime with its macOS
+  # backends (*_darwin.cpp, netpoll_kqueue.cpp), without Linux's (epoll,
+  # io_uring, futexes), and the packages that need nothing else of the
+  # operating system.
+  file(GLOB gopp_sources CONFIGURE_DEPENDS src/runtime/*.cpp)
+  list(FILTER gopp_sources EXCLUDE REGEX "/(netpoll|uring|os_linux)\\.cpp$")
+  file(GLOB gopp_portable CONFIGURE_DEPENDS
+    src/bufio/*.cpp src/bytes/*.cpp src/context/*.cpp src/encoding/*/*.cpp
+    src/errors/*.cpp src/html/*.cpp src/io/*.cpp src/io/fs/*.cpp
+    src/mime/quotedprintable/*.cpp src/path/path.cpp src/regexp/*.cpp
+    src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
+    src/syscall/errors_darwin.cpp src/testing/iotest.cpp
+    src/text/template/goconv.cpp src/text/template/parse/*.cpp
+    src/time/*.cpp src/unicode/*.cpp)
+  list(APPEND gopp_sources ${gopp_portable})
 else()
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
 endif()
@@ -203,14 +224,20 @@ add_library(gopp STATIC ${gopp_sources})
 add_library(gopp::gopp ALIAS gopp)
 gopp_compile_settings(gopp)
 # Whoever includes go++'s headers compiles with reflection.
-target_compile_options(gopp PUBLIC -freflection PRIVATE -fcf-protection=none)
+target_compile_options(gopp PUBLIC -freflection)
+if(NOT APPLE)  # an option of x86's GCC
+  target_compile_options(gopp PRIVATE -fcf-protection=none)
+endif()
 target_include_directories(gopp
   PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>"
   PRIVATE src)
-target_link_libraries(gopp PUBLIC gopp_sys_openssl gopp_sys_zlib gopp_sys_stdcxxexp Threads::Threads)
+target_link_libraries(gopp PUBLIC gopp_sys_stdcxxexp Threads::Threads)
+if(NOT APPLE)
+  target_link_libraries(gopp PUBLIC gopp_sys_openssl gopp_sys_zlib)
+endif()
 if(WIN32)
   target_link_libraries(gopp PUBLIC gopp_sys_win32)
-else()
+elseif(NOT APPLE)
   target_link_libraries(gopp PUBLIC gopp_sys_liburing)
 endif()
 gopp_install_library(gopp include)
@@ -252,6 +279,7 @@ function(gopp_package name)
   set(gopp_packages ${gopp_packages} gopp_${name} PARENT_SCOPE)
 endfunction()
 
+if(NOT APPLE)  # none is ported to macOS yet
 gopp_package(protobuf DIR x/protobuf)
 gopp_package(grpc     DIR x/grpc DEPENDS gopp_protobuf)
 gopp_package(pflag    DIR x/pflag)
@@ -279,12 +307,14 @@ else()
   gopp_package(fsnotify DIR x/fsnotify DEPENDS gopp_sys)
   gopp_package(postgres DIR drivers/postgres DEPENDS gopp_sys_libpq)
 endif()
+endif()  # NOT APPLE
 
 # ---------------------------------------------------------------------------
 # protoc-gen-gopp, the protoc plugin that generates go++ messages and gRPC
 # services from .proto files:
 #   protoc --plugin=protoc-gen-gopp=$<TARGET_FILE:gopp::protoc-gen-gopp> --gopp_out=grpc:<dir> ...
 
+if(NOT APPLE)
 file(GLOB protoc_gen_gopp_sources CONFIGURE_DEPENDS x/protobuf/cmd/protoc-gen-gopp/*.cpp)
 add_executable(protoc-gen-gopp ${protoc_gen_gopp_sources})
 add_executable(gopp::protoc-gen-gopp ALIAS protoc-gen-gopp)
@@ -293,6 +323,7 @@ target_link_libraries(protoc-gen-gopp PRIVATE gopp gopp_protobuf)
 if(GOPP_INSTALL)
   install(TARGETS protoc-gen-gopp RUNTIME DESTINATION bin)
 endif()
+endif()  # NOT APPLE
 
 # ---------------------------------------------------------------------------
 # The unit tests: gopp_tests, which links every library above. Tests ported
@@ -360,6 +391,21 @@ if(GOPP_BUILD_TESTS)
       tests/go_x_vfs_test.cpp tests/go_x_vfs_memory_test.cpp
       tests/go_x_vfs_layers_test.cpp tests/go_x_yaml_*_test.cpp
       tests/go_x_fsnotify_test.cpp tests/go_sqlite3_test.cpp)
+  elseif(APPLE)
+    # The tests that run on macOS so far.
+    file(GLOB gopp_test_sources CONFIGURE_DEPENDS
+      tests/runtime_darwin_test.cpp
+      tests/chan_test.cpp tests/sync_time_test.cpp tests/go_strings_test.cpp
+      tests/go_bytes_test.cpp tests/go_bytes_buffer_test.cpp
+      tests/go_sort_test.cpp tests/go_slices_test.cpp tests/go_maps_test.cpp
+      tests/go_cmp_test.cpp tests/go_unicode_test.cpp tests/go_utf8_test.cpp
+      tests/go_regexp_test.cpp tests/go_regexp_exec_test.cpp
+      tests/go_regexp_syntax_test.cpp tests/go_encoding_*_test.cpp
+      tests/go_errors_test.cpp tests/go_sync_atomic_test.cpp
+      tests/go_time_format_test.cpp tests/go_time_zoneinfo_test.cpp
+      tests/go_container_test.cpp tests/go_path_test.cpp tests/go_html_test.cpp
+      tests/go_text_template_parse_test.cpp tests/go_quotedprintable_test.cpp
+      tests/go_testing_iotest_test.cpp)
   else()
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
       tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)
@@ -392,6 +438,13 @@ if(GOPP_BUILD_TESTS)
     # The tests run on the main thread, whose stack is 8 MiB on Linux;
     # MinGW's default is 2 MiB, too little for io/fs's deep Glob test.
     target_link_options(gopp_tests PRIVATE "-Wl,--stack,8388608")
+  endif()
+
+  if(APPLE)
+    # The line numbers of tracebacks: Mach-O programs leave their debug
+    # information in the object files, dsymutil collects it beside them.
+    add_custom_command(TARGET gopp_tests POST_BUILD
+      COMMAND dsymutil $<TARGET_FILE:gopp_tests> VERBATIM)
   endif()
 
   gopp_add_test(gopp_tests gopp_tests "--gtest_filter=${GOPP_TEST_FILTER}")

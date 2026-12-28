@@ -23,7 +23,11 @@
 #include "runtime.hpp"
 
 #include <signal.h>
+#if defined(__APPLE__)
+#include <fcntl.h>
+#else
 #include <sys/eventfd.h>
+#endif
 #include <unistd.h>
 
 #include <atomic>
@@ -35,16 +39,25 @@ namespace gopp::runtime {
 
 namespace {
 
+#if defined(__APPLE__)
+constexpr uint32_t nsig = 32;  // no real-time signals
+#else
 constexpr uint32_t nsig = 65;
+#endif
 constexpr int nwords = (nsig + 31) / 32;
 
-// Go's sigtable flags for Linux, reduced to what matters here: whether
+// Go's sigtable flags for Linux and macOS, reduced to what matters here: whether
 // os/signal may handle the signal (_SigNotify), and whether its default
 // action is to ignore it (_SigIgn).
 constexpr bool canNotify(uint32_t s) noexcept {
     switch (s) {
     case SIGILL: case SIGTRAP: case SIGBUS: case SIGFPE: case SIGKILL: case SIGSEGV:
-    case SIGSTKFLT: case SIGSTOP: case SIGSYS: case 32: case 33: case 34:
+    case SIGSTOP: case SIGSYS:
+#if defined(__APPLE__)
+    case SIGEMT:
+#else
+    case SIGSTKFLT: case 32: case 33: case 34:
+#endif
         return false;
     default:
         return s >= 1 && s < nsig;
@@ -52,6 +65,9 @@ constexpr bool canNotify(uint32_t s) noexcept {
 }
 
 constexpr bool defaultIgnored(int s) noexcept {
+#if defined(__APPLE__)
+    if (s == SIGIO || s == SIGINFO) return true;
+#endif
     return s == SIGCHLD || s == SIGURG || s == SIGWINCH || s == SIGCONT;
 }
 
@@ -74,7 +90,8 @@ struct sigState {
     std::atomic<uint32_t> atInit[nwords];  // handlers installed by initsig, which stay
     // signal_recv's state: true while it waits with nothing queued.
     std::atomic<bool> receiving{false};
-    std::atomic<int> wakefd{-1};            // eventfd that wakes signal_recv
+    std::atomic<int> wakefd{-1};            // eventfd that wakes signal_recv (on macOS a pipe's write end)
+    int recvfd = -1;                        // what signal_recv reads: the eventfd, or the pipe's read end
     pollDesc* pd = nullptr;
     uint32_t recv[nwords] = {};             // signal_recv's local copy of mask
     lockT lock;                            // serializes enable, disable and ignore
@@ -108,7 +125,8 @@ bool sigsend(uint32_t s) noexcept {
     int fd = sig.wakefd.load(std::memory_order_acquire);
     if (fd >= 0) {
         uint64_t one = 1;
-        // EAGAIN means the counter is full: signal_recv will wake anyway.
+        // EAGAIN means the counter, or the pipe, is full: signal_recv will
+        // wake anyway.
         while (::write(fd, &one, sizeof(one)) < 0 && errno == EINTR) {
         }
     }
@@ -188,10 +206,22 @@ void install(int s) noexcept {
 // The eventfd of signal_recv, registered with the poller on first use.
 void ensureReceiver() noexcept {
     if (sig.wakefd.load(std::memory_order_acquire) >= 0) return;
+#if defined(__APPLE__)
+    int p[2];
+    if (::pipe(p) < 0) fatal("os/signal: pipe failed");
+    for (int end : p) {
+        ::fcntl(end, F_SETFD, FD_CLOEXEC);
+        ::fcntl(end, F_SETFL, O_NONBLOCK);
+    }
+    sig.recvfd = p[0];
+    int fd = p[1];
+#else
     int fd = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (fd < 0) fatal("os/signal: eventfd failed");
+    sig.recvfd = fd;
+#endif
     int err = 0;
-    sig.pd = pollOpen(fd, &err);
+    sig.pd = pollOpen(sig.recvfd, &err);
     if (!sig.pd) fatal("os/signal: can't poll the eventfd");
     sig.wakefd.store(fd, std::memory_order_release);
 }
@@ -314,9 +344,15 @@ uint32_t signalRecv() noexcept {
         // Wait for sigsend. The eventfd is drained before the mask is
         // looked at, so a signal queued after that wakes poll_wait.
         pollReset(sig.pd, 'r');
-        uint64_t n;
-        while (::read(sig.wakefd.load(std::memory_order_relaxed), &n, sizeof(n)) < 0 && errno == EINTR) {
+#if defined(__APPLE__)
+        char buf[512];
+        for (ssize_t n; (n = ::read(sig.recvfd, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR);) {
         }
+#else
+        uint64_t n;
+        while (::read(sig.recvfd, &n, sizeof(n)) < 0 && errno == EINTR) {
+        }
+#endif
         sig.receiving.store(false, std::memory_order_seq_cst);
         bool any = false;
         for (int i = 0; i < nwords; i++) {

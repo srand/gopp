@@ -1,5 +1,5 @@
 // The runtime's Linux threads, clocks and futexes, after Go's os_linux.go.
-// The Windows counterparts are in os_windows.cpp.
+// The Windows counterparts are in os_windows.cpp, macOS' in os_darwin.cpp.
 #include "runtime.hpp"
 #include "stack.hpp"
 
@@ -101,8 +101,10 @@ void osyield() noexcept { sched_yield(); }
 
 void usleep(int64_t ns) noexcept { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); }
 
-void preemptM(M* mp) noexcept {
-    ::syscall(SYS_tgkill, ::getpid(), mp->tid, SIGURG);  // musl has no tgkill()
+int signalThread(pid_t tid, int sig) noexcept {
+    return static_cast<int>(::syscall(SYS_tgkill, ::getpid(), tid, sig));  // musl has no tgkill()
 }
+
+void preemptM(M* mp) noexcept { signalThread(mp->tid, SIGURG); }
 
 }  // namespace gopp::runtime
