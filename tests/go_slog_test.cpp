@@ -546,7 +546,7 @@ TEST(GoSlog, RecordSource) {
     auto r = slog::NewRecord(time::Time(), slog::Level(0), "", std::source_location());
     EXPECT_FALSE(r.Source().has_value());
 
-    auto here = std::source_location::current();
+    auto here = gopp::detail::here();
     r = slog::NewRecord(time::Time(), slog::Level(0), "", here);
     auto got = r.Source();
     ASSERT_TRUE(got.has_value());
@@ -856,7 +856,7 @@ TEST(GoSlog, JSONAndTextHandlers) {
         return s;
     };
     for (const auto& test : tests) {
-        auto r = slog::NewRecord(testTime, slog::LevelInfo, "message", std::source_location::current());
+        auto r = slog::NewRecord(testTime, slog::LevelInfo, "message", gopp::detail::here());
         auto source = r.Source();
         ASSERT_TRUE(source.has_value()) << "source is nil";
         std::string line = std::to_string(source->Line);
@@ -1297,7 +1297,7 @@ TEST(GoSlog, Attrs) {
 TEST(GoSlog, CallDepth) {
     auto ctx = context::Background();
     auto h = make_ptr<captureHandler>();
-    const std::string wantFunc = std::source_location::current().function_name();
+    const std::string wantFunc = gopp::detail::here().function_name();
 
     auto check = [&](int wantLine) {
         auto got = h->r.Source();

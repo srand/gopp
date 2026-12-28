@@ -59,6 +59,18 @@ so that the builds that glob `src/**/*.cpp` compile them to nothing. Small
 differences inside a portable file use `#if defined(__APPLE__)`. The CMake
 build drops Linux's files.
 
+## std::source_location
+
+GCC 16 misplaces what `std::source_location::current()` refers to on macOS:
+its label is local to the assembler (`Lsrc_loc0`; GCC's `config/darwin.h`
+makes an exception for `Lsrc_loc_impl`, a name it doesn't use), so the
+linker takes the object for a part of the data before it. When that data is
+an inline variable or a vtable that another file has too, the linker drops
+it, and the location then names whatever comes after the copy it kept. go++
+uses `gopp::detail::here()` (`base.hpp`), which copies the location to an
+object with a symbol. A program that calls `current()` itself can still get
+a wrong file name.
+
 ## Runtime
 
 ### Threads and futexes (`os_darwin.cpp`)

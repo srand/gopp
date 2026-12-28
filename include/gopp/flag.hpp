@@ -126,7 +126,7 @@ public:
     Flag* Lookup(std::string_view name) const;
     // Sets the named flag, as parsing would.
     gopp::error Set(std::string_view name, std::string_view value,
-                    std::source_location loc = std::source_location::current());
+                    std::source_location loc = gopp::detail::here());
 
     // Prints the flags and their defaults to Output(), in Go's format.
     void PrintDefaults() const;
@@ -229,7 +229,7 @@ std::pair<gopp::string, gopp::string> UnquoteUsage(const Flag& flag);
 void VisitAll(const std::function<void(Flag*)>& fn);
 void Visit(const std::function<void(Flag*)>& fn);
 Flag* Lookup(std::string_view name);
-gopp::error Set(std::string_view name, std::string_view value, std::source_location loc = std::source_location::current());
+gopp::error Set(std::string_view name, std::string_view value, std::source_location loc = gopp::detail::here());
 void PrintDefaults();
 isize NFlag();
 gopp::string Arg(isize i);
