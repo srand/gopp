@@ -1,5 +1,5 @@
 // Network interfaces' platform parts: interface_linux.cpp (netlink,
-// /proc/net/igmp) and interface_windows.cpp (GetAdaptersAddresses).
+// /proc/net/igmp), interface_darwin.cpp (the routing table's sysctls) and interface_windows.cpp (GetAdaptersAddresses).
 #pragma once
 
 #include "fd.hpp"

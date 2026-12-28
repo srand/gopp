@@ -1,4 +1,5 @@
-// TCP's platform parts (tcpsock_linux.cpp, tcpsock_windows.cpp): the
+// TCP's platform parts (tcpsock_linux.cpp, tcpsock_darwin.cpp,
+// tcpsock_windows.cpp): the
 // keep-alive options of Go's tcpsockopt_unix.go and tcpsockopt_windows.go,
 // and the zero-copy paths of TCPConn's ReadFrom and WriteTo.
 #pragma once

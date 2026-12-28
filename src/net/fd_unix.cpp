@@ -1,11 +1,12 @@
-// Sockets on Linux, after Go's internal/poll fd_unix.go and net's
-// fd_unix.go: non-blocking descriptors on the epoll netpoller.
+// Sockets on Linux and macOS, after Go's internal/poll fd_unix.go and
+// net's fd_unix.go: non-blocking descriptors on the netpoller.
 #include "fd.hpp"
 
 #include "../runtime/runtime.hpp"
 
 #include <gopp/chan.hpp>
 #include <gopp/runtime.hpp>
+#include <gopp/syscall.hpp>
 
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -51,6 +52,66 @@ namespace {
 constexpr uint64_t closedBit = uint64_t(1) << 63;
 // Reads and writes of streams are capped like Go's maxRW.
 constexpr std::size_t maxRw = std::size_t(1) << 30;
+
+#if defined(__APPLE__)
+// macOS' sendmsg has no MSG_NOSIGNAL: the runtime handles the SIGPIPE of a
+// broken connection, as Go's does.
+constexpr int sendFlags = 0;
+
+// recvmsg without MSG_CMSG_CLOEXEC, which macOS doesn't have: the
+// descriptors that came with the message are made close-on-exec after it
+// (Go's setReadMsgCloseOnExec), under ForkLock.
+ssize_t recvMsg(int fd, msghdr* msg, int flags) {
+    if (msg->msg_controllen == 0) return ::recvmsg(fd, msg, flags);
+    syscall::ForkLock.RLock();
+    ssize_t n = ::recvmsg(fd, msg, flags);
+    int e = errno;
+    if (n >= 0) {
+        for (cmsghdr* c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR(msg, c)) {
+            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS || c->cmsg_len < CMSG_LEN(0)) continue;
+            for (std::size_t i = 0; i + sizeof(int) <= c->cmsg_len - CMSG_LEN(0); i += sizeof(int)) {
+                int got;
+                std::memcpy(&got, CMSG_DATA(c) + i, sizeof(got));
+                ::fcntl(got, F_SETFD, FD_CLOEXEC);
+            }
+        }
+    }
+    syscall::ForkLock.RUnlock();
+    errno = e;
+    return n;
+}
+
+// accept for the netpoller: macOS has no accept4.
+int acceptSocket(int fd, sockaddr* sa, socklen_t* len) {
+    syscall::ForkLock.RLock();
+    int s = ::accept(fd, sa, len);
+    int e = s < 0 ? errno : 0;
+    if (s >= 0) ::fcntl(s, F_SETFD, FD_CLOEXEC);
+    syscall::ForkLock.RUnlock();
+    if (s >= 0 && *len == 0) {
+        // xnu accepts a connection that was aborted meanwhile, without an
+        // address, where it should fail with ECONNABORTED.
+        ::close(s);
+        s = -1;
+        e = ECONNABORTED;
+    }
+    if (s >= 0 && ::fcntl(s, F_SETFL, O_NONBLOCK) < 0) {
+        e = errno;
+        ::close(s);
+        s = -1;
+    }
+    errno = e;
+    return s;
+}
+#else
+constexpr int sendFlags = MSG_NOSIGNAL;
+
+ssize_t recvMsg(int fd, msghdr* msg, int flags) { return ::recvmsg(fd, msg, flags | MSG_CMSG_CLOEXEC); }
+
+int acceptSocket(int fd, sockaddr* sa, socklen_t* len) {
+    return ::accept4(fd, sa, len, SOCK_NONBLOCK | SOCK_CLOEXEC);
+}
+#endif
 
 }  // namespace
 
@@ -184,7 +245,7 @@ std::pair<isize, error> netfd::Write(std::span<const byte> p) {
     // A packet is sent whole, even an empty one; a stream in pieces.
     do {
         std::size_t max = stream ? std::min(p.size(), maxRw) : p.size();
-        ssize_t n = ::send(sysfd_, p.data(), max, MSG_NOSIGNAL);
+        ssize_t n = ::send(sysfd_, p.data(), max, sendFlags);
         GOPP_STAT(write);
         if (n >= 0 && (n > 0 || !stream)) {
             nn += n;
@@ -231,9 +292,9 @@ std::tuple<isize, isize, int, error> netfd::readMsg(std::span<byte> p, std::span
         msg.msg_iovlen = 1;
         if (!oob.empty()) {
             msg.msg_control = oob.data();
-            msg.msg_controllen = oob.size();
+            msg.msg_controllen = decltype(msg.msg_controllen)(oob.size());
         }
-        ssize_t n = ::recvmsg(sysfd_, &msg, flags | MSG_CMSG_CLOEXEC);
+        ssize_t n = recvMsg(sysfd_, &msg, flags);
         if (n >= 0) {
             decref();
             if (msg.msg_namelen == 0) from->ss_family = AF_UNSPEC;
@@ -276,9 +337,9 @@ std::tuple<isize, isize, error> netfd::writeMsg(std::span<const byte> p, std::sp
         msg.msg_iovlen = 1;
         if (!oob.empty()) {
             msg.msg_control = const_cast<byte*>(oob.data());
-            msg.msg_controllen = oob.size();
+            msg.msg_controllen = decltype(msg.msg_controllen)(oob.size());
         }
-        ssize_t n = ::sendmsg(sysfd_, &msg, MSG_NOSIGNAL);
+        ssize_t n = ::sendmsg(sysfd_, &msg, sendFlags);
         if (n >= 0) {
             decref();
             if (useDummy) n = 0;
@@ -308,7 +369,7 @@ std::pair<ptr<netfd>, error> netfd::accept() {
     for (;;) {
         sockaddr_storage sa{};
         socklen_t salen = sizeof(sa);
-        int s = ::accept4(sysfd_, reinterpret_cast<sockaddr*>(&sa), &salen, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        int s = acceptSocket(sysfd_, reinterpret_cast<sockaddr*>(&sa), &salen);
         if (s >= 0) {
             decref();
             auto nfd = make_ptr<netfd>(s, family_, sotype_, net_);

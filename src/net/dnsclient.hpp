@@ -151,7 +151,7 @@ std::shared_ptr<nssConf> getSystemNSS();
 void nssForceUpdate(std::shared_ptr<nssConf> conf);
 
 enum hostLookupOrder {
-    hostLookupCgo,       // the system's resolver (Windows; never on Linux: go++ has no cgo resolver)
+    hostLookupCgo,       // the system's resolver (Windows and macOS; never on Linux: go++ has no cgo resolver)
     hostLookupFilesDNS,  // files first
     hostLookupDNSFiles,  // dns first
     hostLookupFiles,     // only files
@@ -160,21 +160,27 @@ enum hostLookupOrder {
 std::string hostLookupOrderString(hostLookupOrder o);
 
 // conf.go's lookupOrder for go++: on Linux, the Go resolver's order as
-// nsswitch.conf says, and the DNS configuration; on Windows, the system's
+// nsswitch.conf says, and the DNS configuration; on Windows and macOS, the system's
 // resolver unless r prefers Go's.
 std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view hostname,
                                                                         const Resolver* r = nullptr);
 
 #if defined(_WIN32)
 // Windows (dnsconfig_windows.cpp, lookup_windows.cpp): Go's
-// dnsconfig_windows.go, the adapters' DNS servers; hook_windows.go's
-// hosts file; GODEBUG=netdns=go; and lookup_windows.go's lookupIP through
-// GetAddrInfoW.
+// dnsconfig_windows.go, the adapters' DNS servers, and hook_windows.go's
+// hosts file.
 std::shared_ptr<dnsConfig> dnsReadAdaptersConfig();
 std::string windowsHostsFilePath();
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
+// Whether GODEBUG=netdns=go asks for the Go resolver.
 bool netdnsGo();
-std::pair<std::vector<IPAddr>, error> windowsLookupIP(const ptr<context::Context>& ctx, std::string_view network,
-                                                     std::string_view name);
+// The addresses of name from the system's resolver: Go's lookup_windows.go
+// (GetAddrInfoW, dnsconfig_windows.cpp) and cgo_unix.go (getaddrinfo,
+// lookup_darwin.cpp).
+std::pair<std::vector<IPAddr>, error> systemLookupIP(const ptr<context::Context>& ctx, std::string_view network,
+                                                    std::string_view name);
 #endif
 
 // ---------------------------------------------------------------------------

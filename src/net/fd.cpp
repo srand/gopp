@@ -9,6 +9,7 @@
 #include <sys/un.h>
 #endif
 
+#include <cstddef>
 #include <cstring>
 #include <string>
 
@@ -27,6 +28,14 @@ error unixSockaddr(std::string_view name, sockaddr_storage* sa, socklen_t* len) 
     auto* un = reinterpret_cast<sockaddr_un*>(sa);
     std::size_t n = name.size();
     if (n > sizeof(un->sun_path)) return syscall::EINVAL_;
+#if defined(__APPLE__)
+    // macOS has no abstract names and binds no address by itself; a path of
+    // the longest length goes without its NUL, as in Go.
+    if (n == 0) return syscall::EINVAL_;
+    un->sun_family = AF_UNIX;
+    std::memcpy(un->sun_path, name.data(), n);
+    *len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + n + 1);
+#else
     // A path needs room for its NUL; an abstract name doesn't.
     if (n == sizeof(un->sun_path) && name[0] != '@' && name[0] != '\0') return syscall::EINVAL_;
     un->sun_family = AF_UNIX;
@@ -38,6 +47,7 @@ error unixSockaddr(std::string_view name, sockaddr_storage* sa, socklen_t* len) 
         sl--;  // an abstract name has no NUL
     }
     *len = sl;
+#endif
     return nullptr;
 }
 
@@ -48,7 +58,9 @@ ptr<Addr> sockaddrToAddr(const sockaddr_storage& sa, int sotype) {
         auto* un = reinterpret_cast<const sockaddr_un*>(&sa);
         char path[sizeof(un->sun_path)];
         std::memcpy(path, un->sun_path, sizeof(path));
+#if !defined(__APPLE__)  // an unnamed socket's name is empty there
         if (path[0] == 0) path[0] = '@';
+#endif
         std::size_t n = 0;
         while (n < sizeof(path) && path[n] != 0) n++;
         return make_ptr<UnixAddr>(string(std::string_view(path, n)), unixNet(sotype));
