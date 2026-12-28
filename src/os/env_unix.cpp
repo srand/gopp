@@ -9,15 +9,28 @@
 #include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
 
+#include <cerrno>
 #include <cstdlib>
 #include <string>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#endif
 
 namespace gopp::os {
 
 namespace {
 
 sync::RWMutex envLock;
+
+char** environment() noexcept {
+#if defined(__APPLE__)
+    return *_NSGetEnviron();
+#else
+    return environ;
+#endif
+}
 
 }  // namespace
 
@@ -57,16 +70,29 @@ error Unsetenv(std::string_view key) {
 
 void Clearenv() {
     envLock.Lock();
+#if defined(__APPLE__)
+    // macOS has no clearenv(3).
+    while (char** e = environment()) {
+        if (!*e) break;
+        std::string_view kv(*e);
+        std::string k(kv.substr(0, kv.find('=')));
+        if (::unsetenv(k.c_str()) < 0) {  // not a variable: drop the lot
+            *e = nullptr;
+            break;
+        }
+    }
+#else
     ::clearenv();
+#endif
     envLock.Unlock();
 }
 
 slice<string> Environ() {
     envLock.RLock();
     std::size_t n = 0;
-    for (char** e = environ; e && *e; e++) n++;
+    for (char** e = environment(); e && *e; e++) n++;
     slice<string> a = slice<string>::make(0, n);
-    for (char** e = environ; e && *e; e++) a = append(a, string(*e));
+    for (char** e = environment(); e && *e; e++) a = append(a, string(*e));
     envLock.RUnlock();
     return a;
 }
@@ -75,6 +101,22 @@ std::pair<string, error> UserHomeDir() {
     if (string v = Getenv("HOME"); !v.empty()) return {v, nullptr};
     return {string(), errors::New("$HOME is not defined")};
 }
+
+#if defined(__APPLE__)
+
+std::pair<string, error> UserCacheDir() {
+    string dir = Getenv("HOME");
+    if (dir.empty()) return {string(), errors::New("$HOME is not defined")};
+    return {dir + "/Library/Caches", nullptr};
+}
+
+std::pair<string, error> UserConfigDir() {
+    string dir = Getenv("HOME");
+    if (dir.empty()) return {string(), errors::New("$HOME is not defined")};
+    return {dir + "/Library/Application Support", nullptr};
+}
+
+#else
 
 std::pair<string, error> UserCacheDir() {
     string dir = Getenv("XDG_CACHE_HOME");
@@ -97,5 +139,7 @@ std::pair<string, error> UserConfigDir() {
     if (dir[0] != '/') return {string(), errors::New("path in $XDG_CONFIG_HOME is relative")};
     return {dir, nullptr};
 }
+
+#endif
 
 }  // namespace gopp::os

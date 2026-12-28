@@ -25,12 +25,17 @@ namespace {
 int runChild(const std::string& name, const std::vector<std::string>& env, int in, int out, int err, int fd3) {
     std::string filter = "--gtest_filter=" + name;
     std::vector<std::string> envs;
-    for (char** e = environ; *e; e++) envs.emplace_back(*e);
+    for (const string& e : os::Environ()) envs.push_back(str(e));
     for (auto& e : env) envs.push_back(e);
     std::vector<char*> envp;
     for (auto& e : envs) envp.push_back(e.data());
     envp.push_back(nullptr);
+#if defined(__linux__)
     char self[] = "/proc/self/exe";
+#else
+    std::string exe = str(os::Executable().first);
+    char* self = exe.data();
+#endif
     char* argv[] = {self, filter.data(), nullptr};
     pid_t pid = ::fork();
     if (pid == 0) {
@@ -146,6 +151,7 @@ void testClosedPipeRace(bool read) {
         // Get the amount we have to write to overload a pipe with no
         // reader.
         limit = 131073;
+        // (Not on macOS, whose pipes hold 64 KiB at most.)
         auto [data, err] = os::ReadFile("/proc/sys/fs/pipe-max-size");
         if (!err) limit = std::stoul(std::string(asStringView(data))) + 1;
     }

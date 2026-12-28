@@ -1,13 +1,11 @@
 // Errors and signals on macOS, after Go's zerrors_darwin_arm64.go and
-// syscall_unix.go: what syscall.cpp has for Linux. The rest of the package
-// (files, processes, sockets) isn't ported yet (docs/macos-port.md).
+// syscall_unix.go: what syscall.cpp has for Linux.
 #if defined(__APPLE__)
 
 #include <gopp/io/fs.hpp>
 #include <gopp/syscall.hpp>
 
 #include <signal.h>
-#include <unistd.h>
 
 #include <cerrno>
 #include <iterator>
@@ -277,18 +275,6 @@ string Signal::String() const {
         return string::fromStatic(signalNames[value]);
     }
     return string("signal " + std::to_string(value));
-}
-
-int Getpid() noexcept { return static_cast<int>(::getpid()); }
-int Getppid() noexcept { return static_cast<int>(::getppid()); }
-int Getuid() noexcept { return static_cast<int>(::getuid()); }
-int Geteuid() noexcept { return static_cast<int>(::geteuid()); }
-int Getgid() noexcept { return static_cast<int>(::getgid()); }
-int Getegid() noexcept { return static_cast<int>(::getegid()); }
-
-gopp::error Kill(int pid, Signal sig) {
-    if (::kill(static_cast<pid_t>(pid), sig.value) < 0) return errnoError(errno);
-    return nullptr;
 }
 
 }  // namespace gopp::syscall

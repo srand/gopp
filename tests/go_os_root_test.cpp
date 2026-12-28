@@ -16,14 +16,21 @@
 
 #include <gopp/chan.hpp>
 #include <gopp/fmt.hpp>
-#include <gopp/net.hpp>
 #include <gopp/path.hpp>
 #include <gopp/path/filepath.hpp>
 
 #if defined(_WIN32)
 #include <winioctl.h>
 #else
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#else
 #include <sys/statvfs.h>
+#endif
+#endif
+
+#if !defined(__APPLE__)
+#include <gopp/net.hpp>
 #endif
 
 #include <algorithm>
@@ -334,16 +341,25 @@ time::Time atime(const ptr<FileInfo>& fi) {
 // Go's hasNoatime: whether the temporary directory's file system is
 // mounted noatime.
 bool hasNoatime() {
-    struct statvfs st{};
     std::string dir = str(os::TempDir());
+#if defined(__APPLE__)
+    struct statfs mst{};
+    return ::statfs(dir.c_str(), &mst) == 0 && (mst.f_flags & MNT_NOATIME);
+#else
+    struct statvfs st{};
     if (::statvfs(dir.c_str(), &st) != 0) return false;
     return st.f_flag & ST_NOATIME;
+#endif
 }
 
 // Go's export_test Atime.
 time::Time atime(const ptr<FileInfo>& fi) {
     auto* st = static_cast<const syscall::Stat_t*>(fi->Sys());
+#if defined(__APPLE__)
+    return time::Time::Unix(st->Atimespec.Sec, st->Atimespec.Nsec);
+#else
     return time::Time::Unix(st->Atim.Sec, st->Atim.Nsec);
+#endif
 }
 #endif
 
@@ -852,6 +868,17 @@ struct rootConsistencyTest {
 
 std::string tempDirWithUnixSocket(caseState& st, const std::string& name) {
     const TempDir& dir = st.tempDir();
+#if defined(__APPLE__)
+    // net isn't ported yet (docs/macos-port.md).
+    syscall::SockaddrUnix sa;
+    sa.Name = string(join(dir, name));
+    auto [fd, err] = syscall::Socket(syscall::AF_UNIX_, syscall::SOCK_STREAM_, 0);
+    if (!err) {
+        err = syscall::Bind(fd, sa);
+        st.cleanups.push_back([fd] { syscall::Close(fd); });
+    }
+    if (err) st.skip = std::format("bind: {}", err);
+#else
     auto [addr, err] = net::ResolveUnixAddr("unix", join(dir, name));
     if (err) {
         st.skip = std::format("net.ResolveUnixAddr: {}", err);
@@ -863,6 +890,7 @@ std::string tempDirWithUnixSocket(caseState& st, const std::string& name) {
         return dir.path();
     }
     st.cleanups.push_back([conn] { conn->Close(); });
+#endif
     return dir.path();
 }
 
@@ -882,7 +910,7 @@ const std::vector<rootConsistencyTest>& rootConsistencyTestCases() {
          .fs = {"target/file", "link => target"},
          .open = "link/",
          .check = [](const std::string& t) -> std::string {
-#if !defined(_WIN32)
+#if defined(__linux__)
              // Linux does not resolve "symlink" in rename("symlink/",
              // "target").
              if (t.starts_with("TestRootConsistencyRename/")) return "known inconsistency on linux";
@@ -2000,6 +2028,14 @@ void runRootMultiTestDescs(const testFileDesc& source, const testFileDesc& targe
         auto osTest = newRootTest(st, source, target, false);
 
         auto [rootResult, rootErr] = f(*rootTest);
+#if defined(__APPLE__)
+        // Darwin appears to have a kernel bug which causes restrictions on
+        // paths with a trailing / to not be applied during uncached path
+        // lookups. They are applied during cached lookups, so the results
+        // of operating on /-suffixed paths are inconsistent, and we can't
+        // verify that we're consistent with it.
+        if (rootTest->source.anySlashSuffix() || rootTest->target.anySlashSuffix()) return;
+#endif
         auto [osResult, osErr] = f(*osTest);
 
         if (errors::Is(rootErr, os::detail::errPathEscapes)) {
@@ -2366,7 +2402,7 @@ TEST(GoOsRoot, RootMultiRename) {
             test.wantError(gotErr, nullptr);
         }
 
-#if !defined(_WIN32)
+#if defined(__linux__)
         // (Linux.)
         if (test.source.slashSuffix() || test.target.slashSuffix()) return {"", errSkipRootConsistencyCheck};
 #endif
@@ -2432,7 +2468,7 @@ TEST(GoOsRoot, RootMultiRemove) {
         } else if (test.target.kind == testFileAbsent) {
             test.wantError(gotErr, errAny);
         } else if (test.target.anySlashSuffix()) {
-#if !defined(_WIN32)
+#if defined(__linux__)
             // Linux treats rmdir("symlink/") as an error when "symlink" is a
             // symlink to a directory. Root.Remove prefers the POSIX
             // interpretation of resolving the symlink.

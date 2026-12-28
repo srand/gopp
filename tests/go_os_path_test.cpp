@@ -119,7 +119,7 @@ TEST(GoOs, ReadDir) {
     EXPECT_EQ(dlist[2]->Name(), "read_test.go");
 }
 
-#if !defined(_WIN32)  // /dev/fd is Linux's
+#if !defined(_WIN32)  // /dev/fd is Unix's
 TEST(GoOs, ReadDirFD) {
     if (auto [_, err] = os::Stat("/dev/fd"); err) GTEST_SKIP() << err;
     auto [_, err] = os::ReadDir("/dev/fd");
@@ -513,7 +513,7 @@ TEST(GoOs, RemoveAllSymlinkRemovalFailure) {
 }
 #endif
 
-#if !defined(_WIN32)  // Linux's: $PWD, umask and Unix paths (go_os_windows_test.cpp has Windows' TestSplitPath)
+#if !defined(_WIN32)  // $PWD, umask and Unix paths (go_os_windows_test.cpp has Windows' TestSplitPath)
 
 // getwd_unix_test.go
 

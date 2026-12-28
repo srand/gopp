@@ -210,20 +210,27 @@ if(WIN32)
     src/text/template/parse/*.cpp src/time/*.cpp src/unicode/*.cpp)
   list(APPEND gopp_sources ${gopp_ported} ${gopp_portable})
 elseif(APPLE)
-  # macOS (docs/macos-port.md), milestone 1: the runtime with its macOS
-  # backends (*_darwin.cpp, netpoll_kqueue.cpp), without Linux's (epoll,
-  # io_uring, futexes), and the packages that need nothing else of the
-  # operating system.
+  # macOS (docs/macos-port.md), milestones 1 and 2: the runtime with its
+  # macOS backends (*_darwin.cpp, netpoll_kqueue.cpp), without Linux's
+  # (epoll, io_uring, futexes), the packages that need nothing else of the
+  # operating system, and files: syscall, os (without processes),
+  # path/filepath, flag and log.
   file(GLOB gopp_sources CONFIGURE_DEPENDS src/runtime/*.cpp)
   list(FILTER gopp_sources EXCLUDE REGEX "/(netpoll|uring|os_linux)\\.cpp$")
   file(GLOB gopp_portable CONFIGURE_DEPENDS
     src/bufio/*.cpp src/bytes/*.cpp src/context/*.cpp src/encoding/*/*.cpp
-    src/errors/*.cpp src/html/*.cpp src/io/*.cpp src/io/fs/*.cpp
-    src/mime/quotedprintable/*.cpp src/path/path.cpp src/regexp/*.cpp
-    src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
-    src/syscall/errors_darwin.cpp src/testing/iotest.cpp
+    src/errors/*.cpp src/flag/*.cpp src/html/*.cpp src/internal/poll/fd.cpp
+    src/io/*.cpp src/io/fs/*.cpp src/log/*.cpp src/log/slog/*.cpp
+    src/mime/quotedprintable/*.cpp src/os/dirfs.cpp src/os/env.cpp
+    src/os/error.cpp src/os/exec.cpp src/os/file.cpp src/os/path.cpp
+    src/os/root.cpp src/os/tempfile.cpp src/os/*_unix.cpp
+    src/os/signal/signal.cpp src/path/path.cpp
+    src/path/filepath/filepath.cpp src/path/filepath/filepath_unix.cpp
+    src/regexp/*.cpp src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
+    src/syscall/*_darwin.cpp src/syscall/syscall_unix.cpp src/testing/*.cpp
     src/text/template/goconv.cpp src/text/template/parse/*.cpp
     src/time/*.cpp src/unicode/*.cpp)
+  list(FILTER gopp_portable EXCLUDE REGEX "/os/exec_unix\\.cpp$")
   list(APPEND gopp_sources ${gopp_portable})
 else()
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
@@ -422,7 +429,14 @@ if(GOPP_BUILD_TESTS)
       tests/go_time_format_test.cpp tests/go_time_zoneinfo_test.cpp
       tests/go_container_test.cpp tests/go_path_test.cpp tests/go_html_test.cpp
       tests/go_text_template_parse_test.cpp tests/go_quotedprintable_test.cpp
-      tests/go_testing_iotest_test.cpp)
+      tests/go_testing_iotest_test.cpp tests/go_testing_fstest_test.cpp
+      tests/syscall_darwin_test.cpp
+      tests/go_os_test.cpp tests/go_os_path_test.cpp tests/go_os_env_test.cpp
+      tests/go_os_dirfs_test.cpp tests/go_os_root_test.cpp
+      tests/go_os_file_test.cpp tests/go_os_error_test.cpp
+      tests/go_os_pipe_test.cpp tests/go_io_fs_test.cpp
+      tests/go_filepath_test.cpp tests/go_log_test.cpp tests/go_slog_test.cpp
+      tests/go_flag_test.cpp tests/flag_test.cpp)
   else()
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
       tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)
