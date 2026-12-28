@@ -155,7 +155,9 @@ void cmdPwd(const std::vector<std::string>&) {
 // process inherited any other descriptor. The runtime's own (epoll,
 // eventfd, io_uring) are anonymous inodes; the parent's pipes, files and
 // sockets aren't. On macOS the runtime's own is a kqueue, which no child
-// inherits.
+// inherits; but getaddrinfo(3) keeps a control socket to the kernel
+// (com.apple.netsrc, to rank addresses with), once per process, that isn't
+// close-on-exec: Libinfo's, in Go's programs too.
 void cmdRead3(const std::vector<std::string>&) {
     std::string leaked;
 #if defined(__APPLE__)
@@ -164,7 +166,12 @@ void cmdRead3(const std::vector<std::string>&) {
     if (size <= 0) leaked = " proc_pidinfo failed";
     for (int i = 0; i < size / static_cast<int>(sizeof(fds[0])); i++) {
         if (fds[i].proc_fd <= 3 || fds[i].proc_fdtype == PROX_FDTYPE_KQUEUE) continue;
+        socket_fdinfo si{};
+        bool sock = ::proc_pidfdinfo(::getpid(), fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si) > 0;
+        std::string ctl = sock && si.psi.soi_kind == SOCKINFO_KERN_CTL ? si.psi.soi_proto.pri_kern_ctl.kcsi_name : "";
+        if (ctl == "com.apple.netsrc") continue;
         leaked += " " + std::to_string(fds[i].proc_fd) + "=type " + std::to_string(fds[i].proc_fdtype);
+        if (sock) leaked += " family " + std::to_string(si.psi.soi_family) + " " + ctl;
     }
 #else
     if (DIR* d = ::opendir("/proc/self/fd")) {
