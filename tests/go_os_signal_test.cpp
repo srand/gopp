@@ -384,6 +384,13 @@ TEST(GoOsSignal, DetectNohup) {
     auto [out, err] = cmd->CombinedOutput();
     auto [data, _] = os::ReadFile("nohup.out");
     os::Remove("nohup.out");
+#if defined(__APPLE__)
+    if (err && asStringView(out).find("nohup: can't detach from console") != std::string_view::npos) {
+        // nohup needs a console: https://go.dev/issue/63875
+        os::signal::Reset();
+        GTEST_SKIP() << asStringView(out);
+    }
+#endif
     EXPECT_FALSE(err) << "ran test with -check_sighup_ignored under nohup and it failed: expected success.\nError: "
                       << err << "\nOutput:\n"
                       << asStringView(out) << asStringView(data);
@@ -424,6 +431,13 @@ TEST(GoOsSignal, Nohup) {
         cmd->Args = slice<string>{"nohup", cmd->Path, "stop", string(std::to_string(i))};
         cmd->Path = nohup;
         auto [out, err] = cmd->CombinedOutput();
+#if defined(__APPLE__)
+        if (err && asStringView(out).find("nohup: can't detach from console") != std::string_view::npos) {
+            // nohup needs a console: https://go.dev/issue/63875
+            os::signal::Reset();
+            GTEST_SKIP() << asStringView(out);
+        }
+#endif
         EXPECT_FALSE(err) << "ran test with -send_uncaught_sighup=" << i
                           << " under nohup and it failed: expected success.\nError: " << err << "\nOutput:\n"
                           << asStringView(out);

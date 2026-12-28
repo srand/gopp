@@ -111,7 +111,7 @@ public:
     // More files for the process, as descriptors 3, 4, ...; a nil entry
     // closes one.
     std::vector<ptr<os::File>> ExtraFiles;
-    // The system's process attributes (Linux's or Windows').
+    // The system's process attributes (Linux's, macOS' or Windows').
     std::optional<syscall::SysProcAttr> SysProcAttr;
     // The process, once started.
     ptr<os::Process> Process;

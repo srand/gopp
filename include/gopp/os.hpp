@@ -642,7 +642,7 @@ struct ProcAttr {
     // On Windows exactly three, the standard input, output and error (nil
     // for none), as in Go.
     std::vector<ptr<File>> Files{};
-    // The system's attributes (Linux's or Windows'); nullopt for none.
+    // The system's attributes (Linux's, macOS' or Windows'); nullopt for none.
     std::optional<syscall::SysProcAttr> Sys{};
 };
 

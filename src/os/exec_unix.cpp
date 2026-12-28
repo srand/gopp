@@ -1,14 +1,22 @@
 // os.Process and os.ProcessState, after Go's os/exec.go, exec_posix.go,
-// exec_unix.go, pidfd_linux.go and wait_waitid.go.
+// exec_unix.go, pidfd_linux.go, pidfd_other.go, wait_waitid.go and
+// wait_unimp.go.
 //
 // A Process holds a pidfd when the kernel has them (Linux 5.4). Wait then
 // waits for the pidfd to be readable through the network poller, which
 // parks only the calling fiber, and reaps the child with waitid(P_PIDFD,
 // WNOHANG). Without pidfds, Wait blocks its thread in waitid, as a
 // blocking call whose thread hands its processor to another, as Go does.
+//
+// macOS has no pidfds, and its waitid returns for a stopped process though
+// asked for WEXITED alone (Go's issue 19314): Wait blocks in wait4. A Signal
+// that comes as wait4 reaps the process can then, very rarely, reach another
+// process that got its pid, as in Go (issue 13987).
 #include "internal.hpp"
 
+#if defined(__linux__)
 #include "../syscall/exec_linux.hpp"
+#endif
 
 #include <gopp/os.hpp>
 #include <gopp/runtime.hpp>
@@ -18,7 +26,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/resource.h>
+#if defined(__linux__)
 #include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,7 +37,7 @@
 #include <cstring>
 #include <string>
 
-#ifndef P_PIDFD
+#if defined(__linux__) && !defined(P_PIDFD)
 #define P_PIDFD 3
 #endif
 
@@ -43,6 +53,10 @@ constexpr int pidReleased = -1;
 
 enum processStatus : uint32 { statusOk, statusDone, statusReleased };
 
+error convertEsrch(error err) { return err == syscall::ESRCH_ ? ErrProcessDone : err; }
+
+#if defined(__linux__)
+
 long sysPidfdOpen(int pid, unsigned flags) { return ::syscall(SYS_pidfd_open, pid, flags); }
 
 long sysPidfdSendSignal(int fd, int sig) { return ::syscall(SYS_pidfd_send_signal, fd, sig, nullptr, 0); }
@@ -51,8 +65,6 @@ long sysPidfdSendSignal(int fd, int sig) { return ::syscall(SYS_pidfd_send_signa
 long sysWaitid(int idtype, int id, siginfo_t* info, int options, struct rusage* ru) {
     return ::syscall(SYS_waitid, idtype, id, info, options, ru);
 }
-
-error convertEsrch(error err) { return err == syscall::ESRCH_ ? ErrProcessDone : err; }
 
 // The WaitStatus of a siginfo from waitid (Go's SiginfoChild.WaitStatus).
 syscall::WaitStatus waitStatus(const siginfo_t& info) {
@@ -67,6 +79,8 @@ syscall::WaitStatus waitStatus(const siginfo_t& info) {
     default: return syscall::WaitStatus();
     }
 }
+
+#endif  // __linux__
 
 syscall::Rusage toRusage(const struct rusage& ru) {
     syscall::Rusage r;
@@ -89,6 +103,7 @@ syscall::Rusage toRusage(const struct rusage& ru) {
     return r;
 }
 
+#if defined(__linux__)
 // Go's checkPidfd.
 bool checkPidfd() {
     long fd = sysPidfdOpen(::getpid(), 0);
@@ -105,6 +120,7 @@ bool checkPidfd() {
     ::close(static_cast<int>(fd));
     return ok && syscall::detail::checkClonePidfd();
 }
+#endif
 
 }  // namespace
 
@@ -113,8 +129,12 @@ namespace detail {
 std::atomic<bool> pidfdDisabled{false};
 
 bool pidfdWorks() {
+#if defined(__linux__)
     static const bool works = checkPidfd();
     return works && !pidfdDisabled.load(std::memory_order_relaxed);
+#else
+    return false;
+#endif
 }
 
 // Go's processHandle: a pidfd, closed when the last reference goes.
@@ -191,6 +211,7 @@ struct processImpl {
         return make_ptr<Process>(pid, std::move(impl));
     }
 
+#if defined(__linux__)
     // Go's pidfdWait.
     static std::pair<ptr<ProcessState>, error> pidfdWait(processImpl& p) {
         auto [h, status] = p.transientAcquire();
@@ -235,12 +256,14 @@ struct processImpl {
         p.doRelease(statusDone);
         return {make_ptr<ProcessState>(static_cast<int>(info.si_pid), waitStatus(info), toRusage(ru)), nullptr};
     }
+#endif
 
     // Go's pidWait, with blockUntilWaitable: waits until the process can
     // be reaped, then marks it done before reaping, so that Signal can't
     // signal a recycled pid.
     static std::pair<ptr<ProcessState>, error> pidWait(processImpl& p, int pid) {
         if (p.state.load(std::memory_order_acquire) == statusReleased) return {nullptr, syscall::EINVAL_};
+#if defined(__linux__)
         bool ready = false;
         {
             runtime::blockingCall b;
@@ -262,6 +285,7 @@ struct processImpl {
             p.sigMu.Lock();
             p.sigMu.Unlock();
         }
+#endif
         int status = 0;
         struct rusage ru{};
         pid_t pid1;
@@ -301,13 +325,16 @@ error Process::Release() {
 error Process::Kill() { return Signal(os::Kill); }
 
 std::pair<ptr<ProcessState>, error> Process::Wait() {
+#if defined(__linux__)
     if (p_->handle) return detail::processImpl::pidfdWait(*p_);
+#endif
     return detail::processImpl::pidWait(*p_, Pid);
 }
 
 error Process::Signal(const gopp::os::Signal& sig) {
     auto [s, ok] = sig.asSyscall();
     if (!ok) return errors::New("os: unsupported signal type");
+#if defined(__linux__)
     if (p_->handle) {
         // Go's pidfdSendSignal.
         auto [h, status] = p_->transientAcquire();
@@ -319,6 +346,7 @@ error Process::Signal(const gopp::os::Signal& sig) {
         if (r < 0) return convertEsrch(syscall::errnoError(e));
         return nullptr;
     }
+#endif
     // Go's pidSignal.
     if (Pid == pidReleased) return errProcessReleased;
     if (Pid == pidUnset) return errors::New("os: process not initialized");
@@ -374,6 +402,8 @@ std::pair<ptr<Process>, error> StartProcess(std::string_view name, std::span<con
         }
     }
 
+    const syscall::SysProcAttr* sysp = attr.Sys ? &*attr.Sys : nullptr;
+#if defined(__linux__)
     // Go's ensurePidfd: ask for a pidfd, unless the caller did; then it's
     // the caller's, and the Process gets a duplicate.
     std::optional<syscall::SysProcAttr> sys = attr.Sys;
@@ -384,27 +414,32 @@ std::pair<ptr<Process>, error> StartProcess(std::string_view name, std::span<con
         if (!sys) sys.emplace();
         if (!sys->PidFD) sys->PidFD = &pidfd;
         else shouldDup = true;
+        sysp = &*sys;
     }
+#endif
 
     syscall::ProcAttr sysattr;
     sysattr.Dir = attr.Dir;
     sysattr.Env = attr.Env.isNil() ? Environ() : attr.Env;
-    sysattr.Sys = sys ? &*sys : nullptr;
+    sysattr.Sys = sysp;
     sysattr.Files.reserve(attr.Files.size());
     for (const ptr<File>& f : attr.Files) sysattr.Files.push_back(f ? f->Fd() : ~uintptr(0));
 
     auto [pid, err] = syscall::ForkExec(name, argv, &sysattr);
     if (err) return {nullptr, detail::pathError("fork/exec", name, err)};
 
+#if defined(__linux__)
     if (works) {
         int h = *sys->PidFD;
         if (shouldDup) h = ::fcntl(h, F_DUPFD_CLOEXEC, 0);
         if (h >= 0) return {detail::processImpl::newHandleProcess(pid, h), nullptr};
     }
+#endif
     return {detail::processImpl::newPidProcess(pid), nullptr};
 }
 
 std::pair<ptr<Process>, error> FindProcess(int pid) {
+#if defined(__linux__)
     // Go's pidfdFind.
     if (detail::pidfdWorks()) {
         long h = sysPidfdOpen(pid, 0);
@@ -413,6 +448,7 @@ std::pair<ptr<Process>, error> FindProcess(int pid) {
         // Other errors fall back to the pid.
         if (errno == ESRCH) return {detail::processImpl::newDoneProcess(pid), nullptr};
     }
+#endif
     return {detail::processImpl::newPidProcess(pid), nullptr};
 }
 

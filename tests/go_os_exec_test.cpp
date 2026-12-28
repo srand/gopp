@@ -22,7 +22,7 @@
 #include <gopp/bufio.hpp>
 #include <gopp/context.hpp>
 #include <gopp/fmt.hpp>
-#if !defined(_WIN32)
+#if defined(__linux__)
 #include <gopp/net.hpp>
 #endif
 #include <gopp/os/exec.hpp>
@@ -30,6 +30,9 @@
 
 #if !defined(_WIN32)
 #include <dirent.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
 #endif
 
 #include <cstdlib>
@@ -153,9 +156,19 @@ void cmdPwd(const std::vector<std::string>&) {
 // Go's read3.go: copies descriptor 3 to standard output, and fails if the
 // process inherited any other descriptor. The runtime's own (epoll,
 // eventfd, io_uring) are anonymous inodes; the parent's pipes, files and
-// sockets aren't.
+// sockets aren't. On macOS the runtime's own is a kqueue, which no child
+// inherits.
 void cmdRead3(const std::vector<std::string>&) {
     std::string leaked;
+#if defined(__APPLE__)
+    proc_fdinfo fds[256];
+    int size = ::proc_pidinfo(::getpid(), PROC_PIDLISTFDS, 0, fds, sizeof(fds));
+    if (size <= 0) leaked = " proc_pidinfo failed";
+    for (int i = 0; i < size / static_cast<int>(sizeof(fds[0])); i++) {
+        if (fds[i].proc_fd <= 3 || fds[i].proc_fdtype == PROX_FDTYPE_KQUEUE) continue;
+        leaked += " " + std::to_string(fds[i].proc_fd) + "=type " + std::to_string(fds[i].proc_fdtype);
+    }
+#else
     if (DIR* d = ::opendir("/proc/self/fd")) {
         int self = ::dirfd(d);
         while (dirent* e = ::readdir(d)) {
@@ -169,6 +182,7 @@ void cmdRead3(const std::vector<std::string>&) {
         }
         ::closedir(d);
     }
+#endif
     auto f = os::NewFile(3, "fd3");
     std::string s = readAll(*f);
     if (!leaked.empty()) {
@@ -435,6 +449,7 @@ TEST(GoOsExec, PipeLookPathLeak) {
 TEST(GoOsExec, ExtraFiles) {
     // Make sure that the epoll descriptor, sockets and pipes don't leak to
     // the child: use the network.
+#if defined(__linux__)  // net isn't ported to macOS yet
     auto [ln, lerr] = net::Listen("tcp", "127.0.0.1:0");
     ASSERT_FALSE(lerr) << lerr;
     // Addr is a string here, a net::Addr on newer go++.
@@ -444,6 +459,7 @@ TEST(GoOsExec, ExtraFiles) {
     }(ln->Addr());
     auto [conn, derr] = net::Dial("tcp", addr);
     ASSERT_FALSE(derr) << derr;
+#endif
     auto [pr, pw, perr] = os::Pipe();
     ASSERT_FALSE(perr) << perr;
 
@@ -464,8 +480,10 @@ TEST(GoOsExec, ExtraFiles) {
 
     tf->Close();
     os::Remove(tf->Name());
+#if defined(__linux__)
     conn->Close();
     ln->Close();
+#endif
     pr->Close();
     pw->Close();
 }
@@ -1078,7 +1096,12 @@ TEST(GoOsExec, PathRace) {
 #if !defined(_WIN32)
 TEST(GoOsExec, AbsPathExec) {
     // A simple exec of a full path works. (Go runs gofmt.)
-    const std::string exe = "/bin/true";
+#if defined(__APPLE__)
+    const std::string bin = "/usr/bin/";
+#else
+    const std::string bin = "/bin/";
+#endif
+    const std::string exe = bin + "true";
     auto cmd = exec::Command(exe);
     EXPECT_EQ(cmd->Path, exe);
     EXPECT_FALSE(cmd->Run()) << "using exec.Command(" << exe << ")";
@@ -1093,8 +1116,8 @@ TEST(GoOsExec, AbsPathExec) {
     EXPECT_TRUE(cmd->Run()) << "using exec.Cmd{Path: true}: unexpected success";
 
     // A simple exec after modifying Cmd.Path works (Go's issue 68314).
-    ASSERT_TRUE(exec::Command("/bin/false")->Run());
-    cmd = exec::Command("/bin/false");
+    ASSERT_TRUE(exec::Command(bin + "false")->Run());
+    cmd = exec::Command(bin + "false");
     cmd->Path = string(exe);
     cmd->Args = slice<string>{cmd->Path};
     EXPECT_FALSE(cmd->Run()) << "ran wrong binary";

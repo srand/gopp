@@ -210,10 +210,10 @@ if(WIN32)
     src/text/template/parse/*.cpp src/time/*.cpp src/unicode/*.cpp)
   list(APPEND gopp_sources ${gopp_ported} ${gopp_portable})
 elseif(APPLE)
-  # macOS (docs/macos-port.md), milestones 1 and 2: the runtime with its
+  # macOS (docs/macos-port.md), milestones 1 to 3: the runtime with its
   # macOS backends (*_darwin.cpp, netpoll_kqueue.cpp), without Linux's
   # (epoll, io_uring, futexes), the packages that need nothing else of the
-  # operating system, and files: syscall, os (without processes),
+  # operating system, files and processes: syscall, os, os/exec, os/signal,
   # path/filepath, flag and log.
   file(GLOB gopp_sources CONFIGURE_DEPENDS src/runtime/*.cpp)
   list(FILTER gopp_sources EXCLUDE REGEX "/(netpoll|uring|os_linux)\\.cpp$")
@@ -225,13 +225,13 @@ elseif(APPLE)
     src/os/error.cpp src/os/exec.cpp src/os/file.cpp src/os/path.cpp
     src/os/root.cpp src/os/tempfile.cpp src/os/*_unix.cpp
     src/os/*_darwin.cpp
-    src/os/signal/signal.cpp src/path/path.cpp
-    src/path/filepath/filepath.cpp src/path/filepath/filepath_unix.cpp
+    src/os/exec/exec.cpp src/os/exec/lp_unix.cpp src/os/signal/signal.cpp
+    src/path/path.cpp src/path/filepath/filepath.cpp
+    src/path/filepath/filepath_unix.cpp
     src/regexp/*.cpp src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
     src/syscall/*_darwin.cpp src/syscall/syscall_unix.cpp src/testing/*.cpp
     src/text/template/*.cpp src/text/template/parse/*.cpp
     src/time/*.cpp src/unicode/*.cpp)
-  list(FILTER gopp_portable EXCLUDE REGEX "/os/exec_unix\\.cpp$")
   list(APPEND gopp_sources ${gopp_portable})
 else()
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
@@ -437,7 +437,11 @@ if(GOPP_BUILD_TESTS)
       tests/go_os_file_test.cpp tests/go_os_error_test.cpp
       tests/go_os_pipe_test.cpp tests/go_io_fs_test.cpp
       tests/go_filepath_test.cpp tests/go_log_test.cpp tests/go_slog_test.cpp
-      tests/go_flag_test.cpp tests/flag_test.cpp)
+      tests/go_flag_test.cpp tests/flag_test.cpp
+      tests/go_helper.cpp tests/syscall_exec_darwin_test.cpp
+      tests/go_os_proc_test.cpp tests/go_os_exec_test.cpp
+      tests/go_os_signal_test.cpp tests/go_time_test.cpp
+      tests/traceback_test.cpp)
   else()
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
       tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)

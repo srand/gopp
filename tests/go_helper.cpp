@@ -9,6 +9,9 @@
 
 #if !defined(_WIN32)
 #include <fcntl.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#endif
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -45,6 +48,15 @@ std::vector<std::string> cmdline() {
 #else
 
 // This program's arguments: main hasn't run yet when they're needed.
+#if defined(__APPLE__)
+
+std::vector<std::string> cmdline() {
+    char** argv = *_NSGetArgv();
+    return std::vector<std::string>(argv, argv + *_NSGetArgc());
+}
+
+#else
+
 // The arguments, as glibc passes them to the functions of .init_array:
 // this one runs before the static initializers (priority 101), and works
 // where /proc isn't mounted (a child in a chroot).
@@ -69,6 +81,8 @@ std::vector<std::string> cmdline() {
     }
     return args;
 }
+
+#endif
 
 int savedStdout = -1;
 
@@ -105,8 +119,10 @@ const bool helperMode = [] {
     if (args.size() < 2 || args[1].empty() || args[1][0] == '-') return false;
     savedStdout = ::fcntl(1, F_DUPFD_CLOEXEC, 100);
     int dn = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+#if defined(__linux__)
     // Without /dev/null (in a chroot), a file in memory.
     if (dn < 0) dn = ::memfd_create("null", MFD_CLOEXEC);
+#endif
     ::dup2(dn, 1);
     ::close(dn);
     testing::AddGlobalTestEnvironment(new helperEnvironment(std::move(args)));
