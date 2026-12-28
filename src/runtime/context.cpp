@@ -95,7 +95,26 @@ gopp_context_start:
     .seh_endproc
 )");
 
-#elif defined(__x86_64__) && !defined(__APPLE__)
+#else
+
+// The code is the same for ELF and Mach-O (macOS), the directives around it
+// aren't.
+#if defined(__APPLE__)
+#define GOPP_ASM_BEGIN(name) \
+    "    .globl  _" name "\n    .private_extern _" name "\n    .p2align 4\n_" name ":\n"
+#define GOPP_ASM_END(name) ""
+#else
+#if defined(__x86_64__)
+#define GOPP_ASM_FUNCTION "@function"
+#else
+#define GOPP_ASM_FUNCTION "%function"
+#endif
+#define GOPP_ASM_BEGIN(name) \
+    "    .globl  " name "\n    .hidden " name "\n    .type   " name ", " GOPP_ASM_FUNCTION "\n    .p2align 4\n" name ":\n"
+#define GOPP_ASM_END(name) "    .size   " name ", .-" name "\n"
+#endif
+
+#if defined(__x86_64__)
 
 #if defined(__CET__) && (__CET__ & 2)
 #error "the fiber switch doesn't keep a shadow stack (-fcf-protection=return)"
@@ -103,13 +122,7 @@ gopp_context_start:
 
 // Frame, from the saved stack pointer up: MXCSR and the x87 control word
 // (8 bytes), r15, r14, r13, r12, rbx, rbp, the return address.
-asm(R"(
-    .text
-    .globl  gopp_switch_context
-    .hidden gopp_switch_context
-    .type   gopp_switch_context, @function
-    .p2align 4
-gopp_switch_context:
+asm("    .text\n" GOPP_ASM_BEGIN("gopp_switch_context") R"(
     .cfi_startproc
     endbr64
     pushq   %rbp
@@ -156,13 +169,7 @@ gopp_switch_context:
     .cfi_adjust_cfa_offset -8
     ret
     .cfi_endproc
-    .size   gopp_switch_context, .-gopp_switch_context
-
-    .globl  gopp_context_start
-    .hidden gopp_context_start
-    .type   gopp_context_start, @function
-    .p2align 4
-gopp_context_start:
+)" GOPP_ASM_END("gopp_switch_context") GOPP_ASM_BEGIN("gopp_context_start") R"(
     .cfi_startproc
     .cfi_undefined %rip
     endbr64
@@ -170,26 +177,14 @@ gopp_context_start:
     callq   *%r12
     ud2
     .cfi_endproc
-    .size   gopp_context_start, .-gopp_context_start
-)");
+)" GOPP_ASM_END("gopp_context_start"));
 
 #elif defined(__aarch64__)
 
 // Frame, 160 bytes from the saved stack pointer up: d8-d15, x19-x28, then
 // x29 (the frame pointer) and x30 (the return address). hint #34 is
-// "bti c", a no-op without branch protection. The code is the same for ELF
-// and Mach-O (macOS, whose x18 belongs to the system: the switch leaves it
-// alone), the directives around it aren't.
-#if defined(__APPLE__)
-#define GOPP_ASM_BEGIN(name) \
-    "    .globl  _" name "\n    .private_extern _" name "\n    .p2align 4\n_" name ":\n"
-#define GOPP_ASM_END(name) ""
-#else
-#define GOPP_ASM_BEGIN(name) \
-    "    .globl  " name "\n    .hidden " name "\n    .type   " name ", %function\n    .p2align 4\n" name ":\n"
-#define GOPP_ASM_END(name) "    .size   " name ", .-" name "\n"
-#endif
-
+// "bti c", a no-op without branch protection. x18 belongs to the
+// system on macOS; the switch leaves it alone.
 asm("    .text\n" GOPP_ASM_BEGIN("gopp_switch_context") R"(
     .cfi_startproc
     hint    #34
@@ -236,12 +231,15 @@ asm("    .text\n" GOPP_ASM_BEGIN("gopp_switch_context") R"(
     .cfi_endproc
 )" GOPP_ASM_END("gopp_context_start"));
 
-#undef GOPP_ASM_BEGIN
-#undef GOPP_ASM_END
-
 #else
 #error "no fiber context switch for this architecture"
 #endif
+
+#undef GOPP_ASM_BEGIN
+#undef GOPP_ASM_END
+#undef GOPP_ASM_FUNCTION
+
+#endif  // _WIN32
 
 extern "C" void gopp_context_start() noexcept;
 

@@ -70,8 +70,15 @@
 
 // libbacktrace as GCC 16 bundles it in libstdc++exp.a for std::stacktrace,
 // with its names prefixed, and libstdc++'s demangler that hands its output
-// to a callback instead of allocating it.
+// to a callback instead of allocating it. libstdc++ has no libbacktrace on
+// macOS: there it is the library itself, if the build found it
+// (GOPP_LIBBACKTRACE), and else dladdr names the functions, without lines.
 struct backtrace_state;
+#if defined(__APPLE__)
+#define __glibcxx_backtrace_create_state backtrace_create_state
+#define __glibcxx_backtrace_pcinfo backtrace_pcinfo
+#define __glibcxx_backtrace_syminfo backtrace_syminfo
+#endif
 extern "C" {
 typedef void (*goppBtErrorCb)(void* data, const char* msg, int errnum);
 typedef int (*goppBtFullCb)(void* data, uintptr_t pc, const char* filename, int lineno, const char* function);
@@ -413,14 +420,19 @@ void collectFp(stackPcs& s, uintptr_t fp, uintptr_t lo, uintptr_t hi) noexcept {
 
 #if defined(__APPLE__)
 
-#if !defined(__aarch64__)
-#error "go++ on macOS is for arm64 (docs/macos-port.md)"
-#endif
-
+#if defined(__x86_64__)
+const _STRUCT_X86_THREAD_STATE64& ucRegs(void* uc) noexcept { return static_cast<ucontext_t*>(uc)->uc_mcontext->__ss; }
+uintptr_t ucPc(void* uc) noexcept { return ucRegs(uc).__rip; }
+uintptr_t ucFp(void* uc) noexcept { return ucRegs(uc).__rbp; }
+uintptr_t ucSp(void* uc) noexcept { return ucRegs(uc).__rsp; }
+#elif defined(__aarch64__)
 const _STRUCT_ARM_THREAD_STATE64& ucRegs(void* uc) noexcept { return static_cast<ucontext_t*>(uc)->uc_mcontext->__ss; }
 uintptr_t ucPc(void* uc) noexcept { return arm_thread_state64_get_pc(ucRegs(uc)); }
 uintptr_t ucFp(void* uc) noexcept { return arm_thread_state64_get_fp(ucRegs(uc)); }
 uintptr_t ucSp(void* uc) noexcept { return arm_thread_state64_get_sp(ucRegs(uc)); }
+#else
+#error "tracebacks: unsupported architecture"
+#endif
 
 #else
 
@@ -473,9 +485,11 @@ G* currentG() noexcept {
 // ---------------------------------------------------------------------------
 // Symbols
 
-void btError(void*, const char*, int) {}  // missing debug information: names come from the symbol table
+[[maybe_unused]] void btError(void*, const char*, int) {}  // missing debug information: names come from the symbol table
 
-constinit backtrace_state* btState = nullptr;
+[[maybe_unused]] constinit backtrace_state* btState = nullptr;
+
+#if !defined(__APPLE__) || defined(GOPP_LIBBACKTRACE)
 
 backtrace_state* bt() noexcept {
 #if defined(_WIN32)
@@ -491,6 +505,8 @@ backtrace_state* bt() noexcept {
 #endif
     return btState;
 }
+
+#endif
 
 constexpr int maxInline = 16;
 constexpr size_t nameMax = 4096;
@@ -521,7 +537,7 @@ void copyName(char* dst, size_t cap, const char* src) noexcept {
     dst[k] = '\0';
 }
 
-int pcinfoCb(void*, uintptr_t, const char* file, int line, const char* func) {
+[[maybe_unused]] int pcinfoCb(void*, uintptr_t, const char* file, int line, const char* func) {
     if (info.n == maxInline) return 1;
     srcFrame& f = info.f[info.n++];
     copyName(f.func, sizeof(f.func), func);
@@ -530,7 +546,7 @@ int pcinfoCb(void*, uintptr_t, const char* file, int line, const char* func) {
     return 0;
 }
 
-void syminfoCb(void*, uintptr_t, const char* name, uintptr_t val, uintptr_t) {
+[[maybe_unused]] void syminfoCb(void*, uintptr_t, const char* name, uintptr_t val, uintptr_t) {
     copyName(info.sym, sizeof(info.sym), name);
     info.symval = val;
 }
@@ -540,10 +556,12 @@ void lookup(uintptr_t pc) noexcept {
     info.sym[0] = '\0';
     info.symval = 0;
     info.start = 0;
+#if !defined(__APPLE__) || defined(GOPP_LIBBACKTRACE)
     if (bt()) {
         __glibcxx_backtrace_pcinfo(bt(), pc, pcinfoCb, btError, nullptr);
         __glibcxx_backtrace_syminfo(bt(), pc, syminfoCb, btError, nullptr);
     }
+#endif
 #if defined(_WIN32)
     if (info.symval) {
         info.start = info.symval;
@@ -1334,7 +1352,30 @@ void putSignalLine(int sig, const siginfo_t* info, uintptr_t pc) noexcept {
 }
 
 void dumpregs(void* uc) noexcept {
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(__x86_64__)
+    const auto& r = ucRegs(uc);
+    putReg("rax", r.__rax);
+    putReg("rbx", r.__rbx);
+    putReg("rcx", r.__rcx);
+    putReg("rdx", r.__rdx);
+    putReg("rdi", r.__rdi);
+    putReg("rsi", r.__rsi);
+    putReg("rbp", r.__rbp);
+    putReg("rsp", r.__rsp);
+    putReg("r8", r.__r8);
+    putReg("r9", r.__r9);
+    putReg("r10", r.__r10);
+    putReg("r11", r.__r11);
+    putReg("r12", r.__r12);
+    putReg("r13", r.__r13);
+    putReg("r14", r.__r14);
+    putReg("r15", r.__r15);
+    putReg("rip", r.__rip);
+    putReg("rflags", r.__rflags);
+    putReg("cs", r.__cs);
+    putReg("fs", r.__fs);
+    putReg("gs", r.__gs);
+#elif defined(__APPLE__)
     static constexpr std::string_view names[] = {
         "r0",  "r1",  "r2",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9",  "r10", "r11", "r12", "r13", "r14",
         "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28",
@@ -1711,6 +1752,20 @@ asm(R"(
 __ZN4gopp7runtime10runFiberFnEPNS0_1GE:
     .cfi_startproc
     .cfi_personality 0x9b, _gopp_fiber_personality
+)"
+#if defined(__x86_64__)
+    R"(
+    pushq   %rbp
+    .cfi_def_cfa_offset 16
+    .cfi_offset %rbp, -16
+    movq    %rsp, %rbp
+    .cfi_def_cfa_register %rbp
+    callq   __ZN4gopp7runtime11callFiberFnEPNS0_1GE
+    popq    %rbp
+    .cfi_def_cfa %rsp, 8
+)"
+#else
+    R"(
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     .cfi_def_cfa x29, 16
@@ -1718,6 +1773,12 @@ __ZN4gopp7runtime10runFiberFnEPNS0_1GE:
     .cfi_offset x29, -16
     bl      __ZN4gopp7runtime11callFiberFnEPNS0_1GE
     ldp     x29, x30, [sp], #16
+    .cfi_def_cfa sp, 0
+    .cfi_restore x30
+    .cfi_restore x29
+)"
+#endif
+    R"(
     ret
     .cfi_endproc
 )");
