@@ -4,6 +4,7 @@
 #if defined(__APPLE__)
 
 #include <gopp/chan.hpp>
+#include <gopp/os/signal.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
@@ -417,17 +418,16 @@ TEST(RuntimeDarwin, GoyieldKeepsErrno) {
 // ---------------------------------------------------------------------------
 // Signals and errors
 
+// Through os/signal: the runtime's signalRecv has one receiver, which is
+// os/signal's fiber once anything has called Notify.
 TEST(RuntimeDarwin, SignalsReachTheReceiver) {
-    runtime::signalEnable(SIGUSR1);
-    auto got = make_chan<uint32_t>(4);
-    go([got] {
-        for (int i = 0; i < 3; i++) got.send(runtime::signalRecv());
-    });
+    auto got = make_chan<os::Signal>(4);
+    os::signal::Notify(got, syscall::SIGUSR1_);
     for (int i = 0; i < 3; i++) {
         ASSERT_EQ(::kill(::getpid(), SIGUSR1), 0);
-        EXPECT_EQ(got.recv(), static_cast<uint32_t>(SIGUSR1));
+        EXPECT_TRUE(got.recv() == syscall::SIGUSR1_);
     }
-    runtime::signalDisable(SIGUSR1);
+    os::signal::Stop(got);
 }
 
 TEST(RuntimeDarwin, ErrnoAndSignalTexts) {
