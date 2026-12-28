@@ -759,7 +759,7 @@ void CloseOnExec(int fd);
 
 // unix.Sysctl, SysctlUint32, SysctlUint64 and SysctlRaw: the kernel's value
 // of that name (sysctl(3)), such as hw.memsize, as text, as a number of
-// that size (EIO_ if it has another) or as it is; args follow the name in
+// that size (EIO if it has another) or as it is; args follow the name in
 // the MIB, as the process id after kern.procargs2. ENOENT_ for an unknown
 // name.
 std::pair<string, gopp::error> Sysctl(std::string_view name, std::initializer_list<int> args = {});

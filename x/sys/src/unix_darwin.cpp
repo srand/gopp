@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstddef>
 
 namespace gopp::unix {
@@ -133,7 +134,7 @@ std::pair<T, error> sysctlNumber(std::string_view name, std::initializer_list<in
     T v = 0;
     std::size_t n = sizeof v;
     if (error serr = sysctl(mib, &v, &n)) return {0, serr};
-    if (n != sizeof v) return {0, syscall::EIO_};
+    if (n != sizeof v) return {0, errnoErr(EIO)};
     return {v, nullptr};
 }
 
