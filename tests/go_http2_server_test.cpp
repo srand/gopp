@@ -489,7 +489,9 @@ TEST(Http2Server, RejectsLargeFrames) {
         std::string out;
         h2::appendFrameHeader(out, FrameType::data, 0, 1, (1 << 20) + 1);
         st.writeRaw(out);
-        st.writeRaw(std::string((1 << 20) + 1, 'x'));
+        // The error is ignored, as in Go: the server only reads the frame's
+        // header, and then disconnects.
+        io::WriteString(*st.cc, std::string((1 << 20) + 1, 'x'));
     }, ErrCode::frameSize);
 }
 

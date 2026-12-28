@@ -153,15 +153,18 @@ void testSendFile(const std::string& proto, int64 size) {
     std::string dir = tempDir();
     auto [client, server] = createSocketPair(proto, dir);
     auto [src, data] = createTempFile(dir, "writeto-sendfile-to-socket", size);
-    auto [n, err] = io::Copy(*client, *src);
-    ASSERT_FALSE(err) << err;
+    // Read while it is written: macOS' Unix sockets buffer 8 KiB only.
     std::vector<byte> dstData(data.size());
-    auto [m, rerr] = io::ReadFull(*server, dstData);
+    auto read = make_chan<std::pair<isize, error>>(1);
+    go([server = server, &dstData, read] { read.send(io::ReadFull(*server, dstData)); });
+    auto [n, err] = io::Copy(*client, *src);
+    client->Close();
+    auto [m, rerr] = read.recv();
+    ASSERT_FALSE(err) << err;
     ASSERT_FALSE(rerr) << rerr;
     EXPECT_EQ(n, int64(data.size())) << "data length mismatch for io.Copy";
     EXPECT_EQ(m, isize(data.size())) << "data length mismatch for net.Conn.Read";
     EXPECT_EQ(dstData, data) << "data mismatch";
-    client->Close();
     server->Close();
     src->Close();
     os::RemoveAll(dir);
