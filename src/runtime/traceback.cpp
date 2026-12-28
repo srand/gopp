@@ -467,6 +467,50 @@ uintptr_t ucSp(void* uc) noexcept {
 
 #endif
 
+#if defined(__APPLE__)
+
+// Where the function a signal interrupted returns to, if the function has no
+// frame of its own (a system call's stub, a leaf); 0 if it has one, or that
+// can't be told.
+uintptr_t framelessReturn(void* uc) noexcept {
+    Dl_info at, from;
+    if (!::dladdr(reinterpret_cast<void*>(ucPc(uc)), &at)) return 0;
+#if defined(__x86_64__)
+    // GCC keeps leaves' frames (-fno-omit-frame-pointer), the stubs have none.
+    if (!at.dli_fname || !std::string_view(at.dli_fname).ends_with("/libsystem_kernel.dylib")) return 0;
+    uintptr_t ret = loadWord(ucSp(uc));
+    return ::dladdr(reinterpret_cast<void*>(ret), &from) ? ret : 0;
+#else
+    // The link register. In a function with a frame it is an address in the
+    // function itself, after its last call, or the one its frame has too.
+    uintptr_t ret = arm_thread_state64_get_lr(ucRegs(uc));
+    if (!::dladdr(reinterpret_cast<void*>(ret), &from) || from.dli_saddr == at.dli_saddr) return 0;
+    uintptr_t fp = ucFp(uc);
+    return fp && fp % sizeof(uintptr_t) == 0 && loadWord(fp + sizeof(uintptr_t)) == ret ? 0 : ret;
+#endif
+}
+
+// The stack a signal interrupted, by its frame pointers, which macOS' ABIs
+// require: the system's unwinder doesn't get through the signal's frame.
+void collectInterrupted(stackPcs& s, void* uc, G* gp) noexcept {
+    s.clear();
+    s.push(ucPc(uc), false);
+    uintptr_t lo, hi;
+    if (gp && !gp->isThread) {
+        lo = gp->stackLo;
+        hi = gp->stackHi;
+    } else {
+        hi = reinterpret_cast<uintptr_t>(::pthread_get_stackaddr_np(::pthread_self()));
+        lo = hi - ::pthread_get_stacksize_np(::pthread_self());
+    }
+    uintptr_t fp = ucFp(uc);
+    if (fp < lo || fp >= hi) return;
+    if (uintptr_t ret = framelessReturn(uc)) s.push(ret, true);
+    collectFp(s, fp, lo, hi);
+}
+
+#endif
+
 // The stack of a fiber that is switched out, from the frame pointer mcall
 // left.
 void collectParked(stackPcs& s, G* gp) noexcept {
@@ -1037,6 +1081,12 @@ selfCtx collectSelf(skipTo kind, uintptr_t key, void* uc) noexcept {
         collectHere(selfPcs, kind, key);
     }
 #else
+#if defined(__APPLE__)
+    if (uc) {
+        collectInterrupted(selfPcs, uc, c.gp);
+        return c;
+    }
+#endif
     collectHere(selfPcs, kind, key);
     if (selfPcs.n == 0 && c.gp && !c.gp->isThread) {
         // The unwinder didn't get through the signal frame, or found no
@@ -1149,6 +1199,10 @@ bool answerRequest(skipTo kind, uintptr_t key, void* uc) noexcept {
     G* gp = currentG();
     if (gp != req.gp) {
         req.moved = true;
+#if defined(__APPLE__)
+    } else if (uc) {
+        collectInterrupted(req.pcs, uc, gp);
+#endif
     } else {
         collectHere(req.pcs, kind, key);
         if (req.pcs.n == 0 && uc && gp && !gp->isThread) {
