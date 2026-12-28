@@ -1182,7 +1182,7 @@ TEST(GoNetDial, DialTCPDefaultKeepAlive) {
         getsockoptInt(s, SOL_SOCKET, SO_KEEPALIVE, &on);
         getsockoptInt(s, IPPROTO_TCP, TCP_KEEPIDLE_, &idle);
     });
-    EXPECT_EQ(on, 1);
+    EXPECT_NE(on, 0);  // 1, or on macOS the option's bit
     EXPECT_EQ(idle, 15);  // defaultTCPKeepAliveIdle
     c->Close();
     ln->Close();
@@ -1244,6 +1244,7 @@ keepAliveOpts readKeepAlive(net::TCPConn& c) {
     EXPECT_FALSE(err);
     rc->Control([&](uintptr s) {
         getsockoptInt(s, SOL_SOCKET, SO_KEEPALIVE, &o.enable);
+        o.enable = o.enable != 0;  // on macOS it is the option's bit
         getsockoptInt(s, IPPROTO_TCP, TCP_KEEPIDLE_, &o.idle);
         getsockoptInt(s, IPPROTO_TCP, TCP_KEEPINTVL_, &o.interval);
         getsockoptInt(s, IPPROTO_TCP, TCP_KEEPCNT_, &o.count);

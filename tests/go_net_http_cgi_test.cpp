@@ -636,6 +636,9 @@ TEST(GoCGI, CGIStreamsLargeBody) {
     ::getrusage(RUSAGE_SELF, &after);
     EXPECT_EQ(n, total);
     long growthKB = after.ru_maxrss - before.ru_maxrss;  // ru_maxrss is in KiB
+#if defined(__APPLE__)
+    growthKB /= 1024;  // in bytes there
+#endif
     EXPECT_LT(growthKB, 64 * 1024) << "peak RSS grew by " << growthKB << " KiB";
 }
 
