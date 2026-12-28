@@ -224,11 +224,12 @@ elseif(APPLE)
     src/mime/quotedprintable/*.cpp src/os/dirfs.cpp src/os/env.cpp
     src/os/error.cpp src/os/exec.cpp src/os/file.cpp src/os/path.cpp
     src/os/root.cpp src/os/tempfile.cpp src/os/*_unix.cpp
+    src/os/*_darwin.cpp
     src/os/signal/signal.cpp src/path/path.cpp
     src/path/filepath/filepath.cpp src/path/filepath/filepath_unix.cpp
     src/regexp/*.cpp src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
     src/syscall/*_darwin.cpp src/syscall/syscall_unix.cpp src/testing/*.cpp
-    src/text/template/goconv.cpp src/text/template/parse/*.cpp
+    src/text/template/*.cpp src/text/template/parse/*.cpp
     src/time/*.cpp src/unicode/*.cpp)
   list(FILTER gopp_portable EXCLUDE REGEX "/os/exec_unix\\.cpp$")
   list(APPEND gopp_sources ${gopp_portable})
