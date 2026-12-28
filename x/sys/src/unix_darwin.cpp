@@ -9,6 +9,7 @@
 #include <sys/clonefile.h>
 #include <sys/event.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/ttycom.h>
 #include <sys/xattr.h>
 #include <termios.h>
@@ -103,6 +104,70 @@ error Fclonefileat(int srcDirfd, int dstDirfd, std::string_view dst, int flags) 
 }
 
 void CloseOnExec(int fd) { ::fcntl(fd, F_SETFD, FD_CLOEXEC); }
+
+// ---------------------------------------------------------------------------
+// sysctl
+
+namespace {
+
+// Go's sysctlmib: the MIB of name, with args after it.
+std::pair<std::vector<int>, error> sysctlmib(std::string_view name, std::initializer_list<int> args) {
+    std::string n;
+    if (!cstr(name, n)) return {{}, EINVAL_};
+    std::vector<int> mib(CTL_MAXNAME);
+    std::size_t len = mib.size();
+    if (error err = errOf(raw([&] { return ::sysctlnametomib(n.c_str(), mib.data(), &len); }))) return {{}, err};
+    mib.resize(len);
+    mib.insert(mib.end(), args);
+    return {std::move(mib), nullptr};
+}
+
+error sysctl(std::vector<int>& mib, void* old, std::size_t* len) {
+    return errOf(raw([&] { return ::sysctl(mib.data(), static_cast<u_int>(mib.size()), old, len, nullptr, 0); }));
+}
+
+template <typename T>
+std::pair<T, error> sysctlNumber(std::string_view name, std::initializer_list<int> args) {
+    auto [mib, err] = sysctlmib(name, args);
+    if (err) return {0, err};
+    T v = 0;
+    std::size_t n = sizeof v;
+    if (error serr = sysctl(mib, &v, &n)) return {0, serr};
+    if (n != sizeof v) return {0, syscall::EIO_};
+    return {v, nullptr};
+}
+
+}  // namespace
+
+std::pair<string, error> Sysctl(std::string_view name, std::initializer_list<int> args) {
+    auto [buf, err] = SysctlRaw(name, args);
+    if (err) return {string(), err};
+    auto s = asStringView(std::span<const byte>(buf));
+    // Throw away terminating NUL.
+    if (s.ends_with('\0')) s.remove_suffix(1);
+    return {string(s), nullptr};
+}
+
+std::pair<uint32, error> SysctlUint32(std::string_view name, std::initializer_list<int> args) {
+    return sysctlNumber<uint32>(name, args);
+}
+
+std::pair<uint64, error> SysctlUint64(std::string_view name, std::initializer_list<int> args) {
+    return sysctlNumber<uint64>(name, args);
+}
+
+std::pair<std::vector<byte>, error> SysctlRaw(std::string_view name, std::initializer_list<int> args) {
+    auto [mib, err] = sysctlmib(name, args);
+    if (err) return {{}, err};
+    std::size_t n = 0;
+    if (error serr = sysctl(mib, nullptr, &n)) return {{}, serr};
+    if (n == 0) return {};
+    std::vector<byte> buf(n);
+    if (error serr = sysctl(mib, buf.data(), &n)) return {{}, serr};
+    // The actual call may return less than the size first reported.
+    buf.resize(n);
+    return {std::move(buf), nullptr};
+}
 
 // ---------------------------------------------------------------------------
 // kqueue

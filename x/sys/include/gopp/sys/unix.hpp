@@ -38,9 +38,11 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 #endif
 
 namespace gopp::unix {
@@ -754,6 +756,16 @@ gopp::error Fclonefileat(int srcDirfd, int dstDirfd, std::string_view dst, int f
 
 // unix.CloseOnExec: marks fd close-on-exec.
 void CloseOnExec(int fd);
+
+// unix.Sysctl, SysctlUint32, SysctlUint64 and SysctlRaw: the kernel's value
+// of that name (sysctl(3)), such as hw.memsize, as text, as a number of
+// that size (EIO_ if it has another) or as it is; args follow the name in
+// the MIB, as the process id after kern.procargs2. ENOENT_ for an unknown
+// name.
+std::pair<string, gopp::error> Sysctl(std::string_view name, std::initializer_list<int> args = {});
+std::pair<uint32, gopp::error> SysctlUint32(std::string_view name, std::initializer_list<int> args = {});
+std::pair<uint64, gopp::error> SysctlUint64(std::string_view name, std::initializer_list<int> args = {});
+std::pair<std::vector<byte>, gopp::error> SysctlRaw(std::string_view name, std::initializer_list<int> args = {});
 
 // unix.Kevent_t: struct kevent.
 struct Kevent_t {
