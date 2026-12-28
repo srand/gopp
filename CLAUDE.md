@@ -8,7 +8,7 @@ go++ is Go's standard library (ported from the Go 1.27.3 sources) as a C++26 fra
 
 Windows: `nix-shell nix/windows.nix` gives the cross GCC and wine; `jolt build gopp.tests.windows@windows-amd64-gcc` (the new Jolt) builds `gopp_tests.exe`, which runs under wine. See `docs/windows-port.md`.
 
-macOS: `.github/workflows/macos.yml` builds go++ with CMake on a macOS runner and runs the tests that are ported, on every push. See `docs/macos-port.md`.
+macOS: `.github/workflows/macos.yml` builds go++ with CMake on a macOS runner and runs the tests that are ported, for every pull request and push to master. See `docs/macos-port.md`.
 
 Everything builds with [Jolt](https://github.com/srand/jolt) through `build.jolt`. Jolt fetches and builds the toolchain and dependencies (GCC 16, liburing, OpenSSL, zlib, SQLite, libpq, libzstd, liblz4, liblzma, libbz2, googletest), so the host compiler doesn't matter. With `GOPP_TOOLCHAIN=host` in the environment, the `gcc` and `g++` on PATH are used instead of building GCC 16 (they must be GCC 16, for example a Nix shell's); projects that include go++'s `build.jolt` can set it. Compiling uses `-Wall -Wextra -pedantic -Werror`, so a warning fails the build.
 

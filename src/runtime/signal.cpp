@@ -135,8 +135,8 @@ bool sigsend(uint32_t s) noexcept {
 }
 
 // Whether the disposition is to ignore the signal, or the default. With
-// SA_SIGINFO too: the flag means nothing without a handler, and macOS may
-// leave it set across exec for a signal that the program's parent handled.
+// SA_SIGINFO too: the flag means nothing without a handler, and macOS
+// leaves it set across exec for a signal that the program's parent handled.
 bool isIgnore(const struct sigaction& sa) noexcept { return sa.sa_handler == SIG_IGN; }
 bool isDefault(const struct sigaction& sa) noexcept { return sa.sa_handler == SIG_DFL; }
 
