@@ -43,6 +43,10 @@ ctest --test-dir build/cmake --output-on-failure
 zlib, bzip2 and SQLite are the SDK's. A library whose codec or database
 isn't there isn't built.
 
+The workflow runs the tests with `tests/run.py build/cmake/gopp_tests`: each
+suite in a process of its own with a time limit. A test that hangs is named,
+with the stacks of its fibers, and the others still run.
+
 The tests need googletest compiled with GCC: Homebrew's is compiled for
 Apple's libc++, whose `std::string` isn't libstdc++'s. Name its prefix in
 `CMAKE_PREFIX_PATH`; `.github/workflows/macos.yml` shows how to build it.

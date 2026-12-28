@@ -126,11 +126,11 @@ jobs:
           key: ccache-macos-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
-        timeout-minutes: 20
+        timeout-minutes: 30
         # x/fsnotify's kqueue opens every file it watches.
         run: |
           ulimit -n 4096
-          ctest --test-dir build/cmake --output-on-failure
+          python3 tests/run.py build/cmake/gopp_tests
 
       # What the system wrote of a crash go++ didn't report.
       - name: Crash reports
