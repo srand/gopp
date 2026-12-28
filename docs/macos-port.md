@@ -1,6 +1,6 @@
 # go++ on macOS (arm64 and x86-64)
 
-Status: all five milestones are written: the standard library, `x/` and the
+Status: all five milestones are done on Apple silicon: the standard library, `x/` and the
 drivers. The port is for Jolt's macOS client and
 workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
 which need all five.
@@ -182,6 +182,8 @@ system does in its own way. What differs on macOS, all as in Go:
   `ForkExec` holds for writing. The runtime's own pipe for signals isn't, as
   in Go: a child that is started in between keeps it open, which nothing
   waits for.
+  Once the program has looked up a name, children also inherit a control
+  socket to the kernel (`com.apple.netsrc`) that `getaddrinfo` keeps, as in Go.
 
 ## Networking
 
@@ -251,7 +253,7 @@ go++ doesn't see these: a program behind a proxy with its own authority needs
 | encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
 | syscall, os, os/exec, os/signal, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done |
 | net, net/http, crypto, compress, math/big, mime, text/template, html/template | done |
-| archive, database/sql, compress/bzip2, x/, drivers, protoc-gen-gopp | written |
+| archive, database/sql, compress/bzip2, x/, drivers, protoc-gen-gopp | done |
 
 What is Linux's or Windows' own (`x/sys/windows`, Linux's part of
 `x/sys/unix`) isn't there.
