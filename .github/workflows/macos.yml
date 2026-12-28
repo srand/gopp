@@ -1,0 +1,80 @@
+# go++ on macOS (docs/macos-port.md): built with CMake and Homebrew's GCC 16
+# on Apple silicon, and its tests run. googletest is C++ and Homebrew's is
+# compiled for Apple's libc++, so it is built here with GCC.
+name: macOS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  GTEST_VERSION: 1.17.0
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 1G
+  CC: gcc-16
+  CXX: g++-16
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        run: |
+          brew install gcc ninja ccache
+          g++-16 --version
+          sw_vers
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-macos-
+
+      - name: Build googletest
+        run: |
+          git clone -q --depth 1 --branch "v$GTEST_VERSION" https://github.com/google/googletest.git "$RUNNER_TEMP/googletest"
+          cmake -S "$RUNNER_TEMP/googletest" -B "$RUNNER_TEMP/gtest-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_GMOCK=OFF \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/deps"
+          cmake --build "$RUNNER_TEMP/gtest-build" --target install
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/cmake -G Ninja \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps"
+
+      # -k 0: every file's errors, not the first's.
+      - name: Build
+        run: cmake --build build/cmake -- -k 0
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Test
+        timeout-minutes: 20
+        run: ctest --test-dir build/cmake --output-on-failure
+
+      # What the system wrote of a crash go++ didn't report.
+      - name: Crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/*.ips; do
+            if [ -e "$f" ]; then echo "== $f"; head -c 6000 "$f"; fi
+          done

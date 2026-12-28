@@ -15,7 +15,8 @@ namespace gopp::runtime {
 
 std::size_t stackSize() noexcept;
 
-// The operating system's part (os_linux.cpp, os_windows.cpp): the page
+// The operating system's part (os_linux.cpp, os_windows.cpp,
+// os_darwin.cpp): the page
 // size, and a new stack of size bytes with a guard below it, whose lowest
 // usable address it returns.
 std::size_t physPageSize() noexcept;

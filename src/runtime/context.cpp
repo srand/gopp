@@ -95,7 +95,7 @@ gopp_context_start:
     .seh_endproc
 )");
 
-#elif defined(__x86_64__)
+#elif defined(__x86_64__) && !defined(__APPLE__)
 
 #if defined(__CET__) && (__CET__ & 2)
 #error "the fiber switch doesn't keep a shadow stack (-fcf-protection=return)"
@@ -177,14 +177,20 @@ gopp_context_start:
 
 // Frame, 160 bytes from the saved stack pointer up: d8-d15, x19-x28, then
 // x29 (the frame pointer) and x30 (the return address). hint #34 is
-// "bti c", a no-op without branch protection.
-asm(R"(
-    .text
-    .globl  gopp_switch_context
-    .hidden gopp_switch_context
-    .type   gopp_switch_context, %function
-    .p2align 4
-gopp_switch_context:
+// "bti c", a no-op without branch protection. The code is the same for ELF
+// and Mach-O (macOS, whose x18 belongs to the system: the switch leaves it
+// alone), the directives around it aren't.
+#if defined(__APPLE__)
+#define GOPP_ASM_BEGIN(name) \
+    "    .globl  _" name "\n    .private_extern _" name "\n    .p2align 4\n_" name ":\n"
+#define GOPP_ASM_END(name) ""
+#else
+#define GOPP_ASM_BEGIN(name) \
+    "    .globl  " name "\n    .hidden " name "\n    .type   " name ", %function\n    .p2align 4\n" name ":\n"
+#define GOPP_ASM_END(name) "    .size   " name ", .-" name "\n"
+#endif
+
+asm("    .text\n" GOPP_ASM_BEGIN("gopp_switch_context") R"(
     .cfi_startproc
     hint    #34
     sub     sp, sp, #0xa0
@@ -220,13 +226,7 @@ gopp_switch_context:
     .cfi_adjust_cfa_offset -0xa0
     ret
     .cfi_endproc
-    .size   gopp_switch_context, .-gopp_switch_context
-
-    .globl  gopp_context_start
-    .hidden gopp_context_start
-    .type   gopp_context_start, %function
-    .p2align 4
-gopp_context_start:
+)" GOPP_ASM_END("gopp_switch_context") GOPP_ASM_BEGIN("gopp_context_start") R"(
     .cfi_startproc
     .cfi_undefined x30
     hint    #34
@@ -234,8 +234,10 @@ gopp_context_start:
     blr     x19
     brk     #0
     .cfi_endproc
-    .size   gopp_context_start, .-gopp_context_start
-)");
+)" GOPP_ASM_END("gopp_context_start"));
+
+#undef GOPP_ASM_BEGIN
+#undef GOPP_ASM_END
 
 #else
 #error "no fiber context switch for this architecture"

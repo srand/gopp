@@ -29,6 +29,11 @@
 // reported by the unhandled-exception filter of signal_windows.cpp (see
 // crashException). An exception that escapes a fiber is reported from
 // runFiberFn's frame in the search phase, by an SEH handler of its own.
+//
+// macOS is as Linux, but for Mach-O and dyld in place of ELF: the line
+// numbers are in the program's .dSYM bundle, if dsymutil made one, and
+// dladdr names the functions of the system's libraries, which are in no
+// file (dyld's shared cache).
 #include "context.hpp"
 #include "runtime.hpp"
 
@@ -36,12 +41,18 @@
 
 #include <cxxabi.h>
 #if !defined(_WIN32)
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <pthread.h>
+#include <sys/ucontext.h>
+#else
 #include <link.h>
+#include <ucontext.h>
+#endif
 #include <signal.h>
 #include <sys/mman.h>
-#include <sys/syscall.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
 #endif
 #include <unwind.h>
@@ -363,8 +374,12 @@ _Unwind_Reason_Code unwindFrame(_Unwind_Context* ctx, void* arg) {
 // through dl_iterate_phdr dereferences a null cache entry, as musl's static
 // dl_iterate_phdr reports no loads, dlpi_adds 0.)
 bool unwindTablesFound() noexcept {
+#if defined(__APPLE__)
+    return true;  // dyld has them for as long as the program runs
+#else
     goppDwarfEhBases bases;
     return _Unwind_Find_FDE(reinterpret_cast<void*>(&unwindFrame), &bases) != nullptr;
+#endif
 }
 
 // Collects the calling thread's stack; nothing if the unwind tables are
@@ -396,6 +411,19 @@ void collectFp(stackPcs& s, uintptr_t fp, uintptr_t lo, uintptr_t hi) noexcept {
     }
 }
 
+#if defined(__APPLE__)
+
+#if !defined(__aarch64__)
+#error "go++ on macOS is for arm64 (docs/macos-port.md)"
+#endif
+
+const _STRUCT_ARM_THREAD_STATE64& ucRegs(void* uc) noexcept { return static_cast<ucontext_t*>(uc)->uc_mcontext->__ss; }
+uintptr_t ucPc(void* uc) noexcept { return arm_thread_state64_get_pc(ucRegs(uc)); }
+uintptr_t ucFp(void* uc) noexcept { return arm_thread_state64_get_fp(ucRegs(uc)); }
+uintptr_t ucSp(void* uc) noexcept { return arm_thread_state64_get_sp(ucRegs(uc)); }
+
+#else
+
 uintptr_t ucPc(void* uc) noexcept {
     auto* u = static_cast<ucontext_t*>(uc);
 #if defined(__x86_64__)
@@ -424,6 +452,8 @@ uintptr_t ucSp(void* uc) noexcept {
     return u->uc_mcontext.sp;
 #endif
 }
+
+#endif
 
 // The stack of a fiber that is switched out, from the frame pointer mcall
 // left.
@@ -523,6 +553,12 @@ void lookup(uintptr_t pc) noexcept {
         info.start = fn ? imageBase + fn->BeginAddress : 0;
     }
 #else
+#if defined(__APPLE__)
+    if (Dl_info d; !info.sym[0] && ::dladdr(reinterpret_cast<void*>(pc), &d) && d.dli_sname) {
+        copyName(info.sym, sizeof(info.sym), d.dli_sname);
+        info.symval = reinterpret_cast<uintptr_t>(d.dli_saddr);
+    }
+#endif
     info.start = info.symval ? info.symval
                              : reinterpret_cast<uintptr_t>(_Unwind_FindEnclosingFunction(reinterpret_cast<void*>(pc)));
 #endif
@@ -549,6 +585,27 @@ void putModule(uintptr_t pc) noexcept {
     out.put(exePath[0] ? exePath : "?");
     out.put('+');
     out.hex(pc - base + nt->OptionalHeader.ImageBase);
+    out.put(')');
+}
+
+#elif defined(__APPLE__)
+
+// Writes " (/path/prog+0x1000012ab)", for a pc that has no source: the
+// address that atos -o /path/prog takes, at which the image was linked (it
+// is loaded elsewhere, with ASLR).
+void putModule(uintptr_t pc) noexcept {
+    Dl_info d;
+    if (!::dladdr(reinterpret_cast<void*>(pc), &d) || !d.dli_fname) return;
+    uintptr_t slide = 0;
+    for (uint32_t i = 0, n = ::_dyld_image_count(); i < n; i++) {
+        if (static_cast<const void*>(::_dyld_get_image_header(i)) != d.dli_fbase) continue;
+        slide = static_cast<uintptr_t>(::_dyld_get_image_vmaddr_slide(i));
+        break;
+    }
+    out.put(" (");
+    out.put(d.dli_fname);
+    out.put('+');
+    out.hex(pc - slide);
     out.put(')');
 }
 
@@ -644,6 +701,8 @@ constexpr std::string_view startFrames[] = {
     "_start", "start_thread", "clone", "clone3", "__clone", "__clone3", "__clone_internal",
     "execute_native_thread_routine",
     "libc_start_main_stage2", "_start_c", "start", "start_c11",
+    // macOS' libpthread.
+    "thread_start", "_pthread_start",
     // MinGW's CRT and Windows'.
     "__tmainCRTStartup", "mainCRTStartup", "WinMainCRTStartup", "BaseThreadInitThunk", "RtlUserThreadStart",
 };
@@ -1047,7 +1106,7 @@ bool requestStack(pid_t tid, G* gp) noexcept {
     req.pcs.clear();
     req.tid.store(tid, std::memory_order_relaxed);
     req.state.store(1, std::memory_order_seq_cst);
-    if (::syscall(SYS_tgkill, ::getpid(), tid, SIGURG) != 0) {
+    if (signalThread(tid, SIGURG) != 0) {
         req.state.store(0);
         return false;
     }
@@ -1178,7 +1237,7 @@ constinit pendingExceptionT pendingException;
         sigemptyset(&set);
         sigaddset(&set, SIGABRT);
         ::pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
-        ::syscall(SYS_tgkill, ::getpid(), gettid(), SIGABRT);
+        signalThread(gettid(), SIGABRT);
     }
 #endif
     exitNow(2);
@@ -1223,8 +1282,7 @@ template <typename F>
 #if defined(_WIN32)
     void* p = sysStackAlloc(size);  // with the layout the TIB's fields describe
 #else
-    void* p = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
-    if (p == MAP_FAILED) p = nullptr;
+    void* p = mapMemory(size);
 #endif
     if (p) {
         auto run = [](void* arg) {
@@ -1276,6 +1334,19 @@ void putSignalLine(int sig, const siginfo_t* info, uintptr_t pc) noexcept {
 }
 
 void dumpregs(void* uc) noexcept {
+#if defined(__APPLE__)
+    static constexpr std::string_view names[] = {
+        "r0",  "r1",  "r2",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9",  "r10", "r11", "r12", "r13", "r14",
+        "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28",
+    };
+    const auto& r = ucRegs(uc);
+    for (int i = 0; i < 29; i++) putReg(names[i], r.__x[i]);
+    putReg("r29", ucFp(uc));
+    putReg("lr", arm_thread_state64_get_lr(r));
+    putReg("sp", ucSp(uc));
+    putReg("pc", ucPc(uc));
+    putReg("fault", static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__far);
+#else
     auto* u = static_cast<ucontext_t*>(uc);
 #if defined(__x86_64__)
     const auto& g = u->uc_mcontext.gregs;
@@ -1302,8 +1373,9 @@ void dumpregs(void* uc) noexcept {
     putReg("lr", u->uc_mcontext.regs[30]);
     putReg("sp", u->uc_mcontext.sp);
     putReg("pc", u->uc_mcontext.pc);
-    putReg("fault", u->uc_mcontext.faultAddress);
+    putReg("fault", u->uc_mcontext.fault_address);
 #endif
+#endif  // __APPLE__
 }
 
 #endif
@@ -1625,6 +1697,30 @@ extern "C" void gopp_run_fiber_fn(G* gp);
 extern "C" [[gnu::used]] void gopp_call_fiber_fn(G* gp) { gp->fn(); }
 
 void runFiberFn(G* gp) { gopp_run_fiber_fn(gp); }
+#elif defined(__APPLE__)
+// runFiberFn (gopp::runtime::runFiberFn(G*)) in assembly, as on Windows:
+// GCC may write its frames' unwind tables out itself on Darwin, and then a
+// .cfi_personality has no .cfi_startproc to belong to. 0x9b is an indirect
+// pc-relative reference, Mach-O's for a personality routine.
+[[gnu::used, gnu::noinline]] void callFiberFn(G* gp) { gp->fn(); }
+
+asm(R"(
+    .text
+    .globl  __ZN4gopp7runtime10runFiberFnEPNS0_1GE
+    .p2align 4
+__ZN4gopp7runtime10runFiberFnEPNS0_1GE:
+    .cfi_startproc
+    .cfi_personality 0x9b, _gopp_fiber_personality
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    .cfi_def_cfa x29, 16
+    .cfi_offset x30, -8
+    .cfi_offset x29, -16
+    bl      __ZN4gopp7runtime11callFiberFnEPNS0_1GE
+    ldp     x29, x30, [sp], #16
+    ret
+    .cfi_endproc
+)");
 #else
 [[gnu::noinline]] void runFiberFn(G* gp) {
     asm volatile(".cfi_personality 0x1b, gopp_fiber_personality");

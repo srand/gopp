@@ -754,8 +754,42 @@ gopp::error AcceptEx(Handle ls, Handle as, std::span<byte> buf, uint32 addrlen, 
 // buffer of an AcceptEx that completed.
 std::pair<ptr<Sockaddr>, ptr<Sockaddr>> GetAcceptExSockaddrs(std::span<const byte> buf, uint32 addrlen);
 
-#else  // Linux
+#else  // Linux; on macOS so far only the signals are its own (docs/macos-port.md)
 
+#if defined(__APPLE__)
+inline constexpr Signal SIGABRT_{0x6};
+inline constexpr Signal SIGALRM_{0xe};
+inline constexpr Signal SIGBUS_{0xa};
+inline constexpr Signal SIGCHLD_{0x14};
+inline constexpr Signal SIGCONT_{0x13};
+inline constexpr Signal SIGEMT_{0x7};
+inline constexpr Signal SIGFPE_{0x8};
+inline constexpr Signal SIGHUP_{0x1};
+inline constexpr Signal SIGILL_{0x4};
+inline constexpr Signal SIGINFO_{0x1d};
+inline constexpr Signal SIGINT_{0x2};
+inline constexpr Signal SIGIO_{0x17};
+inline constexpr Signal SIGIOT_{0x6};
+inline constexpr Signal SIGKILL_{0x9};
+inline constexpr Signal SIGPIPE_{0xd};
+inline constexpr Signal SIGPROF_{0x1b};
+inline constexpr Signal SIGQUIT_{0x3};
+inline constexpr Signal SIGSEGV_{0xb};
+inline constexpr Signal SIGSTOP_{0x11};
+inline constexpr Signal SIGSYS_{0xc};
+inline constexpr Signal SIGTERM_{0xf};
+inline constexpr Signal SIGTRAP_{0x5};
+inline constexpr Signal SIGTSTP_{0x12};
+inline constexpr Signal SIGTTIN_{0x15};
+inline constexpr Signal SIGTTOU_{0x16};
+inline constexpr Signal SIGURG_{0x10};
+inline constexpr Signal SIGUSR1_{0x1e};
+inline constexpr Signal SIGUSR2_{0x1f};
+inline constexpr Signal SIGVTALRM_{0x1a};
+inline constexpr Signal SIGWINCH_{0x1c};
+inline constexpr Signal SIGXCPU_{0x18};
+inline constexpr Signal SIGXFSZ_{0x19};
+#else
 inline constexpr Signal SIGABRT_{0x6};
 inline constexpr Signal SIGALRM_{0xe};
 inline constexpr Signal SIGBUS_{0x7};
@@ -791,6 +825,7 @@ inline constexpr Signal SIGVTALRM_{0x1a};
 inline constexpr Signal SIGWINCH_{0x1c};
 inline constexpr Signal SIGXCPU_{0x18};
 inline constexpr Signal SIGXFSZ_{0x19};
+#endif  // __APPLE__
 
 // syscall.WaitStatus: a status of wait(2).
 struct WaitStatus {

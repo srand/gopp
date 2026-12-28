@@ -1,4 +1,6 @@
+#if !defined(__APPLE__)  // os/exec isn't ported to macOS yet
 #include "go_helper.hpp"
+#endif
 
 #include <gopp/base.hpp>
 #include <gopp/chan.hpp>
@@ -83,6 +85,8 @@ TEST(Sync, MutexFairness) {
     stop.send(true);  // the first fiber has returned before mu goes
 }
 
+#if !defined(__APPLE__)
+
 namespace {
 
 // The helper of Sync.MutexStarvingHandoff: prints the order in which the
@@ -154,6 +158,8 @@ TEST(Sync, MutexStarvingHandoffRunsTheWaiter) {
 TEST(Sync, MutexStarvingHandoffNotWhileHandlingAnException) {
     EXPECT_EQ(mutexHandoff({"catch"}), "AB true\n");
 }
+
+#endif  // !__APPLE__
 
 TEST(Sync, RWMutex) {
     sync::RWMutex mu;
