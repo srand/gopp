@@ -43,7 +43,8 @@ std::vector<Flag*> sortFlags(const std::unordered_map<NormalizedName, ptr<Flag>>
 // Whether the flag's default is its type's zero value, which usage
 // messages don't show.
 bool defaultIsZeroValue(const Flag* f) {
-    std::string_view t = f->Value->Type().view();
+    const gopp::string type = f->Value->Type();
+    std::string_view t = type.view();
     std::string_view d = f->DefValue.view();
     if (t == "bool" || t == "boolfunc") return d == "false" || d.empty();
     if (t == "duration") return d == "0" || d == "0s";
@@ -333,7 +334,8 @@ gopp::string FlagSet::FlagUsagesWrapped(int cols) const {
         auto [varname, usage] = UnquoteUsage(flag);
         if (!varname.empty()) line += " " + varname.str();
         if (!flag->NoOptDefVal.empty()) {
-            std::string_view t = flag->Value->Type().view();
+            const gopp::string type = flag->Value->Type();
+            std::string_view t = type.view();
             if (t == "string") {
                 line += std::format("[=\"{}\"]", flag->NoOptDefVal);
             } else if (t == "bool" || t == "boolfunc") {
