@@ -221,7 +221,7 @@ elseif(APPLE)
     src/bufio/*.cpp src/bytes/*.cpp src/context/*.cpp src/encoding/*/*.cpp
     src/errors/*.cpp src/flag/*.cpp src/html/*.cpp src/internal/poll/fd.cpp
     src/io/*.cpp src/io/fs/*.cpp src/log/*.cpp src/log/slog/*.cpp
-    src/mime/quotedprintable/*.cpp src/os/dirfs.cpp src/os/env.cpp
+    src/mime/quotedprintable/*.cpp src/net/url.cpp src/os/dirfs.cpp src/os/env.cpp
     src/os/error.cpp src/os/exec.cpp src/os/file.cpp src/os/path.cpp
     src/os/root.cpp src/os/tempfile.cpp src/os/*_unix.cpp
     src/os/*_darwin.cpp
