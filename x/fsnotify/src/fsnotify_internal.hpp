@@ -58,6 +58,15 @@ ptr<backend> backendOf(const Watcher& w);
 // tests (TestRemoveState's w.b.(*inotify).watches.len()); 0 elsewhere.
 std::size_t inotifyWatchCount(const ptr<backend>& b);
 
+#if defined(__APPLE__)
+// kqueueWatchCounts: the sizes of the kqueue backend's maps, for the tests
+// (TestRemoveState's and TestCloseClearsWatchState's w.b.(*kqueue).watches).
+struct kqueueCounts {
+    std::size_t wd = 0, path = 0, byDir = 0, seen = 0, byUser = 0;
+};
+kqueueCounts kqueueWatchCounts(const ptr<backend>& b);
+#endif
+
 #if defined(_WIN32)
 // windowsRemWatch: the Windows backend's remWatch, for the tests
 // (TestWindowsRemWatch).

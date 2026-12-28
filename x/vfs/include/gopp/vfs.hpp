@@ -131,7 +131,7 @@ extern const error ErrOutOfRange;  // "out of range"
 extern const error ErrTooLarge;    // "too large"
 extern const error ErrNoSymlink;   // "symlink not supported"
 extern const error ErrNoReadlink;  // "readlink not supported"
-// EBADFD: a UnionFile with neither layer.
+// EBADFD (EBADF on macOS): a UnionFile with neither layer.
 extern const error BADFD;
 inline const error& ErrFileNotFound = fs::ErrNotExist;
 inline const error& ErrFileExists = fs::ErrExist;

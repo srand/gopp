@@ -27,6 +27,9 @@ TEST(GoXTerm, IsTerminalTempFile) {
 }
 
 TEST(GoXTerm, IsTerminalTerm) {
+#if !defined(__linux__)
+    GTEST_SKIP() << "unknown terminal path";  // as x/term's, for all but Linux
+#endif
     auto [file, err] = os::OpenFile("/dev/ptmx", os::O_RDWR_, 0);
     ASSERT_FALSE(err) << err;
     EXPECT_TRUE(term::IsTerminal(int(file->Fd())))
@@ -129,10 +132,12 @@ TEST(XTerm, ReadPassword) {
     ASSERT_FALSE(err) << err;
     EXPECT_NE(st->termios.Lflag & unix::ECHO_, 0u) << "echo wasn't restored";
 
-    // With echo off, the terminal sent nothing back to the pty.
-    ASSERT_FALSE(p.pty->SetReadDeadline(time::Now().Add(50 * time::Millisecond)));
+    // With echo off, the terminal sent nothing back to the pty: what is
+    // written next is the first that it reads. (macOS' ptys have no
+    // deadlines.)
+    ASSERT_FALSE(p.tty->WriteString("x").second);
     byte buf[64];
     auto [n, rerr] = p.pty->Read(buf);
-    EXPECT_EQ(n, 0) << std::string(reinterpret_cast<const char*>(buf), std::size_t(n));
-    EXPECT_TRUE(errors::Is(rerr, os::ErrDeadlineExceeded)) << rerr;
+    ASSERT_FALSE(rerr) << rerr;
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(buf), std::size_t(n)), "x");
 }

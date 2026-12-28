@@ -313,6 +313,7 @@ class GoppSys(GoppProject, cxx.Library):
     incpaths = ["x/sys/include", "x/sys/src"]
     sources = [
         "x/sys/include/gopp/sys/*.hpp",
+        "x/sys/src/*.hpp",
         "x/sys/src/*.cpp",
     ]
 
@@ -353,6 +354,7 @@ class GoppPty(GoppProject, cxx.Library):
     incpaths = ["x/pty/include", "x/pty/src"]
     sources = [
         "x/pty/include/gopp/*.hpp",
+        "x/pty/src/*.hpp",
         "x/pty/src/*.cpp",
     ]
 
@@ -366,8 +368,8 @@ class GoppPty(GoppProject, cxx.Library):
 class GoppFsnotify(GoppProject, cxx.Library):
     """
     File system notifications (<gopp/fsnotify.hpp>), after
-    github.com/fsnotify/fsnotify: inotify on Linux, ReadDirectoryChangesW on
-    Windows, over gopp/x/sys. A library of its own, like the third-party
+    github.com/fsnotify/fsnotify: inotify on Linux, kqueue on macOS,
+    ReadDirectoryChangesW on Windows, over gopp/x/sys. A library of its own, like the third-party
     libraries that go++ ports.
     """
     name = "gopp/x/fsnotify"

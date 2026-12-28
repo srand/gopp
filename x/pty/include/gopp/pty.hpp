@@ -1,5 +1,5 @@
-// The pty package of github.com/creack/pty (v1.1.24), for Linux:
-// pseudo-terminals, and commands started on one.
+// The pty package of github.com/creack/pty (v1.1.24), for Linux and
+// macOS: pseudo-terminals, and commands started on one.
 //
 //     auto [ptmx, tty, err] = pty::Open();
 //     // what is written to tty is read from ptmx, and the other way round
@@ -11,6 +11,10 @@
 // park the fiber, and deadlines work. Unlike creack/pty, go++ makes its
 // ioctls through the File's SyscallConn, which leaves the File so (Go's
 // Fd() would put it in blocking mode).
+//
+// On macOS, as in creack/pty, the pty is in blocking mode: a Read of it
+// blocks a thread, which hands its processor to another, SetDeadline fails
+// with os::ErrNoDeadline, and Close doesn't end a Read.
 #pragma once
 
 #ifndef GOPP_MODULE
@@ -27,7 +31,7 @@
 
 namespace gopp::pty {
 
-// pty.ErrUnsupported: "unsupported" (on systems without ptys; not Linux).
+// pty.ErrUnsupported: "unsupported" (on systems without ptys; not Linux or macOS).
 extern const error ErrUnsupported;
 
 // pty.Winsize: the size of a terminal.
@@ -40,7 +44,7 @@ struct Winsize {
 };
 
 // pty.Open: a new pseudo-terminal: the pty (/dev/ptmx) and its terminal,
-// the tty (/dev/pts/N, opened without becoming the controlling terminal).
+// the tty (/dev/pts/N, on macOS /dev/ttysNNN, opened without becoming the controlling terminal).
 std::tuple<ptr<os::File>, ptr<os::File>, error> Open();
 
 // pty.Start: StartWithSize with no size.

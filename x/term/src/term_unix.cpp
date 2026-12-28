@@ -1,5 +1,5 @@
 // golang.org/x/term v0.41.0: term.go, term_unix.go and terminal.go's
-// readPasswordLine, for Linux. Windows' is term_windows.cpp.
+// readPasswordLine, for Linux and macOS. Windows' is term_windows.cpp.
 #if !defined(_WIN32)
 #include <gopp/term.hpp>
 
@@ -11,8 +11,13 @@ namespace gopp::term {
 
 namespace {
 
+#if defined(__APPLE__)
+constexpr uintptr ioctlReadTermios = unix::TIOCGETA_;
+constexpr uintptr ioctlWriteTermios = unix::TIOCSETA_;
+#else
 constexpr uintptr ioctlReadTermios = unix::TCGETS_;
 constexpr uintptr ioctlWriteTermios = unix::TCSETS_;
+#endif
 
 // terminal.go's readPasswordLine: reads until a newline, dropping \r and
 // applying backspaces.

@@ -32,6 +32,9 @@
 #include <psapi.h>
 #else
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #endif
 
 using namespace gopp;
@@ -742,6 +745,11 @@ int64 rss() {
     c.cb = sizeof c;
     if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c)) return 0;
     return int64(c.WorkingSetSize);
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (::task_info(::mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count)) return 0;
+    return int64(info.resident_size);
 #else
     std::ifstream f("/proc/self/statm");
     int64 size = 0, resident = 0;

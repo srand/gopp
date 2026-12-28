@@ -243,6 +243,10 @@ error setNonblock(const ptr<os::File>& f) {
 //
 // https://github.com/creack/pty/issues/162
 TEST(GoXPty, ReadDeadline) {
+#if defined(__APPLE__)
+    // As creack/pty's: https://github.com/creack/pty/issues/52
+    GTEST_SKIP() << "the pty is in blocking mode on macOS";
+#endif
     openClose p;
     ASSERT_TRUE(p.pty && p.tty);
     watchdog w(p.tty);
@@ -265,6 +269,10 @@ TEST(GoXPty, ReadDeadline) {
 // https://github.com/creack/pty/issues/114
 // https://github.com/creack/pty/issues/88
 TEST(GoXPty, ReadClose) {
+#if defined(__APPLE__)
+    // As creack/pty's: https://github.com/creack/pty/issues/52
+    GTEST_SKIP() << "the pty is in blocking mode on macOS";
+#endif
     openClose p;
     ASSERT_TRUE(p.pty && p.tty);
     watchdog w(p.tty);

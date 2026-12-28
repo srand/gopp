@@ -1,7 +1,7 @@
 # go++ on macOS (arm64 and x86-64)
 
-Status: milestone 4 of 5 (the standard library but archive/* and
-database/sql). The port is for Jolt's macOS client and
+Status: all five milestones are written: the standard library, `x/` and the
+drivers. The port is for Jolt's macOS client and
 workers (Jolt's ADR-0003: the macOS and Windows backends live in go++),
 which need all five.
 
@@ -32,11 +32,16 @@ source with the Darwin patch that Homebrew applies. Unpack it in `/opt` and
 put `/opt/gcc-16.2.0/bin` on `PATH`. It needs the Command Line Tools.
 
 ```sh
-brew install gcc ninja openssl@3    # on an Intel Mac: without gcc
-CC=gcc-16 CXX=g++-16 OPENSSL_ROOT_DIR=$(brew --prefix openssl@3) cmake -S . -B build/cmake -G Ninja
+brew install gcc ninja openssl@3 zstd lz4 xz libpq pkgconf    # on an Intel Mac: without gcc
+CC=gcc-16 CXX=g++-16 OPENSSL_ROOT_DIR=$(brew --prefix openssl@3) \
+  cmake -S . -B build/cmake -G Ninja -DCMAKE_PREFIX_PATH=$(brew --prefix libpq)
 cmake --build build/cmake
+ulimit -n 4096    # x/fsnotify opens every file it watches
 ctest --test-dir build/cmake --output-on-failure
 ```
+
+zlib, bzip2 and SQLite are the SDK's. A library whose codec or database
+isn't there isn't built.
 
 The workflow runs the tests with `tests/run.py build/cmake/gopp_tests`: each
 suite in a process of its own with a time limit. A test that hangs is named,
@@ -57,7 +62,7 @@ As for Windows: `*_darwin.cpp`, or the mechanism's name
 (`netpoll_kqueue.cpp`), with the contents inside `#if defined(__APPLE__)`,
 so that the builds that glob `src/**/*.cpp` compile them to nothing. Small
 differences inside a portable file use `#if defined(__APPLE__)`. The CMake
-build lists the packages that are ported and drops Linux's files.
+build drops Linux's files.
 
 ## std::source_location
 
@@ -215,6 +220,28 @@ organization added to the keychain, and those that were distrusted there.
 go++ doesn't see these: a program behind a proxy with its own authority needs
 `SSL_CERT_FILE`.
 
+## x/, archive and the drivers
+
+- **`x/sys/unix`** has the calls of golang.org/x/sys that macOS has, with
+  its constants and structures: `Fstatat`, `Openat`, `Poll`, the terminals'
+  ioctls, `Lgetxattr`, `Kqueue`, `Kevent`, `Clonefile` and so on.
+  `unix.cpp` is shared with Linux.
+- **`x/term`** is Linux's code with macOS' termios.
+- **`x/pty`** opens `/dev/ptmx` in blocking mode, as creack/pty does, since
+  kqueue doesn't tell of all that happens to a pty
+  (https://go.dev/issue/22099). A `Read` of the pty blocks a thread, which
+  hands its processor to another; there are no deadlines, and `Close`
+  doesn't end a `Read`.
+- **`x/fsnotify`** is fsnotify's kqueue backend. kqueue watches open files,
+  so a watched directory takes a descriptor for itself and one for each of
+  its entries, and macOS allows 256 per process unless the limit is raised.
+  Sockets and named pipes aren't watched. Unlike fsnotify's, one mutex
+  guards the whole state, so that a descriptor is never closed twice and
+  none is left open by a `Close` that meets an `Add`.
+- **`archive/tar`** asks the system for the names of users and groups
+  (`getpwuid_r`), as macOS has them in a directory service and not in
+  `/etc/passwd`.
+
 ## Packages
 
 | Package | State |
@@ -224,14 +251,14 @@ go++ doesn't see these: a program behind a proxy with its own authority needs
 | encoding/*, io, mime/quotedprintable, text/template/parse, testing/iotest | done |
 | syscall, os, os/exec, os/signal, io/fs, path/filepath, flag, log, log/slog, testing/fstest | done |
 | net, net/http, crypto, compress, math/big, mime, text/template, html/template | done |
-| x/, drivers, archive, database/sql, compress/bzip2, protoc-gen-gopp | milestone 5 |
+| archive, database/sql, compress/bzip2, x/, drivers, protoc-gen-gopp | written |
 
-A package that isn't ported has its headers but no code: a program that
-uses it doesn't link.
+What is Linux's or Windows' own (`x/sys/windows`, Linux's part of
+`x/sys/unix`) isn't there.
 
-## What the next milestones have to deal with
+## What is left
 
 - `runtime_test.cpp` has parts for Linux alone (futexes, epoll); once those
   are apart it can replace most of `runtime_darwin_test.cpp`.
 - **The keychain's certificates**, see [Cryptography](#cryptography).
-- **5, the rest.** kqueue for x/fsnotify, termios for x/term and x/pty.
+- **Intel**: nobody has built or run the port there.

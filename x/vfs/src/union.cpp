@@ -14,6 +14,8 @@ namespace gopp::vfs {
 // so BADFD == syscall::EBADFD_ whichever is initialized first.
 #if defined(_WIN32)
 const error BADFD = syscall::errnoError(syscall::APPLICATION_ERROR_ + 10);
+#elif defined(__APPLE__)
+const error BADFD = syscall::errnoError(EBADF);  // const_bsds.go: BSDs have no EBADFD
 #else
 const error BADFD = syscall::errnoError(EBADFD);
 #endif
