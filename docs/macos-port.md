@@ -42,7 +42,8 @@ Apple's libc++, whose `std::string` isn't libstdc++'s. Name its prefix in
 `CMAKE_PREFIX_PATH`; `.github/workflows/macos.yml` shows how to build it.
 
 That workflow builds go++ and runs its tests on GitHub's `macos-15` (Apple
-silicon) and `macos-15-intel` runners for every push. It is the port's reference: nobody has run
+silicon) and `macos-15-intel` runners for every pull request and push
+to master. It is the port's reference: nobody has run
 the port on another Mac.
 
 ## Source layout
