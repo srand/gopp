@@ -1,5 +1,5 @@
 // The syscall package: the errors of system calls, signals, wait statuses
-// and the attributes of new processes (Linux's), the socket control
+// and the attributes of new processes, the socket control
 // messages of Unix domain sockets (Go's sockcmsg_unix.go), and the calls
 // on files, descriptors, processes, resources and namespaces of Go's
 // syscall_linux.go (Stat, Statfs, Flock, Pipe2, Wait4, Unshare, ...).
@@ -35,7 +35,7 @@ namespace gopp::syscall {
 // syscall.Errno: an errno from a system call. errors::Is matches it with
 // the fs errors: ENOENT is fs::ErrNotExist, EEXIST and ENOTEMPTY are
 // fs::ErrExist, and EACCES and EPERM are fs::ErrPermission; ENOSYS,
-// ENOTSUP and EOPNOTSUPP are errors::ErrUnsupported (Linux's mapping; see
+// ENOTSUP and EOPNOTSUPP are errors::ErrUnsupported (Linux's and macOS' mapping; see
 // the Windows section for Windows'); and with another Errno of the same code, such as syscall::ECHILD_. Compare codes
 // with errors::As<syscall::Errno>(err)->Code.
 struct Errno : errorInterface {
@@ -53,7 +53,11 @@ gopp::error errnoError(int code);
 #if !defined(_WIN32)
 // syscall.Cmsghdr: the header of a socket control message.
 struct Cmsghdr {
+#if defined(__APPLE__)
+    uint32_t Len = 0;
+#else
     uint64_t Len = 0;
+#endif
     int32_t Level = 0;
     int32_t Type = 0;
 };
@@ -754,7 +758,7 @@ gopp::error AcceptEx(Handle ls, Handle as, std::span<byte> buf, uint32 addrlen, 
 // buffer of an AcceptEx that completed.
 std::pair<ptr<Sockaddr>, ptr<Sockaddr>> GetAcceptExSockaddrs(std::span<const byte> buf, uint32 addrlen);
 
-#else  // Linux; on macOS so far only the signals are its own (docs/macos-port.md)
+#else  // Linux and macOS
 
 #if defined(__APPLE__)
 inline constexpr Signal SIGABRT_{0x6};
@@ -836,8 +840,14 @@ struct WaitStatus {
 
     constexpr bool Exited() const noexcept { return (value & 0x7f) == 0; }
     constexpr bool Signaled() const noexcept { return (value & 0x7f) != 0x7f && (value & 0x7f) != 0; }
+#if defined(__APPLE__)
+    // As Go's syscall_bsd.go has them.
+    constexpr bool Stopped() const noexcept { return (value & 0x7f) == 0x7f && value >> 8 != uint32(SIGSTOP_.value); }
+    constexpr bool Continued() const noexcept { return (value & 0x7f) == 0x7f && value >> 8 == uint32(SIGSTOP_.value); }
+#else
     constexpr bool Stopped() const noexcept { return (value & 0xff) == 0x7f; }
     constexpr bool Continued() const noexcept { return value == 0xffff; }
+#endif
     constexpr bool CoreDump() const noexcept { return Signaled() && (value & 0x80) != 0; }
     // The exit code, or -1 if the process didn't exit.
     constexpr int ExitStatus() const noexcept { return Exited() ? static_cast<int>((value >> 8) & 0xff) : -1; }
@@ -849,9 +859,13 @@ struct WaitStatus {
     constexpr syscall::Signal StopSignal() const noexcept {
         return syscall::Signal(Stopped() ? static_cast<int>((value >> 8) & 0xff) : -1);
     }
+#if defined(__APPLE__)
+    constexpr int TrapCause() const noexcept { return -1; }
+#else
     constexpr int TrapCause() const noexcept {
         return StopSignal() == SIGTRAP_ ? static_cast<int>((value >> 8) >> 8) : -1;
     }
+#endif
 
     friend constexpr bool operator==(WaitStatus a, WaitStatus b) noexcept { return a.value == b.value; }
 };
@@ -859,11 +873,16 @@ struct WaitStatus {
 // syscall.Timeval
 struct Timeval {
     int64 Sec = 0;
+#if defined(__APPLE__)
+    int32 Usec = 0;
+#else
     int64 Usec = 0;
-    constexpr int64 Nano() const noexcept { return Sec * 1000000000 + Usec * 1000; }
+#endif
+    constexpr int64 Nano() const noexcept { return Sec * 1000000000 + int64(Usec) * 1000; }
 };
 
-// syscall.Rusage: struct rusage of getrusage(2), on 64-bit Linux.
+// syscall.Rusage: struct rusage of getrusage(2) (Maxrss is in KiB on Linux,
+// in bytes on macOS).
 struct Rusage {
     Timeval Utime;
     Timeval Stime;
@@ -883,6 +902,7 @@ struct Rusage {
     int64 Nivcsw = 0;
 };
 
+#if defined(__linux__)
 // The flags of clone(2) and unshare(2), for SysProcAttr's Cloneflags and
 // Unshareflags.
 inline constexpr uintptr CLONE_NEWTIME_ = 0x00000080;  // clone3 and unshare only
@@ -904,6 +924,7 @@ inline constexpr uintptr CLONE_NEWUSER_ = 0x10000000;
 inline constexpr uintptr CLONE_NEWPID_ = 0x20000000;
 inline constexpr uintptr CLONE_NEWNET_ = 0x40000000;
 inline constexpr uintptr CLONE_IO_ = 0x80000000;
+#endif
 
 // syscall.Credential: the user and groups a new process runs as.
 struct Credential {
@@ -921,7 +942,8 @@ struct SysProcIDMap {
     int Size = 0;         // how many
 };
 
-// syscall.SysProcAttr: Linux's attributes of a new process.
+// syscall.SysProcAttr: Linux's attributes of a new process (macOS' come
+// with os/exec: docs/macos-port.md).
 struct SysProcAttr {
     string Chroot{};
     std::optional<syscall::Credential> Credential{};
@@ -1002,6 +1024,7 @@ int Getegid() noexcept;
 // syscall.Kill: sends sig to the process pid (or group, if negative).
 gopp::error Kill(int pid, Signal sig);
 
+#if defined(__linux__)
 // The flags of Mount (mount(2)) and Unmount (umount2(2)), with an underscore:
 // the C library may define them as macros (musl does).
 inline constexpr uintptr MS_RDONLY_ = 0x1;
@@ -1027,26 +1050,34 @@ inline constexpr uintptr MS_STRICTATIME_ = 0x1000000;
 inline constexpr int MNT_FORCE_ = 0x1;
 inline constexpr int MNT_DETACH_ = 0x2;
 inline constexpr int MNT_EXPIRE_ = 0x4;
+#else
+// The flag of Unmount (unmount(2)).
+inline constexpr int MNT_FORCE_ = 0x80000;
+#endif
 
 // syscall.Chroot: changes the root directory of this process.
 gopp::error Chroot(std::string_view path);
+#if defined(__linux__)
 // syscall.Mount: mounts source on target, a file system of type fstype,
 // with flags and data (none if empty, as some file systems want).
 gopp::error Mount(std::string_view source, std::string_view target, std::string_view fstype, uintptr flags,
                   std::string_view data);
+#endif
 // syscall.Unmount: unmounts target, with umount2(2)'s flags (MNT_FORCE_,
-// MNT_DETACH_, ...).
+// MNT_DETACH_, ...; on macOS unmount(2)'s, MNT_FORCE_).
 gopp::error Unmount(std::string_view target, int flags);
 
-
 // ---------------------------------------------------------------------------
-// File systems, descriptors, processes and resources (Go's syscall_linux.go
-// and syscall_unix.go). The calls that can wait go through io_uring where
+// File systems, descriptors, processes and resources (Go's syscall_linux.go,
+// syscall_darwin.go and syscall_unix.go). The calls that can wait go through io_uring where
 // it has the operation (Stat, Fstat, Read, Write, Pread, Pwrite, Openat,
 // Fsync, Ftruncate), which parks only the calling fiber. Of the others,
 // those that wait (Flock, Wait4, ...) hand their thread's processor to
 // another at once; file system calls (Statfs, Fchmod, ...) keep it unless
 // they last (runtime::inSyscall). Dup2, Pipe2, ... are plain system calls.
+// macOS has no io_uring: there every call that can wait does as the others
+// do. Calls that only Linux has (Openat, Pipe2, Unshare, Syscall, ...)
+// aren't declared there, as in Go.
 //
 // Unlike Go's, these retry a call that EINTR interrupted: go++'s
 // preemption signal (SIGURG) would otherwise make EINTR common.
@@ -1084,9 +1115,62 @@ constexpr Timeval NsecToTimeval(int64 nsec) noexcept {
         usec += 1000000;
         --sec;
     }
-    return Timeval{sec, usec};
+    return Timeval{sec, static_cast<decltype(Timeval::Usec)>(usec)};
 }
 
+#if defined(__APPLE__)
+// syscall.Stat_t: struct stat. os::FileInfo's Sys() points to one, as in
+// Go:
+//
+//     auto* st = static_cast<const syscall::Stat_t*>(fi->Sys());
+//     st->Ino, st->Ctimespec.Nano(), st->Nlink, ...
+struct Stat_t {
+    int32 Dev = 0;
+    uint16 Mode = 0;
+    uint16 Nlink = 0;
+    uint64 Ino = 0;
+    uint32 Uid = 0;
+    uint32 Gid = 0;
+    int32 Rdev = 0;
+    byte Pad_cgo_0[4]{};
+    Timespec Atimespec;
+    Timespec Mtimespec;
+    Timespec Ctimespec;
+    Timespec Birthtimespec;
+    int64 Size = 0;
+    int64 Blocks = 0;
+    int32 Blksize = 0;
+    uint32 Flags = 0;
+    uint32 Gen = 0;
+    int32 Lspare = 0;
+    int64 Qspare[2]{};
+};
+
+// syscall.Fsid
+struct Fsid {
+    int32 Val[2]{};
+};
+
+// syscall.Statfs_t: struct statfs. The names are NUL-terminated.
+struct Statfs_t {
+    uint32 Bsize = 0;
+    int32 Iosize = 0;
+    uint64 Blocks = 0;
+    uint64 Bfree = 0;
+    uint64 Bavail = 0;
+    uint64 Files = 0;
+    uint64 Ffree = 0;
+    syscall::Fsid Fsid;
+    uint32 Owner = 0;
+    uint32 Type = 0;
+    uint32 Flags = 0;
+    uint32 Fssubtype = 0;
+    int8 Fstypename[16]{};
+    int8 Mntonname[1024]{};
+    int8 Mntfromname[1024]{};
+    uint32 Reserved[8]{};
+};
+#else
 // syscall.Stat_t: struct stat, in linux/amd64's layout on every
 // architecture (go++ fills it in, from statx(2), rather than handing it to
 // the kernel). os::FileInfo's Sys() points to one, as in Go:
@@ -1132,6 +1216,7 @@ struct Statfs_t {
     int64 Flags = 0;
     int64 Spare[4]{};
 };
+#endif
 
 // syscall.Rlimit
 struct Rlimit {
@@ -1140,6 +1225,139 @@ struct Rlimit {
     friend constexpr bool operator==(const Rlimit&, const Rlimit&) = default;
 };
 
+#if defined(__APPLE__)
+// The flags of Open (macOS' values), with an underscore: <fcntl.h>
+// defines Go's names as macros.
+inline constexpr int O_RDONLY_ = 0x0;
+inline constexpr int O_WRONLY_ = 0x1;
+inline constexpr int O_RDWR_ = 0x2;
+inline constexpr int O_ACCMODE_ = 0x3;
+inline constexpr int O_CREAT_ = 0x200;
+inline constexpr int O_EXCL_ = 0x800;
+inline constexpr int O_NOCTTY_ = 0x20000;
+inline constexpr int O_EVTONLY_ = 0x8000;
+inline constexpr int O_SYMLINK_ = 0x200000;
+inline constexpr int O_SHLOCK_ = 0x10;
+inline constexpr int O_EXLOCK_ = 0x20;
+inline constexpr int O_TRUNC_ = 0x400;
+inline constexpr int O_APPEND_ = 0x8;
+inline constexpr int O_NONBLOCK_ = 0x4;
+inline constexpr int O_NDELAY_ = 0x4;
+inline constexpr int O_DSYNC_ = 0x400000;
+inline constexpr int O_ASYNC_ = 0x40;
+inline constexpr int O_DIRECTORY_ = 0x100000;
+inline constexpr int O_NOFOLLOW_ = 0x100;
+inline constexpr int O_CLOEXEC_ = 0x1000000;
+inline constexpr int O_SYNC_ = 0x80;
+inline constexpr int O_FSYNC_ = 0x80;
+
+// The file types and permission bits of Stat_t's Mode.
+inline constexpr uint32 S_IFMT_ = 0xf000;
+inline constexpr uint32 S_IFSOCK_ = 0xc000;
+inline constexpr uint32 S_IFLNK_ = 0xa000;
+inline constexpr uint32 S_IFREG_ = 0x8000;
+inline constexpr uint32 S_IFBLK_ = 0x6000;
+inline constexpr uint32 S_IFDIR_ = 0x4000;
+inline constexpr uint32 S_IFCHR_ = 0x2000;
+inline constexpr uint32 S_IFIFO_ = 0x1000;
+inline constexpr uint32 S_ISUID_ = 0x800;
+inline constexpr uint32 S_ISGID_ = 0x400;
+inline constexpr uint32 S_ISVTX_ = 0x200;
+inline constexpr uint32 S_IRWXU_ = 0x1c0;
+inline constexpr uint32 S_IRUSR_ = 0x100;
+inline constexpr uint32 S_IWUSR_ = 0x80;
+inline constexpr uint32 S_IXUSR_ = 0x40;
+inline constexpr uint32 S_IRWXG_ = 0x38;
+inline constexpr uint32 S_IRGRP_ = 0x20;
+inline constexpr uint32 S_IWGRP_ = 0x10;
+inline constexpr uint32 S_IXGRP_ = 0x8;
+inline constexpr uint32 S_IRWXO_ = 0x7;
+inline constexpr uint32 S_IROTH_ = 0x4;
+inline constexpr uint32 S_IWOTH_ = 0x2;
+inline constexpr uint32 S_IXOTH_ = 0x1;
+
+// Flock's operations.
+inline constexpr int LOCK_SH_ = 0x1;
+inline constexpr int LOCK_EX_ = 0x2;
+inline constexpr int LOCK_NB_ = 0x4;
+inline constexpr int LOCK_UN_ = 0x8;
+
+// Access's mode F_OK_ (Go's syscall has no R_OK, W_OK or X_OK; unix has
+// them, or use 4, 2 and 1).
+inline constexpr uint32 F_OK_ = 0x0;
+
+// The commands and flags of fcntl(2).
+inline constexpr int F_DUPFD_ = 0x0;
+inline constexpr int F_GETFD_ = 0x1;
+inline constexpr int F_SETFD_ = 0x2;
+inline constexpr int F_GETFL_ = 0x3;
+inline constexpr int F_SETFL_ = 0x4;
+inline constexpr int F_DUPFD_CLOEXEC_ = 0x43;
+inline constexpr int F_NOCACHE_ = 0x30;
+inline constexpr int F_FULLFSYNC_ = 0x33;
+inline constexpr int FD_CLOEXEC_ = 0x1;
+
+// Wait4's options.
+inline constexpr int WNOHANG_ = 0x1;
+inline constexpr int WUNTRACED_ = 0x2;
+inline constexpr int WSTOPPED_ = 0x8;
+inline constexpr int WEXITED_ = 0x4;
+inline constexpr int WCONTINUED_ = 0x10;
+inline constexpr int WNOWAIT_ = 0x20;
+
+// Getrusage's who.
+inline constexpr int RUSAGE_SELF_ = 0x0;
+inline constexpr int RUSAGE_CHILDREN_ = -0x1;
+
+// Getrlimit's and Setrlimit's resources.
+inline constexpr int RLIMIT_CPU_ = 0x0;
+inline constexpr int RLIMIT_FSIZE_ = 0x1;
+inline constexpr int RLIMIT_DATA_ = 0x2;
+inline constexpr int RLIMIT_STACK_ = 0x3;
+inline constexpr int RLIMIT_CORE_ = 0x4;
+inline constexpr int RLIMIT_NOFILE_ = 0x8;
+inline constexpr int RLIMIT_AS_ = 0x5;
+inline constexpr uint64 RLIM_INFINITY_ = 0x7fffffffffffffff;
+
+// Socket's domains and types.
+inline constexpr int AF_UNSPEC_ = 0x0;
+inline constexpr int AF_UNIX_ = 0x1;
+inline constexpr int AF_INET_ = 0x2;
+inline constexpr int AF_INET6_ = 0x1e;
+inline constexpr int AF_ROUTE_ = 0x11;
+inline constexpr int AF_LINK_ = 0x12;
+inline constexpr int AF_SYSTEM_ = 0x20;
+inline constexpr int SOCK_STREAM_ = 0x1;
+inline constexpr int SOCK_DGRAM_ = 0x2;
+inline constexpr int SOCK_RAW_ = 0x3;
+inline constexpr int SOCK_SEQPACKET_ = 0x5;
+
+// ioctl(2) requests of terminals and network interfaces, and the flags of
+// interfaces.
+inline constexpr uintptr TIOCGETA_ = 0x40487413;
+inline constexpr uintptr TIOCSETA_ = 0x80487414;
+inline constexpr uintptr TIOCSCTTY_ = 0x20007461;
+inline constexpr uintptr TIOCGPGRP_ = 0x40047477;
+inline constexpr uintptr TIOCSPGRP_ = 0x80047476;
+inline constexpr uintptr TIOCOUTQ_ = 0x40047473;
+inline constexpr uintptr TIOCGWINSZ_ = 0x40087468;
+inline constexpr uintptr TIOCSWINSZ_ = 0x80087467;
+inline constexpr uintptr TIOCNOTTY_ = 0x20007471;
+inline constexpr uintptr SIOCGIFFLAGS_ = 0xc0206911;
+inline constexpr uintptr SIOCSIFFLAGS_ = 0x80206910;
+inline constexpr int IFNAMSIZ_ = 0x10;
+inline constexpr int IFF_UP_ = 0x1;
+inline constexpr int IFF_BROADCAST_ = 0x2;
+inline constexpr int IFF_DEBUG_ = 0x4;
+inline constexpr int IFF_LOOPBACK_ = 0x8;
+inline constexpr int IFF_POINTOPOINT_ = 0x10;
+inline constexpr int IFF_NOTRAILERS_ = 0x20;
+inline constexpr int IFF_RUNNING_ = 0x40;
+inline constexpr int IFF_NOARP_ = 0x80;
+inline constexpr int IFF_PROMISC_ = 0x100;
+inline constexpr int IFF_ALLMULTI_ = 0x200;
+inline constexpr int IFF_MULTICAST_ = 0x8000;
+#else
 // The flags of Open and Openat (Linux's values), with an underscore: <fcntl.h>
 // defines Go's names as macros.
 inline constexpr int O_RDONLY_ = 0x0;
@@ -1277,6 +1495,7 @@ inline constexpr int IFF_NOARP_ = 0x80;
 inline constexpr int IFF_PROMISC_ = 0x100;
 inline constexpr int IFF_ALLMULTI_ = 0x200;
 inline constexpr int IFF_MULTICAST_ = 0x1000;
+#endif
 
 // syscall.Stat, Lstat and Fstat: the Stat_t of a file, following symbolic
 // links or not, and of an open descriptor.
@@ -1299,7 +1518,9 @@ gopp::error Mknod(std::string_view path, uint32 mode, int dev);
 // syscall.Open and Openat: the descriptor of a file, opened with flags
 // (O_RDONLY_ and friends; Go adds O_LARGEFILE) and, when created, mode.
 std::pair<int, gopp::error> Open(std::string_view path, int mode, uint32 perm);
+#if defined(__linux__)
 std::pair<int, gopp::error> Openat(int dirfd, std::string_view path, int flags, uint32 mode);
+#endif
 // syscall.Close
 gopp::error Close(int fd);
 // syscall.Read, Write, Pread and Pwrite: one read(2), write(2), pread(2)
@@ -1316,20 +1537,27 @@ std::pair<int64, gopp::error> Seek(int fd, int64 offset, int whence);
 // O_CLOEXEC_ (Dup3 fails with EINVAL if oldfd == newfd).
 std::pair<int, gopp::error> Dup(int oldfd);
 gopp::error Dup2(int oldfd, int newfd);
+#if defined(__linux__)
 gopp::error Dup3(int oldfd, int newfd, int flags);
+#endif
 
 // syscall.Pipe and Pipe2: p, which must hold two descriptors (EINVAL
 // otherwise), gets the read and the write end of a new pipe. Pipe2's
 // flags may be O_CLOEXEC_ and O_NONBLOCK_.
 gopp::error Pipe(std::span<int> p);
+#if defined(__linux__)
 gopp::error Pipe2(std::span<int> p, int flags);
+#endif
 
 // syscall.SetNonblock: puts fd in non-blocking mode, or takes it out.
 gopp::error SetNonblock(int fd, bool nonblocking);
 
-// syscall.Fsync, Fdatasync, Ftruncate and Truncate.
+// syscall.Fsync, Fdatasync, Ftruncate and Truncate. macOS' fsync(2) leaves
+// the data in the disk's cache; os::File's Sync doesn't.
 gopp::error Fsync(int fd);
+#if defined(__linux__)
 gopp::error Fdatasync(int fd);
+#endif
 gopp::error Ftruncate(int fd, int64 length);
 gopp::error Truncate(std::string_view path, int64 length);
 
@@ -1342,14 +1570,18 @@ gopp::error UtimesNano(std::string_view path, std::span<const Timespec> ts);
 // Fchown.
 gopp::error Chmod(std::string_view path, uint32 mode);
 gopp::error Fchmod(int fd, uint32 mode);
+#if defined(__linux__)
 gopp::error Fchmodat(int dirfd, std::string_view path, uint32 mode, int flags);
+#endif
 gopp::error Fchown(int fd, int uid, int gid);
 
 // syscall.Access and Faccessat: whether the file may be accessed with mode
 // (4, 2, 1 or F_OK_). Faccessat's flags (AT_EACCESS, AT_SYMLINK_NOFOLLOW)
 // use faccessat2(2), or, without it, are emulated as the C library does.
 gopp::error Access(std::string_view path, uint32 mode);
+#if defined(__linux__)
 gopp::error Faccessat(int dirfd, std::string_view path, uint32 mode, int flags);
+#endif
 
 // syscall.Chdir and Fchdir: the working directory of this process.
 gopp::error Chdir(std::string_view path);
@@ -1386,6 +1618,7 @@ std::pair<int, gopp::error> Setsid();
 gopp::error Setpgid(int pid, int pgid);
 std::pair<int, gopp::error> Getpgid(int pid);
 
+#if defined(__linux__)
 // syscall.Unshare: moves this process (the calling thread, for some
 // flags) into new namespaces (CLONE_NEWNS_, CLONE_NEWUSER_, ...).
 // SysProcAttr's Unshareflags does this in a child before it execs.
@@ -1393,6 +1626,7 @@ gopp::error Unshare(int flags);
 // syscall.PivotRoot: makes newroot the root file system of this mount
 // namespace and moves the old one to putold (pivot_root(2)).
 gopp::error PivotRoot(std::string_view newroot, std::string_view putold);
+#endif
 
 // syscall.Socket: a socket's descriptor (AF_INET_, SOCK_DGRAM_ |
 // SOCK_CLOEXEC_, ...). net's Dial and Listen are what programs use; this
@@ -1414,6 +1648,7 @@ gopp::error Sendto(int fd, std::span<const byte> p, int flags, const Sockaddr& t
 // environment envv (execve(2)). Returns only on failure.
 gopp::error Exec(std::string_view argv0, std::span<const string> argv, std::span<const string> envv);
 
+#if defined(__linux__)
 // syscall.Syscall, Syscall6, RawSyscall and RawSyscall6: a system call by
 // number (SYS_ constants of <sys/syscall.h>, or unix::SYS_...). Syscall
 // may wait (its thread loses its processor if the call lasts); RawSyscall
@@ -1425,6 +1660,7 @@ std::tuple<uintptr, uintptr, gopp::error> Syscall6(uintptr trap, uintptr a1, uin
 std::tuple<uintptr, uintptr, gopp::error> RawSyscall(uintptr trap, uintptr a1, uintptr a2, uintptr a3) noexcept;
 std::tuple<uintptr, uintptr, gopp::error> RawSyscall6(uintptr trap, uintptr a1, uintptr a2, uintptr a3, uintptr a4,
                                                       uintptr a5, uintptr a6) noexcept;
+#endif  // __linux__
 
 #endif  // _WIN32
 

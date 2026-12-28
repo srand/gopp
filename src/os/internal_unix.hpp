@@ -1,16 +1,16 @@
-// The insides of os::File on Linux; internal.hpp includes it.
+// The insides of os::File on Linux and macOS; internal.hpp includes it.
 #pragma once
 
 #include "../internal/poll/fd.hpp"
-#include "../runtime/uring.hpp"
+#include "../runtime/fileio.hpp"
 
 #include <gopp/os.hpp>
 #include <gopp/runtime.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/syscall.hpp>
 
+#include <dirent.h>
 #include <fcntl.h>
-#include "../runtime/liburing.hpp"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -29,9 +29,20 @@ namespace detail {
 
 // The state of reading a directory (Go's dirInfo).
 struct dirInfo {
+#if defined(__linux__)
     std::vector<byte> buf;  // buffer for getdents64
     std::size_t nbuf = 0;   // bytes in buf
     std::size_t bufp = 0;   // the next record
+#else
+    dirInfo() = default;
+    ~dirInfo() {
+        if (dir) ::closedir(dir);
+    }
+    dirInfo(const dirInfo&) = delete;
+    dirInfo& operator=(const dirInfo&) = delete;
+
+    DIR* dir = nullptr;  // opened on first use
+#endif
 };
 
 // How a File came to be (Go's newFileKind).
@@ -102,40 +113,21 @@ inline bool cpath(std::string_view s, std::string& out) {
 // (runtime::inSyscall), retrying it after EINTR; returns 0 or the errno.
 template <typename F>
 int sys(F&& f) {
-    for (;;) {
-        int r, e;
-        {
-            runtime::inSyscall b;
-            r = static_cast<int>(f());
-            e = errno;
-        }
-        if (r >= 0) return 0;
-        if (e != EINTR) return e;
-    }
-}
-
-// Runs a file system call through io_uring if it supports opcode, or as
-// a blocking call (see sys); returns 0 or the errno.
-template <typename Prep, typename Call>
-int sysIo(int opcode, Prep&& prep, Call&& call) {
-    long r = runtime::uringOrBlocking(opcode, prep, call);
+    long r = runtime::fileSys(f);
     return r < 0 ? static_cast<int>(-r) : 0;
 }
 
-// openat(2) through sys_io: the descriptor, or -1 and the errno in *err.
+// openat(2) (runtime::fileOpenat): the descriptor, or -1 and the errno in
+// *err.
 inline int openAt(int dirfd, const char* path, int flags, mode_t mode, int* err) {
-    long r = runtime::uringOrBlocking(
-        IORING_OP_OPENAT, [&](io_uring_sqe* sqe) { io_uring_prep_openat(sqe, dirfd, path, flags, mode); },
-        [&] { return ::openat(dirfd, path, flags, mode); });
+    long r = runtime::fileOpenat(dirfd, path, flags, mode);
     *err = r < 0 ? static_cast<int>(-r) : 0;
     return r < 0 ? -1 : static_cast<int>(r);
 }
 
-// unlinkat(2) through sys_io; returns 0 or the errno.
+// unlinkat(2) (runtime::fileUnlinkat); returns 0 or the errno.
 inline int unlinkAt(int dirfd, const char* path, int flags) {
-    return sysIo(
-        IORING_OP_UNLINKAT, [&](io_uring_sqe* sqe) { io_uring_prep_unlinkat(sqe, dirfd, path, flags); },
-        [&] { return ::unlinkat(dirfd, path, flags); });
+    return static_cast<int>(-runtime::fileUnlinkat(dirfd, path, flags));
 }
 
 // Go's splitPath: the parent directory and the base name of path.

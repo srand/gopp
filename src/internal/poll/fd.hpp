@@ -19,6 +19,7 @@
 #include <gopp/syscall.hpp>
 #include <gopp/time.hpp>
 
+#include <dirent.h>
 #include <sys/stat.h>
 
 #include <atomic>
@@ -61,8 +62,15 @@ public:
     std::pair<isize, error> Write(std::span<const byte> p);
     std::pair<isize, error> Pwrite(std::span<const byte> p, int64 off);
     std::pair<int64, error> Seek(int64 offset, int whence);
+#if defined(__linux__)
     // getdents64(2): 0 at the end of the directory.
     std::pair<isize, error> ReadDirent(std::span<byte> buf);
+#else
+    // Go's OpenDir: a DIR of the directory, for readdir(3) (macOS has no
+    // public system call that reads one); or the call that failed, and its
+    // error.
+    std::tuple<DIR*, const char*, error> OpenDir();
+#endif
 
     // fstat(2) and fstatat(2), through io_uring's statx if they can.
     error Fstat(syscall::Stat_t* st);
@@ -85,10 +93,12 @@ public:
     // Go's RawControl: calls f(fd) with the descriptor kept open.
     error RawControl(const std::function<void(int)>& f);
 
+#if defined(__linux__)
     // Go's CopyFileRange: up to remain bytes from src with
     // copy_file_range(2). handled is false if it can't be used for these
     // files, with nothing copied.
     std::tuple<int64, bool, error> CopyFileRange(FD& src, int64 remain);
+#endif
 
     int Sysfd() const noexcept { return sysfd_; }
     bool pollable() const noexcept { return pd_ && !blocking_.load(std::memory_order_relaxed); }
@@ -113,9 +123,10 @@ private:
     // Runs a call that takes the descriptor, retrying after EINTR.
     template <typename F>
     error fcall(F&& f);
-    // Likewise, through io_uring if it supports opcode.
-    template <typename Prep, typename Call>
-    error ucall(int opcode, Prep&& prep, Call&& call);
+    // Likewise, a call that retries by itself and returns -errno
+    // (runtime/fileio.hpp).
+    template <typename F>
+    error ucall(F&& f);
 
     int sysfd_;
     runtime::pollDesc* pd_ = nullptr;

@@ -132,7 +132,7 @@ TEST(GoOsDirFS, DirFSPathsValid) {
 }
 #endif
 
-#if !defined(_WIN32)  // /proc is Linux's
+#if defined(__linux__)  // /proc is Linux's
 TEST(GoOsDirFS, DirFSReadFileProc) {
     auto fsys = os::DirFS("/");
     std::string name = "proc/sys/fs/pipe-max-size";

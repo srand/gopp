@@ -1,4 +1,5 @@
-// Stat, Lstat and SameFile, after Go's os/stat_unix.go and stat_linux.go.
+// Stat, Lstat and SameFile, after Go's os/stat_unix.go,
+// stat_linux.go and stat_darwin.go.
 #include "internal.hpp"
 #include "../syscall/internal.hpp"
 
@@ -16,10 +17,18 @@ void fillFileStat(fileStat& fs, std::string_view name) {
     if (name.empty()) name = ".";
     fs.name = string(name);
     fs.size = fs.sys.Size;
-    fs.modTime = time::Time::Unix(fs.sys.Mtim.Sec, fs.sys.Mtim.Nsec);
+#if defined(__APPLE__)
+    const syscall::Timespec& mtim = fs.sys.Mtimespec;
+#else
+    const syscall::Timespec& mtim = fs.sys.Mtim;
+#endif
+    fs.modTime = time::Time::Unix(mtim.Sec, mtim.Nsec);
     FileMode m = fs.sys.Mode & 0777;
     switch (fs.sys.Mode & S_IFMT) {
     case S_IFBLK: m |= ModeDevice; break;
+#if defined(__APPLE__)
+    case S_IFWHT: m |= ModeDevice; break;
+#endif
     case S_IFCHR: m |= ModeDevice | ModeCharDevice; break;
     case S_IFDIR: m |= ModeDir; break;
     case S_IFIFO: m |= ModeNamedPipe; break;

@@ -1,4 +1,4 @@
-// os.Root on Linux, ported from Go 1.27.3's os/root_unix.go: the Root's
+// os.Root on Linux and macOS, ported from Go 1.27.3's os/root_unix.go: the Root's
 // descriptor and the *at system calls. The portable parts are root.cpp's
 // and root_openat.hpp's.
 #include "root_openat.hpp"
@@ -38,7 +38,7 @@ std::pair<ptr<FileInfo>, error> lstatatWithName(int parent, std::string_view ori
 // Go's newRoot: a Root of fd, which it closes if fd isn't a directory.
 std::pair<ptr<Root>, error> newRoot(int fd, string name) {
     fileStat fs;
-    int e = syscall::detail::statat(fd, "", &fs.sys, AT_EMPTY_PATH);
+    int e = syscall::detail::statfd(fd, &fs.sys);
     fillFileStat(fs, name.view());
     if (e == 0 && !fs.IsDir()) {
         ::close(fd);

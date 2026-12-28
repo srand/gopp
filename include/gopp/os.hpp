@@ -116,7 +116,7 @@ bool IsTimeout(const gopp::error& err) noexcept;
 
 // The flags of OpenFile: one of O_RDONLY_, O_WRONLY_ and O_RDWR_, or'ed
 // with any of the others. Go's names with a trailing _, because <fcntl.h>
-// defines Go's names as macros. Linux's values; on Windows, Go's invented
+// defines Go's names as macros. The system's values; on Windows, Go's invented
 // ones, which syscall::Open maps to CreateFileW's arguments (there the
 // flag may also carry syscall::FILE_FLAG_OVERLAPPED_, for a File that uses
 // the completion port, as in Go).
@@ -140,11 +140,11 @@ inline constexpr std::string_view DevNull = "NUL";
 inline constexpr int O_RDONLY_ = 00;         // open the file read-only
 inline constexpr int O_WRONLY_ = 01;         // open the file write-only
 inline constexpr int O_RDWR_ = 02;           // open the file read-write
-inline constexpr int O_CREATE_ = 0100;       // create a new file if none exists
-inline constexpr int O_EXCL_ = 0200;         // with O_CREATE_, the file must not exist
-inline constexpr int O_TRUNC_ = 01000;       // truncate a regular writable file when opened
-inline constexpr int O_APPEND_ = 02000;      // append data to the file when writing
-inline constexpr int O_SYNC_ = 04010000;     // open for synchronous I/O
+inline constexpr int O_CREATE_ = syscall::O_CREAT_;   // create a new file if none exists
+inline constexpr int O_EXCL_ = syscall::O_EXCL_;      // with O_CREATE_, the file must not exist
+inline constexpr int O_TRUNC_ = syscall::O_TRUNC_;    // truncate a regular writable file when opened
+inline constexpr int O_APPEND_ = syscall::O_APPEND_;  // append data to the file when writing
+inline constexpr int O_SYNC_ = syscall::O_SYNC_;      // open for synchronous I/O
 
 inline constexpr char PathSeparator = '/';
 inline constexpr char PathListSeparator = ':';
@@ -456,14 +456,17 @@ string ExpandEnv(std::string_view s);
 
 // os.UserHomeDir: $HOME.
 std::pair<string, error> UserHomeDir();
-// os.UserCacheDir: $XDG_CACHE_HOME, or $HOME/.cache.
+// os.UserCacheDir: $XDG_CACHE_HOME, or $HOME/.cache; on macOS
+// $HOME/Library/Caches.
 std::pair<string, error> UserCacheDir();
-// os.UserConfigDir: $XDG_CONFIG_HOME, or $HOME/.config.
+// os.UserConfigDir: $XDG_CONFIG_HOME, or $HOME/.config; on macOS
+// $HOME/Library/Application Support.
 std::pair<string, error> UserConfigDir();
 
 // os.Hostname
 std::pair<string, error> Hostname();
-// os.Executable: the path of the running program (/proc/self/exe).
+// os.Executable: the path of the running program (/proc/self/exe; on macOS
+// the path it was started with).
 std::pair<string, error> Executable();
 
 // The ids of the process and its user.

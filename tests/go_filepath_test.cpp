@@ -479,6 +479,9 @@ TEST(GoFilepath, WalkSymlinkRoot) {
             return error();
         });
         ASSERT_FALSE(err) << tt.desc << ": " << err;
+#if defined(__APPLE__)
+        if (tt.desc == "double link with slash") continue;  // a known bug of macOS: https://go.dev/issue/59586
+#endif
         EXPECT_EQ(walked, tt.want) << tt.desc << ": Walk(" << tt.root << ")";
     }
 }
