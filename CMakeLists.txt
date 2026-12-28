@@ -208,12 +208,10 @@ if(WIN32)
     src/text/template/parse/*.cpp src/time/*.cpp src/unicode/*.cpp)
   list(APPEND gopp_sources ${gopp_ported} ${gopp_portable})
 elseif(APPLE)
-  # macOS (docs/macos-port.md), milestones 1 to 4: every package but
-  # archive/* and database/sql, with the runtime's macOS backends
+  # macOS (docs/macos-port.md): every package, with the macOS backends
   # (*_darwin.cpp, netpoll_kqueue.cpp) for Linux's (epoll, io_uring,
   # futexes).
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
-  list(FILTER gopp_sources EXCLUDE REGEX "/src/(archive|database)/")
   list(FILTER gopp_sources EXCLUDE REGEX "/runtime/(netpoll|uring)\\.cpp$|_(linux|windows)\\.cpp$")
 else()
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
@@ -284,7 +282,6 @@ function(gopp_package name)
   set(gopp_packages ${gopp_packages} gopp_${name} PARENT_SCOPE)
 endfunction()
 
-if(NOT APPLE)  # none is ported to macOS yet
 gopp_package(protobuf DIR x/protobuf)
 gopp_package(grpc     DIR x/grpc DEPENDS gopp_protobuf)
 gopp_package(pflag    DIR x/pflag)
@@ -301,7 +298,8 @@ gopp_package(bzip2    DIR compress/bzip2 DEPENDS gopp_sys_bzip2)
 gopp_package(sqlite3  DIR drivers/sqlite3 DEPENDS gopp_sys_sqlite3)
 if(WIN32)
   # x/sys's windows package, x/term on the console's modes and x/fsnotify
-  # on ReadDirectoryChangesW; x/pty and the PostgreSQL driver are Linux's.
+  # on ReadDirectoryChangesW; x/pty and the PostgreSQL driver are for
+  # Linux and macOS.
   gopp_package(sys      DIR x/sys SOURCES src/*_windows.cpp)
   gopp_package(term     DIR x/term SOURCES src/term_windows.cpp)
   gopp_package(fsnotify DIR x/fsnotify SOURCES src/fsnotify.cpp src/*_windows.cpp DEPENDS gopp_sys)
@@ -312,14 +310,12 @@ else()
   gopp_package(fsnotify DIR x/fsnotify DEPENDS gopp_sys)
   gopp_package(postgres DIR drivers/postgres DEPENDS gopp_sys_libpq)
 endif()
-endif()  # NOT APPLE
 
 # ---------------------------------------------------------------------------
 # protoc-gen-gopp, the protoc plugin that generates go++ messages and gRPC
 # services from .proto files:
 #   protoc --plugin=protoc-gen-gopp=$<TARGET_FILE:gopp::protoc-gen-gopp> --gopp_out=grpc:<dir> ...
 
-if(NOT APPLE)
 file(GLOB protoc_gen_gopp_sources CONFIGURE_DEPENDS x/protobuf/cmd/protoc-gen-gopp/*.cpp)
 add_executable(protoc-gen-gopp ${protoc_gen_gopp_sources})
 add_executable(gopp::protoc-gen-gopp ALIAS protoc-gen-gopp)
@@ -328,7 +324,6 @@ target_link_libraries(protoc-gen-gopp PRIVATE gopp gopp_protobuf)
 if(GOPP_INSTALL)
   install(TARGETS protoc-gen-gopp RUNTIME DESTINATION bin)
 endif()
-endif()  # NOT APPLE
 
 # ---------------------------------------------------------------------------
 # The unit tests: gopp_tests, which links every library above. Tests ported
@@ -397,13 +392,11 @@ if(GOPP_BUILD_TESTS)
       tests/go_x_vfs_layers_test.cpp tests/go_x_yaml_*_test.cpp
       tests/go_x_fsnotify_test.cpp tests/go_sqlite3_test.cpp)
   elseif(APPLE)
-    # The tests that run on macOS so far: not those of what isn't ported and
-    # of what only Linux or Windows has.
-    file(GLOB gopp_test_sources CONFIGURE_DEPENDS tests/*.cpp)
+    # Every test but those of what only Linux or Windows has.
+    file(GLOB gopp_test_sources CONFIGURE_DEPENDS
+      tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)
     list(FILTER gopp_test_sources EXCLUDE REGEX
-      "/(go_x|go_archive|go_compress_bzip2|go_database|go_sqlite3|go_libpq)_[a-z0-9_]*\\.cpp$")
-    list(FILTER gopp_test_sources EXCLUDE REGEX
-      "/runtime_test\\.cpp$|_(linux|windows|windows_registry)_test\\.cpp$|/syscall_sandbox_linux_test\\.cpp$")
+      "/(runtime|go_x_sys_unix)_test\\.cpp$|_(linux|windows|windows_registry)_test\\.cpp$|/syscall_sandbox_linux_test\\.cpp$")
   else()
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
       tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)

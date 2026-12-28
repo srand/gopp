@@ -8,14 +8,21 @@
 #include <gopp/fmt.hpp>
 #include <gopp/os.hpp>
 #include <gopp/path.hpp>
+#include <gopp/runtime.hpp>
 #include <gopp/strings.hpp>
 #include <gopp/sync.hpp>
 #include <gopp/unicode/utf8.hpp>
 
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <grp.h>
+#include <pwd.h>
+#endif
 
+#include <cerrno>
 #include <limits>
 #include <unordered_map>
+#include <vector>
 
 namespace gopp::tar {
 
@@ -700,6 +707,45 @@ public:
 };
 
 #if !defined(_WIN32)
+#if defined(__APPLE__)
+// The user or group name of id, from the system (getpwuid and getgrgid):
+// macOS has its users in a directory service, not in /etc/passwd. The names
+// found are kept.
+string lookupName(bool group, isize id) {
+    struct cache {
+        sync::Mutex mu;
+        std::unordered_map<isize, string> names;
+    };
+    static cache users, groups;  // only allocates: the lookup is below
+    auto& c = group ? groups : users;
+    {
+        std::lock_guard lock(c.mu);
+        if (auto it = c.names.find(id); it != c.names.end()) return it->second;
+    }
+    string name;
+    for (std::vector<char> buf(1024); buf.size() <= std::size_t(1) << 20; buf.resize(buf.size() * 2)) {
+        int e;
+        {
+            runtime::blockingCall b;
+            if (group) {
+                struct group g, *res = nullptr;
+                e = ::getgrgid_r(gid_t(id), &g, buf.data(), buf.size(), &res);
+                if (!e && res) name = string(std::string_view(res->gr_name));
+            } else {
+                struct passwd p, *res = nullptr;
+                e = ::getpwuid_r(uid_t(id), &p, buf.data(), buf.size(), &res);
+                if (!e && res) name = string(std::string_view(res->pw_name));
+            }
+        }
+        if (e != ERANGE) break;
+    }
+    if (!name.empty()) {
+        std::lock_guard lock(c.mu);
+        c.names[id] = name;
+    }
+    return name;
+}
+#else
 // The user or group name of id, from /etc/passwd or /etc/group (whose
 // third field is the id), as Go's pure-Go os/user looks them up; the
 // names found are kept.
@@ -727,6 +773,7 @@ string lookupName(const char* file, isize id) {
     }
     return {};
 }
+#endif
 
 // statUnix fills h from the struct stat of an os FileInfo (stat_unix.go).
 void statUnix(const fs::FileInfo& fi, Header& h, bool doNameLookups) {
@@ -735,20 +782,35 @@ void statUnix(const fs::FileInfo& fi, Header& h, bool doNameLookups) {
     const syscall::Stat_t& sys = osfi->sys;
     h.Uid = isize(sys.Uid);
     h.Gid = isize(sys.Gid);
+#if defined(__APPLE__)
+    if (doNameLookups) {
+        h.Uname = lookupName(false, h.Uid);
+        h.Gname = lookupName(true, h.Gid);
+    }
+    h.AccessTime = time::Unix(sys.Atimespec.Sec, sys.Atimespec.Nsec);
+    h.ChangeTime = time::Unix(sys.Ctimespec.Sec, sys.Ctimespec.Nsec);
+#else
     if (doNameLookups) {
         h.Uname = lookupName("/etc/passwd", h.Uid);
         h.Gname = lookupName("/etc/group", h.Gid);
     }
     h.AccessTime = time::Unix(sys.Atim.Sec, sys.Atim.Nsec);
     h.ChangeTime = time::Unix(sys.Ctim.Sec, sys.Ctim.Nsec);
+#endif
 
     // Best effort at populating Devmajor and Devminor.
     if (h.Typeflag == TypeChar || h.Typeflag == TypeBlock) {
+#if defined(__APPLE__)
+        uint32 dev = uint32(sys.Rdev);
+        uint32 major = (dev >> 24) & 0xff;
+        uint32 minor = dev & 0xffffff;
+#else
         uint64 dev = sys.Rdev;
         uint32 major = uint32((dev & 0x00000000000fff00) >> 8);
         major |= uint32((dev & 0xfffff00000000000) >> 32);
         uint32 minor = uint32((dev & 0x00000000000000ff) >> 0);
         minor |= uint32((dev & 0x00000ffffff00000) >> 12);
+#endif
         h.Devmajor = int64(major);
         h.Devminor = int64(minor);
     }

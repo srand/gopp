@@ -51,10 +51,13 @@ jobs:
         if: matrix.arch == 'arm64'
         run: brew install gcc
 
-      # The image has openssl@3; zlib is the SDK's.
-      - name: Install Homebrew's OpenSSL
+      # zlib, bzip2 and SQLite are the SDK's. libpq is keg-only.
+      - name: Install Homebrew's OpenSSL, codecs and libpq
         run: |
-          brew list --versions openssl@3 || brew install openssl@3
+          for f in openssl@3 zstd lz4 xz libpq pkgconf; do
+            brew list --versions "$f" || brew install "$f"
+          done
+          echo "LIBPQ_PREFIX=$(brew --prefix libpq)" >> "$GITHUB_ENV"
           echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
       - name: Install GCC for Intel
@@ -109,7 +112,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build/cmake -G Ninja \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps"
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/deps;$LIBPQ_PREFIX"
 
       # -k 0: every file's errors, not the first's.
       - name: Build
@@ -124,13 +127,18 @@ jobs:
 
       - name: Test
         timeout-minutes: 30
-        run: python3 tests/run.py build/cmake/gopp_tests
+        # x/fsnotify's kqueue opens every file it watches.
+        run: |
+          ulimit -n 4096
+          python3 tests/run.py build/cmake/gopp_tests
 
       # As ctest does, for what a test leaves behind for the next ones.
       - name: Test in one process
         if: ${{ !cancelled() }}
         timeout-minutes: 30
-        run: python3 tests/run.py --whole -t 420 build/cmake/gopp_tests
+        run: |
+          ulimit -n 4096
+          python3 tests/run.py --whole -t 420 build/cmake/gopp_tests
 
       # What the system wrote of a crash go++ didn't report.
       - name: Crash reports

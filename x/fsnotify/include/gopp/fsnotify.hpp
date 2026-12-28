@@ -1,5 +1,5 @@
 // The fsnotify package of github.com/fsnotify/fsnotify (v1.10.1): file
-// system notifications, for Linux (inotify) and Windows
+// system notifications, for Linux (inotify), macOS (kqueue) and Windows
 // (ReadDirectoryChangesW).
 //
 //     auto [w, err] = fsnotify::NewWatcher();
@@ -25,11 +25,11 @@
 // A Watcher watches a set of paths and sends their changes on its Events
 // channel, and errors on its Errors channel; Close closes both. Watching
 // is not recursive: a directory's entries are watched, not those of its
-// subdirectories. Linux's and Windows' notes are Watcher's below.
+// subdirectories. The systems' notes are Watcher's below.
 //
 // Where go++ differs from fsnotify:
-// - The kqueue (macOS, BSD) and FEN (illumos) backends are not ported:
-//   go++ runs on Linux and Windows.
+// - The FEN backend (illumos) is not ported, and kqueue's is for macOS,
+//   not the BSDs.
 // - Recursive watches ("dir/..."), which fsnotify keeps behind a switch
 //   that only its tests turn on, are not ported: a path ending in "..."
 //   is a path like any other. Neither are the unportable operations
@@ -188,13 +188,18 @@ class backend;
 // (each Watcher is one); past them Add fails with ENOSPC, NewWatcher with
 // EMFILE.
 //
+// macOS: kqueue watches open files, so a watched directory takes a
+// descriptor for itself and one for each of its entries: large ones need a
+// higher limit of open files (ulimit -n, 256 by default). Sockets and named
+// pipes aren't watched. A rename's Create has no old path.
+//
 // Windows: paths may use / as well as \. When a watched directory is
 // removed, its own Remove is sent, but those of its entries may or may
 // not be. Changing a directory's entries updates its last-write time: a
 // Write for the directory may come with its entries' events.
 class Watcher : public object {
 public:
-    // Watcher.Events: the changes. NewWatcher's is unbuffered on Linux,
+    // Watcher.Events: the changes. NewWatcher's is unbuffered, but
     // buffered 50 on Windows.
     chan<Event> Events;
     // Watcher.Errors: the errors.
@@ -241,8 +246,8 @@ private:
     ptr<backend> b_;
 };
 
-// fsnotify.NewWatcher: a new Watcher, its Events channel unbuffered on
-// Linux and buffered 50 on Windows.
+// fsnotify.NewWatcher: a new Watcher, its Events channel unbuffered, but
+// buffered 50 on Windows.
 std::pair<ptr<Watcher>, error> NewWatcher();
 // fsnotify.NewBufferedWatcher: a new Watcher whose Events channel buffers
 // sz events, for bursts of events that the kernel's buffer can't hold

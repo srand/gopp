@@ -1,4 +1,4 @@
-// The term package of golang.org/x/term (v0.41.0), for Linux and Windows:
+// The term package of golang.org/x/term (v0.41.0), for Linux, macOS and Windows:
 // whether a descriptor is a terminal, raw mode, the window size, and
 // reading a password without echo. On Windows, as in x/term, fd is a
 // console handle (int(os::Stdin.Fd()) and the like), and the terminal's
@@ -58,8 +58,8 @@ std::tuple<int, int, error> GetSize(int fd);
 
 // term.ReadPassword: reads a line from the terminal fd with echo turned
 // off, and returns it without the newline. The terminal's state is
-// restored afterwards. Waiting for input parks the fiber (the reads go
-// through io_uring) unless fd is non-blocking. On Windows the reads go
+// restored afterwards. Waiting for input parks the fiber (on Linux the reads go
+// through io_uring; on macOS they block a thread) unless fd is non-blocking. On Windows the reads go
 // through a duplicate of the handle, as an os::File.
 std::pair<slice<byte>, error> ReadPassword(int fd);
 
