@@ -603,15 +603,17 @@ struct lookupGroup;
 }
 
 // net.Resolver: looks up names and numbers. go++ has Go's own resolver
-// only (as GODEBUG=netdns=go): /etc/hosts, then DNS as /etc/resolv.conf
+// (as GODEBUG=netdns=go): /etc/hosts, then DNS as /etc/resolv.conf
 // and /etc/nsswitch.conf configure it, with queries sent from fibers on
-// the poller. A zero Resolver is DefaultResolver's equivalent.
+// the poller. On Windows and macOS the system's resolver finds the
+// addresses of a name, unless PreferGo or GODEBUG=netdns=go is set. A zero Resolver is DefaultResolver's equivalent.
 class Resolver : public virtual object {
 public:
     Resolver();
     ~Resolver() override;
 
-    // Kept for Go compatibility: go++ always uses its own resolver.
+    // Use go++'s own resolver where the system's would be used (Windows and
+    // macOS); on Linux it always is.
     bool PreferGo = false;
     // With StrictErrors, a temporary error (a timeout, a SERVFAIL) fails
     // the whole lookup, instead of returning the results that came.

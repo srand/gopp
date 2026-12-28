@@ -1,6 +1,6 @@
 // The resolver's configuration on Windows, after Go 1.27.3's
 // net/dnsconfig_windows.go (the adapters' DNS servers), hook_windows.go
-// (the hosts file) and conf.go (GODEBUG=netdns), and the system's
+// (the hosts file), and the system's
 // resolver of lookup_windows.go (lookupIP through GetAddrInfoW).
 #if defined(_WIN32)
 
@@ -60,27 +60,6 @@ std::string windowsHostsFilePath() {
     return std::string(d.view()) + "/Drivers/etc/hosts";
 }
 
-bool netdnsGo() {
-    // GODEBUG=netdns=go, or go+N / N+go (conf.go's goDebugNetDNS).
-    auto [v, ok] = syscall::Getenv("GODEBUG");
-    if (!ok) return false;
-    std::string_view s = v.view();
-    while (!s.empty()) {
-        std::size_t comma = s.find(',');
-        std::string_view kv = s.substr(0, comma);
-        s = comma == s.npos ? std::string_view() : s.substr(comma + 1);
-        if (!kv.starts_with("netdns=")) continue;
-        std::string_view mode = kv.substr(7);
-        std::size_t plus = mode.find('+');
-        if (plus != mode.npos) {
-            std::string_view a = mode.substr(0, plus), b = mode.substr(plus + 1);
-            mode = a == "go" || b == "go" ? "go" : a;
-        }
-        return mode == "go";
-    }
-    return false;
-}
-
 namespace {
 
 // lookup_windows.go's error codes.
@@ -98,7 +77,7 @@ error winError(std::string_view call, int e) {
 
 }  // namespace
 
-std::pair<std::vector<IPAddr>, error> windowsLookupIP(const ptr<context::Context>& ctx, std::string_view network,
+std::pair<std::vector<IPAddr>, error> systemLookupIP(const ptr<context::Context>& ctx, std::string_view network,
                                                      std::string_view name) {
     int family = AF_UNSPEC;
     if (!network.empty() && network.back() == '4') family = AF_INET;

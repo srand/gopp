@@ -17,6 +17,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstring>
 #include <ostream>
 #include <string>
@@ -78,7 +79,7 @@ void sendtoUnix(const std::string& name, std::span<const byte> data) {
     sockaddr_un sa{};
     sa.sun_family = AF_UNIX;
     std::memcpy(sa.sun_path, name.data(), std::min(name.size(), sizeof(sa.sun_path)));
-    socklen_t len = static_cast<socklen_t>(sizeof(sa_family_t) + name.size() + 1);
+    socklen_t len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + name.size() + 1);
     if (sa.sun_path[0] == '@' || sa.sun_path[0] == 0) {
         sa.sun_path[0] = 0;
         len--;
@@ -89,6 +90,13 @@ void sendtoUnix(const std::string& name, std::span<const byte> data) {
 }
 
 std::span<const byte> b(std::string_view s) { return as_bytes(s); }
+
+// The name of a socket that wasn't bound: Linux's "autobind feature".
+#if defined(__linux__)
+constexpr std::string_view unnamed = "@";
+#else
+constexpr std::string_view unnamed = "";
+#endif
 
 }  // namespace
 
@@ -249,7 +257,7 @@ TEST(GoNetUnix, UnixConnLocalAndRemoteNames) {
         ASSERT_FALSE(derr) << derr;
         ASSERT_FALSE(c->Write(b("UNIXCONN LOCAL AND REMOTE NAME TEST")).second);
 
-        if (laddr.empty()) laddr = "@";  // autobind feature
+        if (laddr.empty()) laddr = unnamed;
         struct {
             ptr<net::Addr> got;
             ptr<net::UnixAddr> want;
@@ -284,7 +292,7 @@ TEST(GoNetUnix, UnixgramConnLocalAndRemoteNames) {
         auto [c2, derr] = net::DialUnix("unixgram", la, ta);
         ASSERT_FALSE(derr) << derr;
 
-        if (laddr.empty()) laddr = "@";  // autobind feature
+        if (laddr.empty()) laddr = unnamed;
         struct {
             ptr<net::Addr> got;
             ptr<net::UnixAddr> want;
@@ -441,7 +449,9 @@ TEST(GoNetUnix, UnixConnReadEOF) {
 }
 
 // ---------------------------------------------------------------------------
-// unixsock_linux_test.go
+// unixsock_linux_test.go: abstract names
+
+#if defined(__linux__)
 
 TEST(GoNetUnix, UnixgramAutobind) {
     auto laddr = unixAddr("", "unixgram");
@@ -508,6 +518,8 @@ TEST(GoNetUnix, UnixgramLinuxAbstractLongName) {
     ASSERT_TRUE(std::equal(buf.begin(), buf.begin() + n, std::begin(data), std::end(data)));
     c->Close();
 }
+
+#endif  // __linux__
 
 // ---------------------------------------------------------------------------
 // unixsock_readmsg_test.go

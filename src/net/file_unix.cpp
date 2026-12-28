@@ -1,4 +1,4 @@
-// FileConn, FileListener and FilePacketConn on Linux, after Go's
+// FileConn, FileListener and FilePacketConn on Linux and macOS, after Go's
 // net/file_unix.go.
 #include "dial.hpp"
 #include "ipsock.hpp"

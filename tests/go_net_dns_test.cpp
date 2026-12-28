@@ -1602,9 +1602,9 @@ TEST(GoNetDNS, DNSConfigNoReload) {
     ASSERT_FALSE(r->LookupHost(context::Background(), "go.dev").second);
 }
 
-// dnsclient_unix_test.go: the order is the Go resolver's, which Windows
-// doesn't use unless asked to.
-#if !defined(_WIN32)
+// dnsclient_unix_test.go: the order is the Go resolver's, which Windows and
+// macOS don't use unless asked to.
+#if defined(__linux__)
 TEST(GoNetDNS, LookupOrderFilesNoSuchHost) {
     hostsFileGuard g;
     nssForceUpdate(parseNSSConf("hosts: files"));
@@ -1631,6 +1631,32 @@ TEST(GoNetDNS, LookupOrderFilesNoSuchHost) {
     check("IPAddr", DefaultResolver->LookupIPAddr(context::Background(), testName).second);
     check("NetIP", DefaultResolver->LookupNetIP(context::Background(), "ip", testName).second);
     nssForceUpdate(nullptr);
+}
+#endif
+
+#if defined(__APPLE__)
+// go++'s own: the system's resolver answers unless the Go one is asked for.
+TEST(GoNetDNS, SystemResolver) {
+    EXPECT_EQ(hostLookupOrderFor("localhost").first, hostLookupCgo);
+    Resolver goResolver;
+    goResolver.PreferGo = true;
+    EXPECT_EQ(hostLookupOrderFor("localhost", &goResolver).first, hostLookupFilesDNS);
+
+    auto [ip4, err4] = LookupIP("localhost");
+    ASSERT_FALSE(err4) << err4;
+    bool loopback4 = false;
+    for (const auto& ip : ip4) {
+        EXPECT_TRUE(ip.IsLoopback()) << str(ip.String());
+        loopback4 = loopback4 || !ip.To4().empty();
+    }
+    EXPECT_TRUE(loopback4) << "no IPv4 address of localhost";
+
+    auto [none, err] = DefaultResolver->LookupHost(context::Background(), "test.invalid");
+    auto* de = errors::As<DNSError>(err);
+    ASSERT_TRUE(de) << err;
+    // Without a network it is another error.
+    if (de->IsNotFound) { EXPECT_EQ(str(de->Err), "no such host"); }
+    EXPECT_EQ(str(de->Name), "test.invalid");
 }
 #endif
 

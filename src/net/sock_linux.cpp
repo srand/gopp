@@ -1,8 +1,7 @@
 // Sockets on Linux, after Go's net/sock_linux.go, sock_cloexec.go,
-// sockopt_linux.go, sockopt_posix.go, ipsock_posix.go
-// (ipStackCapabilities) and mptcpsock_linux.go.
+// sockopt_linux.go, sockopt_posix.go and mptcpsock_linux.go; what macOS
+// shares is in sock_unix.cpp.
 #include "dial.hpp"
-#include "ipsock.hpp"
 #include "sock.hpp"
 
 #include <netinet/in.h>
@@ -37,40 +36,6 @@ std::pair<int, error> sysSocket(int family, int sotype, int proto) {
     return {s, nullptr};
 }
 
-void closeSocket(int s) { ::close(s); }
-
-// Go's ipStackCapabilities.
-const ipStackCapabilities& ipStack() {
-    static ipStackCapabilities p = [] {
-        ipStackCapabilities p;
-        if (auto [s, err] = sysSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP); !err) {
-            ::close(s);
-            p.ipv4Enabled = true;
-        }
-        // IPv6 if ::1 binds on an IPv6-only socket; IPv4-mapped IPv6 if
-        // 127.0.0.1 binds on a dual-stack one.
-        struct {
-            IP ip;
-            int v6only;
-        } probes[] = {{ParseIP("::1"), 1}, {IPv4(127, 0, 0, 1), 0}};
-        for (int i = 0; i < 2; i++) {
-            auto [s, err] = sysSocket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
-            if (err) continue;
-            ::setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &probes[i].v6only, sizeof(int));
-            sockaddr_storage sa;
-            socklen_t len;
-            bool ok = !ipToSockaddr(AF_INET6, probes[i].ip, 0, {}, &sa, &len) &&
-                      (::bind(s, reinterpret_cast<sockaddr*>(&sa), len) == 0 || errno == EPERM || errno == EACCES);
-            ::close(s);
-            if (!ok) continue;
-            if (i == 0) p.ipv6Enabled = true;
-            else p.ipv4MappedIPv6Enabled = true;
-        }
-        return p;
-    }();
-    return p;
-}
-
 // Go's setDefaultSockopts.
 error setDefaultSockopts(int s, int family, int sotype, bool ipv6only) {
     if (family == AF_INET6 && sotype != SOCK_RAW) {
@@ -97,18 +62,6 @@ error setsockoptOne(int s, int level, int name) {
 error setDefaultListenerSockopts(int s) { return setsockoptOne(s, SOL_SOCKET, SO_REUSEADDR); }
 
 error setDefaultMulticastSockopts(int s) { return setsockoptOne(s, SOL_SOCKET, SO_REUSEADDR); }
-
-error bindAddr(netfd& fd, const sockaddr_storage& sa, socklen_t len) {
-    if (::bind(fd.sysfd(), reinterpret_cast<const sockaddr*>(&sa), len) < 0) {
-        return os::NewSyscallError("bind", errnoError(errno));
-    }
-    return nullptr;
-}
-
-error listenFd(netfd& fd, int backlog) {
-    if (::listen(fd.sysfd(), backlog) < 0) return os::NewSyscallError("listen", errnoError(errno));
-    return nullptr;
-}
 
 namespace {
 

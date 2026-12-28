@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -343,6 +344,16 @@ struct context {
                     // system's store: OpenSSL's Windows store (3.2+).
                     SSL_CTX_load_verify_store(c, "org.openssl.winstore:");
                     ERR_clear_error();
+#elif defined(__APPLE__)
+                    // The bundle x509::SystemCertPool reads: OpenSSL's
+                    // default is a directory of the machine it was built
+                    // on (Homebrew's).
+                    if (std::getenv("SSL_CERT_FILE") || std::getenv("SSL_CERT_DIR")) {
+                        SSL_CTX_set_default_verify_paths(c);
+                    } else {
+                        SSL_CTX_load_verify_file(c, "/etc/ssl/cert.pem");
+                        ERR_clear_error();
+                    }
 #else
                     SSL_CTX_set_default_verify_paths(c);
 #endif

@@ -845,8 +845,8 @@ std::pair<std::vector<IPAddr>, error> lookupIPAddr(Resolver* r0, const ptr<conte
     auto gctx = lookupGroupCtx;
     auto ch = group->DoChan(lookupKey, [keep, gctx, net, h]() -> std::pair<std::vector<IPAddr>, error> {
         auto [order, conf] = hostLookupOrderFor(h, keep.get());
-#if defined(_WIN32)
-        if (order == hostLookupCgo) return windowsLookupIP(gctx, net, h);
+#if defined(_WIN32) || defined(__APPLE__)
+        if (order == hostLookupCgo) return systemLookupIP(gctx, net, h);
 #endif
         auto [ips, cname, err] = goLookupIPCNAMEOrder(keep.get(), gctx, net, h, order, conf);
         return {ips, err};
@@ -937,9 +937,9 @@ std::pair<std::vector<string>, error> Resolver::LookupHost(const ptr<context::Co
     if (host.empty()) return {{}, newDNSError(errNoSuchHost, host, "")};
     if (auto [ip, err] = netip::ParseAddr(host); !err) return {{string(host)}, nullptr};
     auto [order, conf] = hostLookupOrderFor(host, this);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     if (order == hostLookupCgo) {
-        // Go's lookupHost on Windows: lookupIP's addresses.
+        // The system's resolver: lookupIP's addresses.
         auto [ips, err] = lookupIPAddr(this, ctx, "ip", host);
         if (err) return {{}, err};
         std::vector<string> addrs;
@@ -990,9 +990,9 @@ std::pair<int, error> Resolver::LookupPort(const ptr<context::Context>&, std::st
 
 std::pair<string, error> Resolver::LookupCNAME(const ptr<context::Context>& ctx, std::string_view host) {
     auto [order, conf] = hostLookupOrderFor(host, this);
-#if defined(_WIN32)
-    // Go asks DnsQuery_W on Windows, which isn't ported: the Go resolver
-    // with the adapters' servers.
+#if defined(_WIN32) || defined(__APPLE__)
+    // Go asks DnsQuery_W on Windows and res_search on macOS, which aren't
+    // ported: the Go resolver with the system's servers.
     if (order == hostLookupCgo) std::tie(order, conf) = std::pair(hostLookupFilesDNS, getSystemDNSConfig());
 #endif
     auto [ips, cname, err] = goLookupIPCNAMEOrder(this, ctx, "CNAME", host, order, conf);
@@ -1129,8 +1129,8 @@ std::pair<std::vector<string>, error> Resolver::LookupTXT(const ptr<context::Con
 
 std::pair<std::vector<string>, error> Resolver::LookupAddr(const ptr<context::Context>& ctx, std::string_view addr) {
     auto [order, conf] = hostLookupOrderFor("", this);
-#if defined(_WIN32)
-    // As LookupCNAME: the Go resolver rather than DnsQuery_W.
+#if defined(_WIN32) || defined(__APPLE__)
+    // As LookupCNAME: the Go resolver.
     if (order == hostLookupCgo) std::tie(order, conf) = std::pair(hostLookupFilesDNS, getSystemDNSConfig());
 #endif
     auto [names, err] = goLookupPTR(this, ctx, addr, order, conf);

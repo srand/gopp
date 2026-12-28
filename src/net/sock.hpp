@@ -1,6 +1,7 @@
 // The platform's calls on sockets that Go's sock_posix.go and
 // ipsock_posix.go make through syscall, after sock_linux.go,
-// sockopt_linux.go and sock_cloexec.go on Linux (sock_linux.cpp) and
+// sockopt_linux.go and sock_cloexec.go on Linux (sock_linux.cpp),
+// sock_bsd.go and sockopt_bsd.go on macOS (sock_darwin.cpp), and
 // sock_windows.go and sockopt_windows.go on Windows (sock_windows.cpp).
 #pragma once
 
@@ -9,7 +10,7 @@
 namespace gopp::net {
 
 // Go's sysSocket: a socket for the netpoller (non-blocking and
-// close-on-exec on Linux; overlapped and not inheritable on Windows).
+// close-on-exec on Linux and macOS; overlapped and not inheritable on Windows).
 std::pair<sysSock, error> sysSocket(int family, int sotype, int proto);
 // Closes a socket that isn't in a netfd yet.
 void closeSocket(sysSock s);

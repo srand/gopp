@@ -113,16 +113,14 @@ endfunction()
 # The libraries of the machine.
 
 find_package(Threads REQUIRED)
-if(NOT APPLE)  # crypto and compress aren't ported to macOS yet
-  gopp_system_library(gopp_sys_openssl REQUIRED
-    PACKAGE OpenSSL TARGETS OpenSSL::SSL OpenSSL::Crypto
-    PKG_CONFIG openssl
-    LIBS ssl crypto HEADER openssl/ssl.h)
-  gopp_system_library(gopp_sys_zlib REQUIRED
-    PACKAGE ZLIB TARGETS ZLIB::ZLIB
-    PKG_CONFIG zlib
-    LIBS z HEADER zlib.h)
-endif()
+gopp_system_library(gopp_sys_openssl REQUIRED
+  PACKAGE OpenSSL TARGETS OpenSSL::SSL OpenSSL::Crypto
+  PKG_CONFIG openssl
+  LIBS ssl crypto HEADER openssl/ssl.h)
+gopp_system_library(gopp_sys_zlib REQUIRED
+  PACKAGE ZLIB TARGETS ZLIB::ZLIB
+  PKG_CONFIG zlib
+  LIBS z HEADER zlib.h)
 # libbacktrace, which go++'s tracebacks symbolize with: GCC's own, but on
 # macOS, where GCC has none, the library itself. Without it tracebacks have
 # no source lines there.
@@ -210,29 +208,13 @@ if(WIN32)
     src/text/template/parse/*.cpp src/time/*.cpp src/unicode/*.cpp)
   list(APPEND gopp_sources ${gopp_ported} ${gopp_portable})
 elseif(APPLE)
-  # macOS (docs/macos-port.md), milestones 1 to 3: the runtime with its
-  # macOS backends (*_darwin.cpp, netpoll_kqueue.cpp), without Linux's
-  # (epoll, io_uring, futexes), the packages that need nothing else of the
-  # operating system, files and processes: syscall, os, os/exec, os/signal,
-  # path/filepath, flag and log.
-  file(GLOB gopp_sources CONFIGURE_DEPENDS src/runtime/*.cpp)
-  list(FILTER gopp_sources EXCLUDE REGEX "/(netpoll|uring|os_linux)\\.cpp$")
-  file(GLOB gopp_portable CONFIGURE_DEPENDS
-    src/bufio/*.cpp src/bytes/*.cpp src/context/*.cpp src/encoding/*/*.cpp
-    src/errors/*.cpp src/flag/*.cpp src/html/*.cpp src/internal/poll/fd.cpp
-    src/io/*.cpp src/io/fs/*.cpp src/log/*.cpp src/log/slog/*.cpp
-    src/mime/quotedprintable/*.cpp src/net/url.cpp src/os/dirfs.cpp src/os/env.cpp
-    src/os/error.cpp src/os/exec.cpp src/os/file.cpp src/os/path.cpp
-    src/os/root.cpp src/os/tempfile.cpp src/os/*_unix.cpp
-    src/os/*_darwin.cpp
-    src/os/exec/exec.cpp src/os/exec/lp_unix.cpp src/os/signal/signal.cpp
-    src/path/path.cpp src/path/filepath/filepath.cpp
-    src/path/filepath/filepath_unix.cpp
-    src/regexp/*.cpp src/sort/*.cpp src/strings/*.cpp src/sync/*.cpp
-    src/syscall/*_darwin.cpp src/syscall/syscall_unix.cpp src/testing/*.cpp
-    src/text/template/*.cpp src/text/template/parse/*.cpp
-    src/time/*.cpp src/unicode/*.cpp)
-  list(APPEND gopp_sources ${gopp_portable})
+  # macOS (docs/macos-port.md), milestones 1 to 4: every package but
+  # archive/* and database/sql, with the runtime's macOS backends
+  # (*_darwin.cpp, netpoll_kqueue.cpp) for Linux's (epoll, io_uring,
+  # futexes).
+  file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
+  list(FILTER gopp_sources EXCLUDE REGEX "/src/(archive|database)/")
+  list(FILTER gopp_sources EXCLUDE REGEX "/runtime/(netpoll|uring)\\.cpp$|_(linux|windows)\\.cpp$")
 else()
   file(GLOB_RECURSE gopp_sources CONFIGURE_DEPENDS src/*.cpp)
 endif()
@@ -257,9 +239,7 @@ if(TARGET gopp_sys_backtrace)
 else()
   message(STATUS "go++: tracebacks are without source lines: no libbacktrace")
 endif()
-if(NOT APPLE)
-  target_link_libraries(gopp PUBLIC gopp_sys_openssl gopp_sys_zlib)
-endif()
+target_link_libraries(gopp PUBLIC gopp_sys_openssl gopp_sys_zlib)
 if(WIN32)
   target_link_libraries(gopp PUBLIC gopp_sys_win32)
 elseif(NOT APPLE)
@@ -417,31 +397,13 @@ if(GOPP_BUILD_TESTS)
       tests/go_x_vfs_layers_test.cpp tests/go_x_yaml_*_test.cpp
       tests/go_x_fsnotify_test.cpp tests/go_sqlite3_test.cpp)
   elseif(APPLE)
-    # The tests that run on macOS so far.
-    file(GLOB gopp_test_sources CONFIGURE_DEPENDS
-      tests/runtime_darwin_test.cpp
-      tests/chan_test.cpp tests/sync_time_test.cpp tests/go_strings_test.cpp
-      tests/go_bytes_test.cpp tests/go_bytes_buffer_test.cpp
-      tests/go_sort_test.cpp tests/go_slices_test.cpp tests/go_maps_test.cpp
-      tests/go_cmp_test.cpp tests/go_unicode_test.cpp tests/go_utf8_test.cpp
-      tests/go_regexp_test.cpp tests/go_regexp_exec_test.cpp
-      tests/go_regexp_syntax_test.cpp tests/go_encoding_*_test.cpp
-      tests/go_errors_test.cpp tests/go_sync_atomic_test.cpp
-      tests/go_time_format_test.cpp tests/go_time_zoneinfo_test.cpp
-      tests/go_container_test.cpp tests/go_path_test.cpp tests/go_html_test.cpp
-      tests/go_text_template_parse_test.cpp tests/go_quotedprintable_test.cpp
-      tests/go_testing_iotest_test.cpp tests/go_testing_fstest_test.cpp
-      tests/syscall_darwin_test.cpp
-      tests/go_os_test.cpp tests/go_os_path_test.cpp tests/go_os_env_test.cpp
-      tests/go_os_dirfs_test.cpp tests/go_os_root_test.cpp
-      tests/go_os_file_test.cpp tests/go_os_error_test.cpp
-      tests/go_os_pipe_test.cpp tests/go_io_fs_test.cpp
-      tests/go_filepath_test.cpp tests/go_log_test.cpp tests/go_slog_test.cpp
-      tests/go_flag_test.cpp tests/flag_test.cpp
-      tests/go_helper.cpp tests/syscall_exec_darwin_test.cpp
-      tests/go_os_proc_test.cpp tests/go_os_exec_test.cpp
-      tests/go_os_signal_test.cpp tests/go_time_test.cpp
-      tests/traceback_test.cpp)
+    # The tests that run on macOS so far: not those of what isn't ported and
+    # of what only Linux or Windows has.
+    file(GLOB gopp_test_sources CONFIGURE_DEPENDS tests/*.cpp)
+    list(FILTER gopp_test_sources EXCLUDE REGEX
+      "/(go_x|go_archive|go_compress_bzip2|go_database|go_sqlite3|go_libpq)_[a-z0-9_]*\\.cpp$")
+    list(FILTER gopp_test_sources EXCLUDE REGEX
+      "/runtime_test\\.cpp$|_(linux|windows|windows_registry)_test\\.cpp$|/syscall_sandbox_linux_test\\.cpp$")
   else()
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
       tests/*.cpp x/protobuf/testdata/*.cpp x/grpc/testdata/*.cpp)

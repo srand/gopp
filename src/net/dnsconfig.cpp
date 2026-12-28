@@ -627,12 +627,32 @@ std::string hostLookupOrderString(hostLookupOrder o) {
     return "hostLookupOrder=" + std::to_string(int(o)) + "??";
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
+bool netdnsGo() {
+    // GODEBUG=netdns=go, or go+N / N+go (conf.go's goDebugNetDNS).
+    string v = os::Getenv("GODEBUG");
+    std::string_view s = v.view();
+    while (!s.empty()) {
+        std::size_t comma = s.find(',');
+        std::string_view kv = s.substr(0, comma);
+        s = comma == s.npos ? std::string_view() : s.substr(comma + 1);
+        if (!kv.starts_with("netdns=")) continue;
+        std::string_view mode = kv.substr(7);
+        std::size_t plus = mode.find('+');
+        if (plus != mode.npos) {
+            std::string_view a = mode.substr(0, plus), b = mode.substr(plus + 1);
+            mode = a == "go" || b == "go" ? "go" : a;
+        }
+        return mode == "go";
+    }
+    return false;
+}
+
 std::pair<hostLookupOrder, std::shared_ptr<dnsConfig>> hostLookupOrderFor(std::string_view, const Resolver* r) {
-    // Go's lookupOrder on Windows: the system's resolver (hostLookupCgo:
-    // GetAddrInfoW), unless the Go resolver is asked for (Resolver's
-    // PreferGo, or GODEBUG=netdns=go); then files before DNS. Windows has
-    // no nsswitch.conf.
+    // Go's lookupOrder on Windows and macOS: the system's resolver
+    // (hostLookupCgo: GetAddrInfoW, getaddrinfo), unless the Go resolver is asked for (Resolver's
+    // PreferGo, or GODEBUG=netdns=go); then files before DNS. Neither has
+    // an nsswitch.conf.
     if ((r && r->PreferGo) || netdnsGo()) return {hostLookupFilesDNS, getSystemDNSConfig()};
     return {hostLookupCgo, nullptr};
 }
