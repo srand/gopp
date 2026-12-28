@@ -46,9 +46,9 @@ constexpr uint32_t nsig = 65;
 #endif
 constexpr int nwords = (nsig + 31) / 32;
 
-// Go's sigtable flags for Linux and macOS, reduced to what matters here: whether
-// os/signal may handle the signal (_SigNotify), and whether its default
-// action is to ignore it (_SigIgn).
+// Go's sigtable flags for Linux and macOS, reduced to what matters
+// here: whether os/signal may handle the signal (_SigNotify), and whether
+// its default action is to ignore it (_SigIgn).
 constexpr bool canNotify(uint32_t s) noexcept {
     switch (s) {
     case SIGILL: case SIGTRAP: case SIGBUS: case SIGFPE: case SIGKILL: case SIGSEGV:
@@ -134,6 +134,12 @@ bool sigsend(uint32_t s) noexcept {
     return true;
 }
 
+// Whether the disposition is to ignore the signal, or the default. With
+// SA_SIGINFO too: the flag means nothing without a handler, and macOS may
+// leave it set across exec for a signal that the program's parent handled.
+bool isIgnore(const struct sigaction& sa) noexcept { return sa.sa_handler == SIG_IGN; }
+bool isDefault(const struct sigaction& sa) noexcept { return sa.sa_handler == SIG_DFL; }
+
 // Takes the default action of s: dies, stops, or nothing. Then puts the
 // runtime's handler back, for a signal that stopped the process.
 void raiseDefault(int s) noexcept {
@@ -156,16 +162,13 @@ void forward(int s, siginfo_t* info, void* ctx) noexcept {
     if (s == SIGPIPE) return;
     if (s == SIGURG && test(sig.ignored, s)) return;  // Ignore kept the handler
     const struct sigaction& f = sig.fwd[s];
-    if (f.sa_flags & SA_SIGINFO) {
-        if (f.sa_sigaction) f.sa_sigaction(s, info, ctx);
-        return;
-    }
-    if (f.sa_handler == SIG_IGN) return;
-    if (f.sa_handler == SIG_DFL) {
+    if (isIgnore(f)) return;
+    if (isDefault(f)) {
         if (!defaultIgnored(s)) raiseDefault(s);
         return;
     }
-    f.sa_handler(s);
+    if (f.sa_flags & SA_SIGINFO) f.sa_sigaction(s, info, ctx);
+    else f.sa_handler(s);
 }
 
 void sighandler(int s, siginfo_t* info, void* ctx) {
@@ -235,12 +238,8 @@ void initsig() noexcept {
             if (::sigaction(static_cast<int>(s), nullptr, &old) < 0) continue;
             // Signals the program started with ignored stay ignored (Go
             // keeps SIGHUP and SIGINT so; here all of them).
-            if (!(old.sa_flags & SA_SIGINFO) && old.sa_handler == SIG_IGN) set(sig.ignored, s, true);
+            if (isIgnore(old)) set(sig.ignored, s, true);
         }
-        auto isDefault = [](uint32_t s) {
-            const struct sigaction& old = sig.fwd[s];
-            return !(old.sa_flags & SA_SIGINFO) && old.sa_handler == SIG_DFL;
-        };
         auto installAtInit = [](uint32_t s) {
             install(static_cast<int>(s));
             set(sig.handling, s, true);
@@ -249,9 +248,9 @@ void initsig() noexcept {
         // Otherwise SIGPIPE, or a crash signal, was ignored, a parent's
         // choice, or has someone else's handler, such as a sanitizer's:
         // either stays.
-        if (isDefault(SIGPIPE)) installAtInit(SIGPIPE);
+        if (isDefault(sig.fwd[SIGPIPE])) installAtInit(SIGPIPE);
         for (uint32_t s = 1; s < nsig; s++)
-            if (isCrash(static_cast<int>(s)) && isDefault(s)) installAtInit(s);
+            if (isCrash(static_cast<int>(s)) && isDefault(sig.fwd[s])) installAtInit(s);
 
         // SIGURG preempts long-running fibers, and asks threads for their
         // stacks in tracebacks, so its handler goes in even if the program
@@ -269,9 +268,8 @@ void sigpipe() noexcept {
     if (signalIgnored(SIGPIPE) || sigsend(SIGPIPE)) return;
     struct sigaction cur{};
     if (::sigaction(SIGPIPE, nullptr, &cur) < 0) return;
-    bool siginfo = cur.sa_flags & SA_SIGINFO;
-    if (!siginfo && cur.sa_handler == SIG_IGN) return;  // ignored by other means
-    if (!isRuntimeHandler(cur) && (siginfo || cur.sa_handler != SIG_DFL)) {
+    if (isIgnore(cur)) return;  // ignored by other means
+    if (!isRuntimeHandler(cur) && !isDefault(cur)) {
         // The program's own handler: let it have the signal.
         ::raise(SIGPIPE);
         return;
