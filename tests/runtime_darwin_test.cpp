@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -488,6 +489,11 @@ struct exitIfDestroyed {
     for (;;) std::this_thread::sleep_for(10s);
 }
 
+[[gnu::noinline]] void killSelf() {
+    ::pthread_kill(::pthread_self(), SIGQUIT);
+    asm volatile("");
+}
+
 void inFiber(void (*f)()) {
     go([f] { f(); });
     sleepInThread();
@@ -534,6 +540,13 @@ TEST_F(RuntimeDarwinDeathTest, StackOverflow) {
                 ".*recurse\\(\\.\\.\\.\\)" HERE);
 }
 
+// A thread that a signal finds in a system call: the call's stub has no
+// frame, and its caller is listed all the same.
+TEST_F(RuntimeDarwinDeathTest, SignalInSystemCall) {
+    EXPECT_EXIT(killSelf(), ExitedWithCode(2),
+                "SIGQUIT: quit\n(.*\n)*thread [0-9]+ \\(main\\) \\[running\\]:\n(.*\n)*.*killSelf\\(\\)" HERE);
+}
+
 // SIGQUIT lists every fiber: one that is parked, one that runs on another
 // thread, and the main thread.
 TEST_F(RuntimeDarwinDeathTest, AllFibers) {
@@ -541,8 +554,10 @@ TEST_F(RuntimeDarwinDeathTest, AllFibers) {
         auto c = make_chan<int>();
         go([c] { recvForever(c); });
         go(spinForever);
-        std::this_thread::sleep_for(100ms);
-        ::kill(::getpid(), SIGQUIT);
+        std::thread([] {
+            std::this_thread::sleep_for(100ms);
+            ::kill(::getpid(), SIGQUIT);
+        }).detach();
         sleepInThread();
     };
     EXPECT_EXIT(crash(), ExitedWithCode(2), "SIGQUIT: quit\nPC=0x[0-9a-f]+");

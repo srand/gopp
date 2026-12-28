@@ -91,13 +91,31 @@ jobs:
           "/opt/gcc-$GCC_VERSION/bin/g++-16" -std=c++26 -freflection -g -static-libstdc++ -static-libgcc try.cpp -o try
           ./try; otool -L try; "/opt/gcc-$GCC_VERSION/bin/g++-16" -v
 
-      - name: Release
+      - name: Pack
         if: steps.release.outputs.build
         working-directory: ${{ runner.temp }}
         run: |
           name="gcc-$GCC_VERSION-macos-x86_64.tar.xz"
           tar -C /opt -cf - "gcc-$GCC_VERSION" | xz -T0 -6 > "$name"
           shasum -a 256 "$name" | tee "$name.sha256"; ls -l "$name"
+
+      # An hour's work, kept whatever becomes of the release.
+      - name: Keep the archive
+        if: steps.release.outputs.build
+        uses: actions/upload-artifact@v5
+        with:
+          name: gcc-macos-x86_64
+          path: ${{ runner.temp }}/gcc-*-*
+          compression-level: 0
+          retention-days: 7
+
+      # The tag is the default branch's: a job's token may not tag a commit
+      # that changes a workflow there.
+      - name: Release
+        if: steps.release.outputs.build
+        working-directory: ${{ runner.temp }}
+        run: |
+          name="gcc-$GCC_VERSION-macos-x86_64.tar.xz"
           gh release create "macos-gcc-$GCC_VERSION" "$name" "$name.sha256" "gcc-$GCC_VERSION-darwin.diff" -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --latest=false --title "GCC $GCC_VERSION for Intel Macs" \
+            --latest=false --title "GCC $GCC_VERSION for Intel Macs" \
             --notes "The C and C++ compilers of GCC $GCC_VERSION for macOS on x86_64, which go++'s macOS workflow builds with. Unpack in /opt. Built by .github/workflows/macos-gcc.yml from GNU's source with the attached patch of GCC's Darwin maintainer, https://ftp.gnu.org/gnu/gcc/gcc-$GCC_VERSION/gcc-$GCC_VERSION.tar.xz (GPL-3.0-or-later with the GCC Runtime Library Exception)."
