@@ -5,6 +5,8 @@
 
 #include "unix_internal.hpp"
 
+#include <gopp/errors.hpp>
+
 #include <fcntl.h>
 #include <sys/clonefile.h>
 #include <sys/event.h>
@@ -18,6 +20,13 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstring>
+#include <string>
+
+// libSystem's; <sandbox.h> declares it, deprecated and for the named
+// profiles alone. With flags 0 it takes the text of a profile.
+extern "C" int sandbox_init(const char* profile, uint64_t flags, char** errorbuf);
+extern "C" void sandbox_free_error(char* errorbuf);
 
 namespace gopp::unix {
 
@@ -168,6 +177,63 @@ std::pair<std::vector<byte>, error> SysctlRaw(std::string_view name, std::initia
     // The actual call may return less than the size first reported.
     buf.resize(n);
     return {std::move(buf), nullptr};
+}
+
+namespace {
+
+KinfoProc kinfoProc(const struct kinfo_proc& k) {
+    KinfoProc p;
+    p.Proc.P_pid = k.kp_proc.p_pid;
+    p.Proc.P_stat = k.kp_proc.p_stat;
+    p.Proc.P_comm = string(std::string_view(k.kp_proc.p_comm, ::strnlen(k.kp_proc.p_comm, sizeof k.kp_proc.p_comm)));
+    p.Eproc.Ppid = k.kp_eproc.e_ppid;
+    p.Eproc.Pgid = k.kp_eproc.e_pgid;
+    p.Eproc.Uid = k.kp_eproc.e_ucred.cr_uid;
+    return p;
+}
+
+}  // namespace
+
+std::pair<KinfoProc, error> SysctlKinfoProc(std::string_view name, std::initializer_list<int> args) {
+    auto [mib, err] = sysctlmib(name, args);
+    if (err) return {{}, err};
+    struct kinfo_proc k;
+    std::size_t n = sizeof k;
+    if (error serr = sysctl(mib, &k, &n)) return {{}, serr};
+    if (n != sizeof k) return {{}, errnoErr(EIO)};
+    return {kinfoProc(k), nullptr};
+}
+
+std::pair<std::vector<KinfoProc>, error> SysctlKinfoProcSlice(std::string_view name, std::initializer_list<int> args) {
+    auto [mib, err] = sysctlmib(name, args);
+    if (err) return {{}, err};
+    for (;;) {
+        // The size, as Go's, with room for the processes started meanwhile.
+        std::size_t n = 0;
+        if (error serr = sysctl(mib, nullptr, &n)) return {{}, serr};
+        if (n == 0) return {};
+        std::vector<struct kinfo_proc> buf(n / sizeof(struct kinfo_proc) + 16);
+        n = buf.size() * sizeof(struct kinfo_proc);
+        if (error serr = sysctl(mib, buf.data(), &n)) {
+            if (serr == ENOMEM_) continue;  // it has grown
+            return {{}, serr};
+        }
+        if (n % sizeof(struct kinfo_proc) != 0) return {{}, errnoErr(EIO)};
+        buf.resize(n / sizeof(struct kinfo_proc));
+        std::vector<KinfoProc> out;
+        out.reserve(buf.size());
+        for (const auto& k : buf) out.push_back(kinfoProc(k));
+        return {std::move(out), nullptr};
+    }
+}
+
+error SandboxInit(std::string_view profile) {
+    const std::string text(profile);  // with a terminating NUL
+    char* why = nullptr;
+    if (::sandbox_init(text.c_str(), 0, &why) == 0) return nullptr;
+    std::string msg = why ? why : "unknown error";
+    if (why) ::sandbox_free_error(why);
+    return errors::New("sandbox_init: " + msg);
 }
 
 // ---------------------------------------------------------------------------

@@ -5,8 +5,10 @@
 // and the terminal ioctls. Linux's tests are go_x_sys_unix_test.cpp.
 #if defined(__APPLE__)
 
+#include "go_helper.hpp"
 #include "go_os_test_util.hpp"
 
+#include <gopp/path/filepath.hpp>
 #include <gopp/pty.hpp>
 #include <gopp/sys/unix.hpp>
 
@@ -222,6 +224,75 @@ TEST(XSysUnixDarwin, Sysctl) {
     ASSERT_FALSE(lerr) << lerr;
     EXPECT_LE(level, 100u);
     EXPECT_EQ(unix::Sysctl("no.such.name").second, unix::ENOENT_);
+}
+
+// syscall_darwin_test.go: TestSysctlKinfoProc and TestSysctlKinfoProcSlice.
+TEST(GoXSysUnixDarwin, SysctlKinfoProc) {
+    int pid = os::Getpid();
+    auto [kp, err] = unix::SysctlKinfoProc("kern.proc.pid", {pid});
+    ASSERT_FALSE(err) << err;
+    EXPECT_EQ(kp.Proc.P_pid, pid);
+    EXPECT_EQ(kp.Eproc.Ppid, os::Getppid());
+    EXPECT_EQ(kp.Eproc.Pgid, syscall::Getpgid(0).first);
+    EXPECT_EQ(int(kp.Eproc.Uid), os::Geteuid());
+    EXPECT_FALSE(kp.Proc.P_comm.empty());
+    EXPECT_EQ(unix::SysctlKinfoProc("kern.proc.pid", {0x7ffffffe}).second, unix::EIO_);
+}
+
+TEST(GoXSysUnixDarwin, SysctlKinfoProcSlice) {
+    auto [kps, err] = unix::SysctlKinfoProcSlice("kern.proc.all");
+    ASSERT_FALSE(err) << err;
+    int me = 0, launchd = 0;
+    for (const auto& kp : kps) {
+        if (kp.Proc.P_pid == os::Getpid()) me++;
+        if (kp.Proc.P_pid == 1) launchd++;
+    }
+    EXPECT_EQ(me, 1);
+    EXPECT_EQ(launchd, 1);
+    auto [group, gerr] = unix::SysctlKinfoProcSlice("kern.proc.pgrp", {syscall::Getpgid(0).first});
+    ASSERT_FALSE(gerr) << gerr;
+    EXPECT_GE(group.size(), 1u);
+    EXPECT_LT(group.size(), kps.size());
+}
+
+namespace {
+
+// Confines itself with args[0], then tries to read args[1].
+void cmdSandboxed(const std::vector<std::string>& args) {
+    if (error err = unix::SandboxInit(args[0])) {
+        os::Stdout()->WriteString(err.Error());
+        os::Exit(0);
+    }
+    auto [b, err] = os::ReadFile(args[1]);
+    if (err) {
+        os::Stdout()->WriteString(errors::Is(err, os::ErrPermission) ? string("denied") : err.Error());
+    } else {
+        os::Stdout()->Write(b);
+    }
+    os::Exit(0);
+}
+
+const bool sandboxedRegistered = go_helper::registerHelper("sandboxed", cmdSandboxed);
+
+std::string sandboxed(const std::string& profile, const std::string& file) {
+    auto [out, err] = go_helper::helperCommand("sandboxed", {profile, file})->Output();
+    EXPECT_FALSE(err) << err;
+    return std::string(asStringView(out));
+}
+
+}  // namespace
+
+// go++: a process's own sandbox.
+TEST(XSysUnixDarwin, SandboxInit) {
+    ASSERT_TRUE(sandboxedRegistered);
+    tempDir dir;
+    ASSERT_FALSE(writeFile(dir / "f", "hello"));
+    auto [real, rerr] = filepath::EvalSymlinks(dir / "f");
+    ASSERT_FALSE(rerr) << rerr;
+    std::string file(real.view());
+    EXPECT_EQ(sandboxed("(version 1)(allow default)", file), "hello");
+    EXPECT_EQ(sandboxed("(version 1)(allow default)(deny file-read* (literal \"" + file + "\"))", file), "denied");
+    EXPECT_TRUE(sandboxed("(version 1)(no-such-rule)", file).starts_with("sandbox_init: "));
 }
 
 // go++: a terminal's modes and window size.

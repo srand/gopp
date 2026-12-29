@@ -767,6 +767,36 @@ std::pair<uint32, gopp::error> SysctlUint32(std::string_view name, std::initiali
 std::pair<uint64, gopp::error> SysctlUint64(std::string_view name, std::initializer_list<int> args = {});
 std::pair<std::vector<byte>, gopp::error> SysctlRaw(std::string_view name, std::initializer_list<int> args = {});
 
+// unix.KinfoProc: a process as the kernel's table has it (struct
+// kinfo_proc). Unlike Go's, it holds only these fields.
+struct ExternProc {
+    int32 P_pid = 0;
+    int8 P_stat = 0;  // 5 (SZOMB) for one that exited and wasn't waited for
+    string P_comm;    // the name of its program, at most 16 bytes
+};
+struct Eproc {
+    int32 Ppid = 0;
+    int32 Pgid = 0;
+    uint32 Uid = 0;  // its effective user (Go's Ucred.Uid)
+};
+struct KinfoProc {
+    ExternProc Proc;
+    unix::Eproc Eproc;
+};
+
+// unix.SysctlKinfoProc and SysctlKinfoProcSlice: the process of name and
+// args, as of kern.proc.pid (EIO if it doesn't exist), and the processes,
+// as of kern.proc.all or kern.proc.pgrp.
+std::pair<KinfoProc, gopp::error> SysctlKinfoProc(std::string_view name, std::initializer_list<int> args = {});
+std::pair<std::vector<KinfoProc>, gopp::error> SysctlKinfoProcSlice(std::string_view name, std::initializer_list<int> args = {});
+
+// go++: confines this process, and those it starts from now on, with a
+// sandbox profile (sandbox_init(3)): the text of one, in Seatbelt's
+// language (SBPL), such as "(version 1)(allow default)(deny network*)". It
+// can't be undone, and a profile that denies it keeps the process from
+// applying another. The error is sandbox_init's text.
+gopp::error SandboxInit(std::string_view profile);
+
 // unix.Kevent_t: struct kevent.
 struct Kevent_t {
     uint64 Ident = 0;
