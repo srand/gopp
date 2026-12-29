@@ -646,6 +646,14 @@ and `security_windows.cpp`:
   `errors::Is` takes for `fs::ErrExist`), and `SECURITY_CAPABILITIES`,
   whose `ProcThreadAttribute()` is the process attribute that starts a
   process in the AppContainer.
+- Logon sessions and device names (go++'s: x/sys has none):
+  `CreateProcessWithLogon` (CreateProcessWithLogonW, which needs no
+  privilege) and `LogonUser` (for a service), and
+  `NtOpenDirectoryObject`, which opens a session's own directory of device
+  names, `\??`, where `NtCreateSymbolicLinkObject` adds a drive's letter,
+  `NUL` or `pipe` for that session's processes alone.
+- Named pipes on a completion port: `CreateNamedPipe`, `ConnectNamedPipe`,
+  and `ReadFile` and `WriteFile` with an `Overlapped`.
 - Semaphores (go++'s: x/sys has none), GNU make's jobserver on Windows:
   `CreateSemaphore`, `OpenSemaphore` (`CreateSemaphoreW`,
   `OpenSemaphoreW`; `SEMAPHORE_MODIFY_STATE_`, `SEMAPHORE_ALL_ACCESS_`)

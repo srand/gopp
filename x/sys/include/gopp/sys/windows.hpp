@@ -37,7 +37,7 @@
 //   (Token::GetIntegrityLevel, Token::SetIntegrityLevel), the CPU rate
 //   and group affinity of a job (JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
 //   GROUP_AFFINITY), its accounting (JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)
-//   and IsProcessInJob. A process is started in an AppContainer and a job
+//   IsProcessInJob, and logon sessions (LogonUser, CreateProcessWithLogon). A process is started in an AppContainer and a job
 //   through syscall::SysProcAttr's go++ fields ProcThreadAttributes and
 //   JobObject, which os/exec passes on.
 #pragma once
@@ -68,8 +68,14 @@
 #pragma push_macro("OpenSemaphore")
 #pragma push_macro("CreateFile")
 #pragma push_macro("GetFileAttributes")
+#pragma push_macro("CreateNamedPipe")
+#pragma push_macro("LogonUser")
+#pragma push_macro("QueryDosDevice")
 #undef CreateFile
 #undef GetFileAttributes
+#undef CreateNamedPipe
+#undef LogonUser
+#undef QueryDosDevice
 #undef GetDiskFreeSpaceEx
 #undef CreateJobObject
 #undef ConvertStringSidToSid
@@ -185,6 +191,9 @@ using syscall::WAIT_OBJECT_0_;
 using syscall::WAIT_TIMEOUT_;
 using syscall::CREATE_NEW_PROCESS_GROUP_;
 using syscall::CREATE_SUSPENDED_;
+inline constexpr uint32 CREATE_NO_WINDOW_ = 0x08000000;
+inline constexpr uint32 NORMAL_PRIORITY_CLASS_ = 0x00000020;
+inline constexpr uint32 HIGH_PRIORITY_CLASS_ = 0x00000080;
 using syscall::PROCESS_QUERY_LIMITED_INFORMATION_;
 using syscall::PROCESS_TERMINATE_;
 using syscall::SYNCHRONIZE_;
@@ -271,6 +280,25 @@ struct SecurityAttributes {
     const void* SecurityDescriptor = nullptr;
     uint32 InheritHandle = 0;
 };
+
+// go++: ntdll's NtCreateSymbolicLinkObject: a link name in the object
+// directory dir to the object target, which lives until the handle is closed.
+std::pair<Handle, gopp::error> NtCreateSymbolicLinkObject(Handle dir, std::string_view name, std::string_view target,
+                                                          const SecurityAttributes* attr);
+
+// go++: ntdll's NtOpenDirectoryObject: the object directory name, closed with
+// CloseHandle. "\\??" is this process's own logon session's, where Windows
+// looks a device's name up (a drive's letter, NUL, pipe) before the machine's.
+inline constexpr uint32 DIRECTORY_QUERY_ = 0x1;
+inline constexpr uint32 DIRECTORY_TRAVERSE_ = 0x2;
+inline constexpr uint32 DIRECTORY_CREATE_OBJECT_ = 0x4;
+inline constexpr uint32 DIRECTORY_CREATE_SUBDIRECTORY_ = 0x8;
+std::pair<Handle, gopp::error> NtOpenDirectoryObject(std::string_view name, uint32 access);
+
+// windows.QueryDosDevice: what the device name name ("C:") leads to in the
+// object manager, "\\Device\\HarddiskVolume3", or "\\??\\C:\\dir" for a drive
+// that subst made. Its current target only.
+std::pair<string, gopp::error> QueryDosDevice(std::string_view name);
 
 // ---------------------------------------------------------------------------
 // File identities.
@@ -714,6 +742,33 @@ gopp::error CreateRestrictedToken(Token existingToken, uint32 flags, std::span<c
                                   std::span<const SIDAndAttributes> sidsToRestrict, Token* newToken);
 
 // ---------------------------------------------------------------------------
+// Logon sessions (go++'s: x/sys has none).
+
+// go++: LogonUserW. With LOGON32_LOGON_NEW_CREDENTIALS_ and
+// LOGON32_PROVIDER_WINNT50_ it takes any name and password: the token is this
+// process's user's, in a logon session of its own. A process with such a
+// token (syscall::SysProcAttr::Token) needs the caller to have
+// SeAssignPrimaryTokenPrivilege, as a service that runs as LocalSystem has.
+inline constexpr uint32 LOGON32_LOGON_NEW_CREDENTIALS_ = 9;
+inline constexpr uint32 LOGON32_PROVIDER_WINNT50_ = 3;
+std::pair<Token, gopp::error> LogonUser(std::string_view username, std::string_view domain, std::string_view password,
+                                        uint32 logonType, uint32 logonProvider);
+// go++: CreateProcessWithLogonW: starts commandLine in a new logon session,
+// in the directory dir (this process's if empty) with the environment
+// Windows makes for the user, and returns its handle and id. files are its standard input,
+// output and error (0 for none); it inherits no other handle. With
+// LOGON_NETCREDENTIALS_ONLY_ any name and password will do: the process runs
+// as this process's user, with other credentials on the network only. It
+// needs no privilege, but Windows's service Secondary Logon, and LocalSystem
+// can't call it. commandLine holds at most 1024 characters.
+inline constexpr uint32 LOGON_WITH_PROFILE_ = 1;
+inline constexpr uint32 LOGON_NETCREDENTIALS_ONLY_ = 2;
+std::tuple<Handle, uint32, gopp::error> CreateProcessWithLogon(std::string_view username, std::string_view domain,
+                                                               std::string_view password, uint32 logonFlags,
+                                                               std::string_view commandLine, uint32 creationFlags,
+                                                               std::string_view dir, std::span<const Handle, 3> files);
+
+// ---------------------------------------------------------------------------
 // Access control lists and security descriptors.
 
 using ACCESS_MASK = uint32;
@@ -1087,6 +1142,68 @@ gopp::error PostQueuedCompletionStatus(Handle cphandle, uint32 qty, uintptr key,
 // must then live, unmoved, until it completes. completionRoutine must be 0.
 gopp::error ReadDirectoryChanges(Handle handle, byte* buf, uint32 buflen, bool watchSubTree, uint32 mask,
                                  uint32* retlen, Overlapped* overlapped, uintptr completionRoutine);
+// windows.ReadFile and WriteFile: one read or write of p on fd, with the
+// bytes done in *done if done isn't null. With an overlapped handle and an
+// Overlapped, the call starts the I/O and returns ERROR_IO_PENDING_ if it
+// isn't done at once; p and *overlapped must then live, unmoved, until it
+// completes. Without an Overlapped, a blocking call: its thread hands its
+// processor to another meanwhile.
+gopp::error ReadFile(Handle fd, std::span<byte> p, uint32* done, Overlapped* overlapped);
+gopp::error WriteFile(Handle fd, std::span<const byte> p, uint32* done, Overlapped* overlapped);
+extern const error ERROR_IO_PENDING_;      // 997
+extern const error ERROR_PIPE_CONNECTED_;  // 535
+
+// windows.CreateNamedPipe: an instance of the named pipe name
+// ("\\\\.\\pipe\\..."), the server's end, with CreateNamedPipeW's
+// arguments; sa may be null.
+inline constexpr uint32 PIPE_ACCESS_INBOUND_ = 0x1;
+inline constexpr uint32 PIPE_ACCESS_OUTBOUND_ = 0x2;
+inline constexpr uint32 PIPE_ACCESS_DUPLEX_ = 0x3;
+inline constexpr uint32 FILE_FLAG_FIRST_PIPE_INSTANCE_ = 0x00080000;
+inline constexpr uint32 PIPE_TYPE_BYTE_ = 0x0;
+inline constexpr uint32 PIPE_TYPE_MESSAGE_ = 0x4;
+inline constexpr uint32 PIPE_READMODE_MESSAGE_ = 0x2;
+inline constexpr uint32 PIPE_REJECT_REMOTE_CLIENTS_ = 0x8;
+inline constexpr uint32 PIPE_UNLIMITED_INSTANCES_ = 255;
+std::pair<Handle, gopp::error> CreateNamedPipe(std::string_view name, uint32 flags, uint32 pipeMode, uint32 maxInstances,
+                                               uint32 outSize, uint32 inSize, uint32 defaultTimeout,
+                                               const SecurityAttributes* sa);
+// windows.ConnectNamedPipe: waits for a client of the instance pipe. With an
+// overlapped handle and an Overlapped it returns ERROR_IO_PENDING_, or
+// ERROR_PIPE_CONNECTED_ for a client that came before the call, for which no
+// completion is queued.
+gopp::error ConnectNamedPipe(Handle pipe, Overlapped* overlapped);
+// windows.DisconnectNamedPipe: ends the connection of the server's end pipe,
+// which ConnectNamedPipe can then wait for another client with.
+gopp::error DisconnectNamedPipe(Handle pipe);
+// windows.SetFileCompletionNotificationModes: with
+// FILE_SKIP_COMPLETION_PORT_ON_SUCCESS_, I/O on handle that is done at once
+// (the call returned no error) queues no completion.
+inline constexpr uint8 FILE_SKIP_COMPLETION_PORT_ON_SUCCESS_ = 1;
+inline constexpr uint8 FILE_SKIP_SET_EVENT_ON_HANDLE_ = 2;
+gopp::error SetFileCompletionNotificationModes(Handle handle, uint8 flags);
+// go++: NtQueryInformationFile's FilePipeLocalInformation of either end of a
+// named pipe (x/sys has none). A read that waits at the other end lowers
+// WriteQuotaAvailable below this end's OutboundQuota, as does what was
+// written and not read yet.
+struct FILE_PIPE_LOCAL_INFORMATION {
+    uint32 NamedPipeType = 0;
+    uint32 NamedPipeConfiguration = 0;
+    uint32 MaximumInstances = 0;
+    uint32 CurrentInstances = 0;
+    uint32 InboundQuota = 0;
+    uint32 ReadDataAvailable = 0;
+    uint32 OutboundQuota = 0;
+    uint32 WriteQuotaAvailable = 0;
+    uint32 NamedPipeState = 0;
+    uint32 NamedPipeEnd = 0;
+};
+std::pair<FILE_PIPE_LOCAL_INFORMATION, gopp::error> NtQueryPipeLocalInformation(Handle pipe);
+
+// go++: makes the directory link a junction to the directory target, an
+// absolute path of a volume of this machine. Unlike os::Symlink, it needs no
+// privilege. os::Remove removes it, and os::RemoveAll doesn't follow it.
+gopp::error CreateJunction(std::string_view link, std::string_view target);
 // windows.CancelIo: cancels the I/O that this thread started on s.
 gopp::error CancelIo(Handle s);
 
@@ -1102,5 +1219,8 @@ gopp::error CancelIo(Handle s);
 #pragma pop_macro("OpenSemaphore")
 #pragma pop_macro("CreateFile")
 #pragma pop_macro("GetFileAttributes")
+#pragma pop_macro("CreateNamedPipe")
+#pragma pop_macro("LogonUser")
+#pragma pop_macro("QueryDosDevice")
 
 #endif  // _WIN32

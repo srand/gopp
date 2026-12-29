@@ -41,6 +41,8 @@
 #undef ConvertStringSidToSid
 #undef ConvertSidToStringSid
 #undef GetDiskFreeSpaceEx
+#undef CreateFile
+#undef CreateNamedPipe
 
 #include <cstring>
 #include <format>
@@ -1151,6 +1153,115 @@ TEST(GoXSysWindows, NamedSemaphore) {
     auto [g, gerr] = OpenSemaphore(SYNCHRONIZE_, false, name);
     EXPECT_TRUE(gopp::errors::Is(gerr, ERROR_FILE_NOT_FOUND_)) << gerr;
     if (!gerr) CloseHandle(g);
+}
+
+// A named pipe served through a completion port: the client's connection, its
+// message, and the server's empty message, which the client reads as the end.
+TEST(GoXSysWindows, NamedPipeOnACompletionPort) {
+    using namespace gopp::windows;
+    const std::string name = "\\\\.\\pipe\\gopp-test-" + std::to_string(gopp::windows::GetCurrentProcessId());
+    auto [server, err] = CreateNamedPipe(name, PIPE_ACCESS_DUPLEX_ | FILE_FLAG_OVERLAPPED_ | FILE_FLAG_FIRST_PIPE_INSTANCE_,
+                                         PIPE_TYPE_MESSAGE_, PIPE_UNLIMITED_INSTANCES_, 4096, 4096, 0, nullptr);
+    ASSERT_FALSE(err) << err;
+    auto [port, perr] = CreateIoCompletionPort(server, 0, 7, 1);
+    ASSERT_FALSE(perr) << perr;
+    Overlapped connect, read, write;
+    ASSERT_TRUE(gopp::errors::Is(ConnectNamedPipe(server, &connect), ERROR_IO_PENDING_));
+    auto [client, cerr] = CreateFile(name, GENERIC_READ_ | GENERIC_WRITE_, 0, nullptr, OPEN_EXISTING_, 0, 0);
+    ASSERT_FALSE(cerr) << cerr;
+    uint32 n = 0;
+    uintptr key = 0;
+    Overlapped* o = nullptr;
+    ASSERT_FALSE(GetQueuedCompletionStatus(port, &n, &key, &o, 10000));
+    EXPECT_EQ(o, &connect);
+    EXPECT_EQ(key, 7u);
+    byte in[16], out[16];
+    EXPECT_TRUE(gopp::errors::Is(ReadFile(server, in, nullptr, &read), ERROR_IO_PENDING_));
+    const byte hi[] = {'h', 'i'};
+    ASSERT_FALSE(WriteFile(client, hi, &n, nullptr));
+    EXPECT_EQ(n, 2u);
+    ASSERT_FALSE(GetQueuedCompletionStatus(port, &n, &key, &o, 10000));
+    EXPECT_EQ(o, &read);
+    EXPECT_EQ(n, 2u);
+    EXPECT_EQ(in[1], 'i');
+    ASSERT_FALSE(WriteFile(server, {}, nullptr, &write));
+    n = 1;
+    EXPECT_FALSE(ReadFile(client, out, &n, nullptr));
+    EXPECT_EQ(n, 0u);
+    // What the client hasn't read lowers what the server can write.
+    ASSERT_FALSE(WriteFile(server, hi, &n, nullptr));
+    auto [info, ierr] = NtQueryPipeLocalInformation(server);
+    ASSERT_FALSE(ierr) << ierr;
+    EXPECT_EQ(info.OutboundQuota, 4096u);
+    if (!isWine()) {  // wine reports no change
+        EXPECT_LT(info.WriteQuotaAvailable, info.OutboundQuota);
+    }
+    EXPECT_FALSE(CloseHandle(client));
+    EXPECT_FALSE(CloseHandle(server));
+    EXPECT_FALSE(CloseHandle(port));
+}
+
+// An instance serves one client after another, and I/O that is done at once
+// queues no completion when asked not to.
+TEST(GoXSysWindows, NamedPipeServesAnotherClient) {
+    using namespace gopp::windows;
+    const std::string name = "\\\\.\\pipe\\gopp-again-" + std::to_string(gopp::windows::GetCurrentProcessId());
+    auto [server, err] = CreateNamedPipe(name, PIPE_ACCESS_DUPLEX_ | FILE_FLAG_OVERLAPPED_, PIPE_TYPE_MESSAGE_, 1, 4096, 4096, 0, nullptr);
+    ASSERT_FALSE(err) << err;
+    auto [port, perr] = CreateIoCompletionPort(server, 0, 7, 1);
+    ASSERT_FALSE(perr) << perr;
+    ASSERT_FALSE(SetFileCompletionNotificationModes(server, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS_));
+    for (int k = 0; k < 2; ++k) {
+        Overlapped connect, write;
+        uint32 n = 0;
+        uintptr key = 0;
+        Overlapped* o = nullptr;
+        ASSERT_TRUE(gopp::errors::Is(ConnectNamedPipe(server, &connect), ERROR_IO_PENDING_));
+        auto [client, cerr] = CreateFile(name, GENERIC_READ_, 0, nullptr, OPEN_EXISTING_, 0, 0);
+        ASSERT_FALSE(cerr) << cerr;
+        ASSERT_FALSE(GetQueuedCompletionStatus(port, &n, &key, &o, 10000));
+        EXPECT_EQ(o, &connect);
+        const byte hi[] = {'h', 'i'};
+        ASSERT_FALSE(WriteFile(server, hi, nullptr, &write));
+        EXPECT_TRUE(GetQueuedCompletionStatus(port, &n, &key, &o, 0));
+        EXPECT_EQ(o, nullptr);
+        EXPECT_FALSE(CloseHandle(client));
+        EXPECT_FALSE(DisconnectNamedPipe(server));
+    }
+    EXPECT_FALSE(CloseHandle(server));
+    EXPECT_FALSE(CloseHandle(port));
+}
+
+// A junction leads to its directory, is removed alone, and is nothing where
+// it can't be made.
+TEST(GoXSysWindows, Junction) {
+    using namespace gopp::windows;
+    namespace os = gopp::os;
+    auto [dir, derr] = os::MkdirTemp("", "gopp-junction");
+    ASSERT_FALSE(derr) << derr;
+    const std::string d = dir.str();
+    ASSERT_FALSE(os::Mkdir(d + "\\to", 0777));
+    ASSERT_FALSE(os::WriteFile(d + "\\to\\f", std::string("x"), 0644));
+    ASSERT_FALSE(CreateJunction(d + "\\link", d + "/to"));
+    auto [text, rerr] = os::ReadFile(d + "\\link\\f");
+    EXPECT_FALSE(rerr) << rerr;
+    EXPECT_EQ(text.size(), 1u);
+    EXPECT_TRUE(CreateJunction(d + "\\link", d + "\\to"));  // it exists
+    EXPECT_TRUE(CreateJunction(d + "\\none\\link", d + "\\to"));
+    EXPECT_FALSE(os::Remove(d + "\\link"));
+    EXPECT_FALSE(os::Stat(d + "\\to\\f").second);
+    EXPECT_FALSE(os::RemoveAll(d));
+}
+
+// This logon session's own directory of device names.
+TEST(GoXSysWindows, SessionDirectoryObject) {
+    using namespace gopp::windows;
+    auto [d, err] = NtOpenDirectoryObject("\\??", DIRECTORY_QUERY_ | DIRECTORY_TRAVERSE_);
+    ASSERT_FALSE(err) << err;
+    EXPECT_FALSE(CloseHandle(d));
+    auto [none, nerr] = NtOpenDirectoryObject("\\gopp-no-such-directory", DIRECTORY_QUERY_);
+    EXPECT_TRUE(nerr);
+    if (!nerr) CloseHandle(none);
 }
 
 #endif  // _WIN32
