@@ -215,7 +215,7 @@ std::pair<std::vector<KinfoProc>, error> SysctlKinfoProcSlice(std::string_view n
         std::vector<struct kinfo_proc> buf(n / sizeof(struct kinfo_proc) + 16);
         n = buf.size() * sizeof(struct kinfo_proc);
         if (error serr = sysctl(mib, buf.data(), &n)) {
-            if (serr == syscall::ENOMEM_) continue;  // it has grown
+            if (serr == errnoErr(ENOMEM)) continue;  // it has grown
             return {{}, serr};
         }
         if (n % sizeof(struct kinfo_proc) != 0) return {{}, errnoErr(EIO)};

@@ -13,6 +13,7 @@
 #include <gopp/sys/unix.hpp>
 
 #include <array>
+#include <cerrno>
 #include <cstring>
 
 using namespace os_test;
@@ -236,7 +237,7 @@ TEST(GoXSysUnixDarwin, SysctlKinfoProc) {
     EXPECT_EQ(kp.Eproc.Pgid, syscall::Getpgid(0).first);
     EXPECT_EQ(int(kp.Eproc.Uid), os::Geteuid());
     EXPECT_FALSE(kp.Proc.P_comm.empty());
-    EXPECT_EQ(unix::SysctlKinfoProc("kern.proc.pid", {0x7ffffffe}).second, syscall::EIO_);
+    EXPECT_EQ(unix::SysctlKinfoProc("kern.proc.pid", {0x7ffffffe}).second, syscall::errnoError(EIO));
 }
 
 TEST(GoXSysUnixDarwin, SysctlKinfoProcSlice) {
