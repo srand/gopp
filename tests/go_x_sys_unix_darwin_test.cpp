@@ -236,7 +236,7 @@ TEST(GoXSysUnixDarwin, SysctlKinfoProc) {
     EXPECT_EQ(kp.Eproc.Pgid, syscall::Getpgid(0).first);
     EXPECT_EQ(int(kp.Eproc.Uid), os::Geteuid());
     EXPECT_FALSE(kp.Proc.P_comm.empty());
-    EXPECT_EQ(unix::SysctlKinfoProc("kern.proc.pid", {0x7ffffffe}).second, unix::EIO_);
+    EXPECT_EQ(unix::SysctlKinfoProc("kern.proc.pid", {0x7ffffffe}).second, syscall::EIO_);
 }
 
 TEST(GoXSysUnixDarwin, SysctlKinfoProcSlice) {
@@ -260,14 +260,14 @@ namespace {
 // Confines itself with args[0], then tries to read args[1].
 void cmdSandboxed(const std::vector<std::string>& args) {
     if (error err = unix::SandboxInit(args[0])) {
-        os::Stdout()->WriteString(err.Error());
+        os::Stdout.WriteString(err.Error());
         os::Exit(0);
     }
     auto [b, err] = os::ReadFile(args[1]);
     if (err) {
-        os::Stdout()->WriteString(errors::Is(err, os::ErrPermission) ? string("denied") : err.Error());
+        os::Stdout.WriteString(errors::Is(err, os::ErrPermission) ? string("denied") : err.Error());
     } else {
-        os::Stdout()->Write(b);
+        os::Stdout.Write(b);
     }
     os::Exit(0);
 }
