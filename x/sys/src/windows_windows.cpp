@@ -23,6 +23,7 @@
 #undef CreateNamedPipe
 #undef LogonUser
 #undef QueryDosDevice
+#undef GetCommandLine
 
 #include <cstddef>
 
@@ -236,6 +237,11 @@ std::pair<Handle, gopp::error> NtOpenDirectoryObject(std::string_view name, uint
     const NTSTATUS s = ::NtOpenDirectoryObject(&d, access, &oa);
     if (s < 0) return {0, syscall::errnoError(static_cast<int>(::RtlNtStatusToDosError(s)))};
     return {reinterpret_cast<Handle>(d), nullptr};
+}
+
+string GetCommandLine() {
+    const wchar_t* l = ::GetCommandLineW();
+    return syscall::UTF16ToString(std::span<const uint16>(reinterpret_cast<const uint16*>(l), ::wcslen(l)));
 }
 
 std::pair<string, gopp::error> QueryDosDevice(std::string_view name) {

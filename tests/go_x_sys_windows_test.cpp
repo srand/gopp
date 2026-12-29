@@ -1234,6 +1234,11 @@ TEST(GoXSysWindows, NamedPipeServesAnotherClient) {
 
 // A junction leads to its directory, is removed alone, and is nothing where
 // it can't be made.
+TEST(GoXSysWindows, GetCommandLine) {
+    const std::string line = str(windows::GetCommandLine());
+    EXPECT_NE(line.find("gopp"), std::string::npos) << line;
+}
+
 TEST(GoXSysWindows, Junction) {
     using namespace gopp::windows;
     namespace os = gopp::os;

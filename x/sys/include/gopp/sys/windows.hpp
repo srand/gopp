@@ -71,11 +71,13 @@
 #pragma push_macro("CreateNamedPipe")
 #pragma push_macro("LogonUser")
 #pragma push_macro("QueryDosDevice")
+#pragma push_macro("GetCommandLine")
 #undef CreateFile
 #undef GetFileAttributes
 #undef CreateNamedPipe
 #undef LogonUser
 #undef QueryDosDevice
+#undef GetCommandLine
 #undef GetDiskFreeSpaceEx
 #undef CreateJobObject
 #undef ConvertStringSidToSid
@@ -294,6 +296,10 @@ inline constexpr uint32 DIRECTORY_TRAVERSE_ = 0x2;
 inline constexpr uint32 DIRECTORY_CREATE_OBJECT_ = 0x4;
 inline constexpr uint32 DIRECTORY_CREATE_SUBDIRECTORY_ = 0x8;
 std::pair<Handle, gopp::error> NtOpenDirectoryObject(std::string_view name, uint32 access);
+
+// windows.GetCommandLine: the command line this process was started with, as
+// it is; a string in place of Go's *uint16.
+string GetCommandLine();
 
 // windows.QueryDosDevice: what the device name name ("C:") leads to in the
 // object manager, "\\Device\\HarddiskVolume3", or "\\??\\C:\\dir" for a drive
@@ -1222,5 +1228,6 @@ gopp::error CancelIo(Handle s);
 #pragma pop_macro("CreateNamedPipe")
 #pragma pop_macro("LogonUser")
 #pragma pop_macro("QueryDosDevice")
+#pragma pop_macro("GetCommandLine")
 
 #endif  // _WIN32
