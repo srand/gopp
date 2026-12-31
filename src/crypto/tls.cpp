@@ -25,6 +25,7 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -421,11 +422,11 @@ struct Conn::impl {
     sync::Mutex readMu;
     sync::Mutex writeMu;
     sync::Mutex hsMu;
-    bool handshakeDone = false;
+    std::atomic<bool> handshakeDone = false;  // set with hsMu, read without (Close)
     gopp::error handshakeErr;
     gopp::error readErr;
     gopp::error writeErr;
-    bool closed = false;
+    std::atomic<bool> closed = false;  // Close may be called by several fibers at once
     byte inbuf[16 * 1024 + 512];
 
     ~impl() {
