@@ -249,3 +249,53 @@ TEST(Http2, ServerGoAwayWhileIdle) {
     auto [r2, e2] = s.client.Get(url);
     EXPECT_TRUE(e2);  // the server is gone
 }
+
+namespace {
+
+// Drops requests, and their responses, at the moment their bodies end: the
+// fiber that sends a body then looks for the request's trailers.
+void dropRequestsAsBodiesEnd(http::Client& client, const string& url) {
+    sync::WaitGroup wg;
+    for (int f = 0; f < 8; f++) {
+        wg.Go([&] {
+            for (int i = 0; i < 250; i++) {
+                auto [pr, pw] = io::Pipe();
+                auto [req, err] = http::NewRequest("POST", url, pr);
+                ASSERT_FALSE(err) << err;
+                req->Trailer.Set("X-Sum", std::string(700, static_cast<char>('a' + i % 26)));
+                auto [resp, derr] = client.Do(req);
+                ASSERT_FALSE(derr) << derr;
+                sync::WaitGroup ended;
+                ended.Go([w = pw] { w->Close(); });
+                req = nullptr;
+                resp = nullptr;
+                ended.Wait();
+            }
+        });
+    }
+    wg.Wait();
+}
+
+// Answers before it reads the body.
+ptr<http::ServeMux> earlyAnswerMux() {
+    auto mux = http::NewServeMux();
+    mux->HandleFunc("POST /", [](http::ResponseWriter& w, http::Request& r) {
+        http::NewResponseController(w).EnableFullDuplex();
+        w.WriteHeader(200);
+        dynamic_cast<http::Flusher&>(w).Flush();
+        io::Copy(io::Discard(), *r.Body);
+    });
+    return mux;
+}
+
+}  // namespace
+
+TEST(Http2, ARequestDroppedAsItsBodyEnds) {
+    h2cServer s(earlyAnswerMux());
+    dropRequestsAsBodiesEnd(s.client, s.ts->URL);
+}
+
+TEST(Http, ARequestDroppedAsItsBodyEnds) {
+    auto ts = httptest::NewServer(earlyAnswerMux());
+    dropRequestsAsBodiesEnd(ts->Client(), ts->URL);
+}

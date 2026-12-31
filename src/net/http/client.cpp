@@ -318,7 +318,7 @@ gopp::error writeBody(persistConn& pc, io::Reader& body, bool chunked, const ptr
     if (chunked) {
         // The last chunk, and the trailers with their values now.
         std::string end = "0\r\n";
-        if (trailer->dst) trailer->dst->WriteTo(end);
+        trailer->get().WriteTo(end);
         end.append("\r\n");
         pc.bw.WriteString(end);
     }

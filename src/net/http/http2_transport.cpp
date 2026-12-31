@@ -11,6 +11,7 @@
 #include <gopp/strings.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <unordered_map>
 
 namespace gopp::http {
@@ -117,6 +118,11 @@ private:
     gopp::error writeTrailers(const ptr<detail::trailerSink>& trailer, const ptr<clientStream>& cs);
     void forgetStream(const ptr<clientStream>& cs);
     void resetStream(const ptr<clientStream>& cs, ErrCode code);
+    // Why cs ended early, if it did.
+    gopp::error abortErr(const ptr<clientStream>& cs) {
+        std::lock_guard l(mu_);
+        return cs->abortErr;
+    }
     void readLoop();
     gopp::error processFrame(Frame& f);
     gopp::error processHeaders(Frame& f);
@@ -171,8 +177,7 @@ public:
     }
 
     gopp::error Close() override {
-        if (closed_) return nullptr;
-        closed_ = true;
+        if (closed_.exchange(true)) return nullptr;
         cc_->bodyClosed(cs_);
         return nullptr;
     }
@@ -180,7 +185,7 @@ public:
 private:
     ptr<clientConn> cc_;
     ptr<clientStream> cs_;
-    bool closed_ = false;
+    std::atomic<bool> closed_ = false;  // Close may be called during a Read
 };
 
 void clientConn::start() {
@@ -266,11 +271,14 @@ gopp::error clientConn::writeHeaders(Request& req, clientStream& cs, bool endStr
 }
 
 gopp::error clientConn::writeTrailers(const ptr<detail::trailerSink>& trailer, const ptr<clientStream>& cs) {
-    std::lock_guard l(wmu_);
-    hbuf_.clear();
     // The trailers' values as the body ends, if the Request is still there.
-    Header none;
-    for (auto& e : trailer->dst ? *trailer->dst : none) {
+    const Header values = trailer->get();
+    std::lock_guard l(wmu_);
+    // Not after a RST_STREAM, which resetStream writes with wmu_ too: the
+    // server would end the connection, with its other streams.
+    if (gopp::error err = abortErr(cs)) return err;
+    hbuf_.clear();
+    for (auto& e : values) {
         string k = lowerHeader(e.key);
         if (!validWireHeaderFieldName(k) || !internal::validHeaderFieldValue(e.value)) continue;
         henc_.writeField({k, e.value});
@@ -295,7 +303,7 @@ gopp::error clientConn::writeTrailers(const ptr<detail::trailerSink>& trailer, c
 
 gopp::error clientConn::writeBody(io::Reader* body, const ptr<detail::trailerSink>& trailer, const ptr<clientStream>& cs) {
     // With trailers, they end the stream instead of the last DATA frame.
-    bool trailers = trailer->dst && !trailer->dst->empty();
+    bool trailers = !trailer->get().empty();
     if (!body) return writeTrailers(trailer, cs);
     std::vector<byte> buf(maxBodyChunk);
     for (;;) {
@@ -321,6 +329,7 @@ gopp::error clientConn::writeBody(io::Reader* body, const ptr<detail::trailerSin
             appendData(out, cs->id, last && !trailers, asStringView(std::span<const byte>(buf.data() + off, k)));
             {
                 std::lock_guard l(wmu_);
+                if (gopp::error err = abortErr(cs)) return err;  // as in writeTrailers
                 if (auto [w, err] = io::WriteString(*conn_, out); err) {
                     conn_->Close();
                     return err;
@@ -397,7 +406,7 @@ std::pair<ptr<Response>, gopp::error> clientConn::roundTrip(Request& req, const 
         go([self, cs, body, trailer, bodyDone] {
             gopp::error err = self->writeBody(body.get(), trailer, cs);
             if (body) body->Close();
-            if (err && err != cs->abortErr) self->resetStream(cs, ErrCode::cancel);
+            if (err && err != self->abortErr(cs)) self->resetStream(cs, ErrCode::cancel);
             bodyDone.send(err);
         });
         std::pair<ptr<Response>, gopp::error> res;
@@ -415,16 +424,18 @@ std::pair<ptr<Response>, gopp::error> clientConn::roundTrip(Request& req, const 
                    }));
             if (gotBody) {
                 // A body that failed before the response ends the request.
-                if (berr && berr != cs->abortErr) return {nullptr, berr};
+                if (berr && berr != abortErr(cs)) return {nullptr, berr};
                 bodyDone = chan<gopp::error>();  // written; wait for the response
             }
         }
         // A response that ends the stream early, or an error, doesn't need
         // the rest of the body.
-        if (res.second || cs->peerDone) {
+        {
             std::lock_guard l(mu_);
-            if (!cs->abortErr) cs->abortErr = res.second ? res.second : errClosedBody;
-            cond_.Broadcast();
+            if (res.second || cs->peerDone) {
+                if (!cs->abortErr) cs->abortErr = res.second ? res.second : errClosedBody;
+                cond_.Broadcast();
+            }
         }
         if (res.first) watchContext(cs, ctx);
         return res;

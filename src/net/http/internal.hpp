@@ -3,6 +3,8 @@
 
 #include <gopp/bufio.hpp>
 #include <gopp/net/http.hpp>
+#include <gopp/sync.hpp>
+#include <mutex>
 
 #include <string_view>
 
@@ -245,11 +247,12 @@ bool useProxy(const Config& cfg, std::string_view addr);
 namespace gopp::http::detail {
 
 // Where the trailers read after a body go: the Trailer of a Request or
-// Response, which clears dst when it's destroyed, so that a body that
-// outlives its message doesn't write to it. (A body holding its message
-// would make a cycle.)
+// Response, which detaches it when it's destroyed, so that a body that
+// outlives its message doesn't use it. (A body holding its message would
+// make a cycle.) The lock is for a message destroyed while another fiber
+// reads or writes its body.
 struct trailerSink final : object {
-    explicit trailerSink(Header* d) noexcept : dst(d) {}
+    explicit trailerSink(Header* d) noexcept : dst_(d) {}
 
     template <typename M>
     static ptr<trailerSink> of(M& m) {
@@ -258,17 +261,29 @@ struct trailerSink final : object {
     }
     template <typename M>
     static void detach(M& m) noexcept {
-        if (m.trailerSink_) static_cast<trailerSink*>(m.trailerSink_.get())->dst = nullptr;
+        if (!m.trailerSink_) return;
+        auto* s = static_cast<trailerSink*>(m.trailerSink_.get());
+        std::lock_guard l(s->mu_);
+        s->dst_ = nullptr;
+    }
+
+    // The message's trailers as they are now; none once it's gone.
+    Header get() {
+        std::lock_guard l(mu_);
+        return dst_ ? *dst_ : Header();
     }
 
     // Go's mergeSetHeader: each key of t replaces the key's values.
     void set(const Header& t) {
-        if (!dst) return;
-        for (auto& e : t) dst->Del(e.key);
-        for (auto& e : t) dst->AddCanonical(e.key, e.value);
+        std::lock_guard l(mu_);
+        if (!dst_) return;
+        for (auto& e : t) dst_->Del(e.key);
+        for (auto& e : t) dst_->AddCanonical(e.key, e.value);
     }
 
-    Header* dst;
+private:
+    sync::Mutex mu_;
+    Header* dst_;
 };
 
 }  // namespace gopp::http::detail
