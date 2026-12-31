@@ -8,6 +8,8 @@
 
 #include <gopp/base.hpp>
 
+#include <cxxabi.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -17,6 +19,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gopp {
@@ -165,6 +168,21 @@ G* fiberOf(M* m) noexcept { return m ? m->curg : nullptr; }
 [[gnu::noinline]] int* errnoPlace() noexcept {
     asm volatile("" ::: "memory");
     return &errno;
+}
+
+// The exceptions that the calling thread handles and unwinds: what is in
+// __cxa_eh_globals, which the C++ ABI lays out so and declares without its
+// members.
+struct ehState {
+    void* caught = nullptr;    // the exceptions being handled, innermost first
+    unsigned int uncaught = 0; // how many are thrown and not caught yet
+};
+
+// Gives the calling thread the state eh, and returns the one it had. Not
+// inlined, for errnoPlace's reason: __cxa_get_globals is declared const too.
+[[gnu::noinline]] ehState swapExceptions(ehState eh) noexcept {
+    asm volatile("" ::: "memory");
+    return std::exchange(*reinterpret_cast<ehState*>(abi::__cxa_get_globals()), eh);
 }
 
 [[gnu::noinline]] G* getg() noexcept {
@@ -901,7 +919,15 @@ void mcall(G* gp, gaction action) noexcept {
     gp->action = action;
     // Where a traceback of the switched-out fiber starts.
     gp->schedFp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    // The C++ runtime keeps the exceptions being handled and thrown for each
+    // thread. They are the fiber's, which may be switched out in a handler
+    // or a destructor and go on on another thread: it takes them along, and
+    // the thread has none for the scheduler and the next fiber. Left behind,
+    // they'd be mixed with those of the fibers that run there next, and an
+    // exception be destroyed while its handler still runs.
+    const ehState eh = swapExceptions({});
     switchContext(&gp->ctx, gp->caller);
+    swapExceptions(eh);
     std::atomic_signal_fence(std::memory_order_seq_cst);
     gp->nopreempt--;
 }
@@ -1398,10 +1424,6 @@ void Gosched() {
 void goyield() noexcept {
     G* gp = getg();
     if (!gp || gp->isThread || gp->nopreempt != 0) return;
-    // The C++ runtime keeps the exceptions being thrown and handled for
-    // each thread, not for each fiber: a fiber isn't switched out here
-    // while it unwinds or handles one, as its caller doesn't expect to be.
-    if (std::uncaught_exceptions() != 0 || std::current_exception()) return;
     nopreemptGuard g{gp};
     if (!gp->m || !gp->m->p) return;
     // The caller doesn't expect to park either: errno is the fiber's across

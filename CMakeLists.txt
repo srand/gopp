@@ -340,7 +340,8 @@ if(GOPP_BUILD_TESTS)
   if(WIN32)
     # The tests that run on Windows so far (task gopp.tests.windows).
     file(GLOB gopp_test_sources CONFIGURE_DEPENDS
-      tests/chan_test.cpp tests/sync_time_test.cpp tests/go_strings_test.cpp
+      tests/chan_test.cpp tests/sync_time_test.cpp
+      tests/runtime_exceptions_test.cpp tests/go_strings_test.cpp
       tests/go_bytes_test.cpp tests/go_bytes_buffer_test.cpp
       tests/go_sort_test.cpp tests/go_slices_test.cpp tests/go_maps_test.cpp
       tests/go_cmp_test.cpp tests/go_unicode_test.cpp tests/go_utf8_test.cpp
