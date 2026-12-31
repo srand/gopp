@@ -361,7 +361,8 @@ void ready(G* gp) noexcept;
 // errno is kept across the switch, on the thread that resumes the fiber,
 // which may be another, and it does nothing where the fiber
 // can't be switched out: on a thread the runtime didn't start, without a P,
-// or inside runtime code that holds off preemption.
+// inside runtime code that holds off preemption, or while the fiber unwinds
+// or handles an exception.
 void goyield() noexcept;
 
 // Makes a list of fibers runnable, from a scheduler context.

@@ -1424,6 +1424,10 @@ void Gosched() {
 void goyield() noexcept {
     G* gp = getg();
     if (!gp || gp->isThread || gp->nopreempt != 0) return;
+    // A fiber isn't switched out here while it unwinds or handles an
+    // exception, as its caller doesn't expect to be: it goes on, and the
+    // fiber that ready put in runnext runs after it.
+    if (std::uncaught_exceptions() != 0 || std::current_exception()) return;
     nopreemptGuard g{gp};
     if (!gp->m || !gp->m->p) return;
     // The caller doesn't expect to park either: errno is the fiber's across
